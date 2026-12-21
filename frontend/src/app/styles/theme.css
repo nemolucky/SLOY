@@ -1,0 +1,19 @@
+@theme {
+  --font-sans: "Inter Variable", sans-serif;
+  --color-background: #fff;
+  --color-foreground: #171615;
+  --color-primary: #171615;
+  --color-primary-foreground: white;
+  --color-muted: #e9e8e6;
+  --color-muted-foreground: #666461;
+  --color-accent: #f4f4f4;
+  --color-accent-foreground: #171615;
+  --color-secondary: #f4f4f4;
+  --color-secondary-foreground: #171615;
+  --color-popover: white;
+  --color-popover-foreground: #171615;
+  --color-border: #e5e5e5;
+  --color-input: #d4d4d4;
+  --color-ring: #9d7059;
+  --color-destructive: #b52f35;
+}

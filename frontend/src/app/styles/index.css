@@ -1,0 +1,49 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/inter/index.css";
+@import "./theme.css";
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply text-foreground bg-background antialiased;
+  }
+  #root {
+    isolation: isolate;
+  }
+  h1,
+  h2 {
+    @apply font-semibold tracking-tight;
+  }
+  h1 {
+    @apply text-3xl md:text-4xl;
+  }
+  h2 {
+    @apply text-xl;
+  }
+  button {
+    cursor: pointer;
+  }
+  a:hover {
+    text-decoration: underline;
+    text-underline-offset: 5px;
+  }
+}
+@layer components {
+  .wrap {
+    @apply mx-auto w-full max-w-[1392px] px-5 md:px-10 xl:px-16;
+  }
+  .stack {
+    @apply flex flex-col gap-6;
+  }
+  .panel {
+    @apply flex min-w-0 flex-col gap-5 rounded-2xl border p-5 md:p-7;
+  }
+  .split {
+    @apply grid items-start gap-6 lg:grid-cols-[1.4fr_1fr];
+  }
+  .logo {
+    @apply text-4xl leading-none font-bold tracking-[-.08em] hover:no-underline;
+  }
+}
