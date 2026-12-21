@@ -1,0 +1,12 @@
+{
+  "ModuleLayers": true,
+  "Arch": "modular",
+  "Name": "backend",
+  "Module": "github.com/nemolucky/SLOY/backend",
+  "Postgres": true,
+  "Redis": true,
+  "Minio": true,
+  "Docs": true,
+  "CI": true,
+  "Docker": true
+}

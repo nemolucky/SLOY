@@ -1,0 +1,25 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>backend · API</title>
+<style>
+*{box-sizing:border-box}body{max-width:860px;margin:6vh auto;padding:0 20px;font:16px/1.5 system-ui;color:#162636;background:#f5f7fa}a{color:#235fb4}header,summary{display:flex;gap:14px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:clamp(24px,5vw,36px);letter-spacing:-.04em;overflow-wrap:anywhere}details{background:white;border:1px solid #dfe5eb;padding:18px;border-radius:12px;margin:12px 0}summary,button{cursor:pointer}b{color:#116349;background:#d8f6e8;border-radius:6px;padding:4px 12px;font-size:13px}.post{color:#244ea3;background:#e4edff}code{overflow-wrap:anywhere;font-weight:bold}span{font-size:14px;color:#516477;margin-left:auto}textarea,pre{background:#f4f6f9;padding:14px;border:0;border-radius:8px;display:block;width:100%;margin-top:16px;white-space:pre-wrap;overflow-wrap:anywhere}button{background:#172d45;color:white;padding:10px 18px;font:inherit;border:0;border-radius:8px;margin-top:16px}pre:empty{display:none}
+</style>
+<header><h1>backend / API</h1><a href="/openapi.json">OpenAPI 3.0.3 ↗</a></header>
+<p>Выбери маршрут для проверки. POST добавляет запись в приложение.</p>
+<main></main><script>
+const el=(tag,text='')=>{let node=document.createElement(tag);node.textContent=text;return node}
+async function load(){
+ const spec=await (await fetch('/openapi.json')).json()
+ for(const [path,ops] of Object.entries(spec.paths))for(const [verb,op] of Object.entries(ops)){
+  const method=verb.toUpperCase(),box=el('details'),head=el('summary'),badge=el('b',method),input=el('textarea'),go=el('button',verb==='post'?'Создать запись':'Выполнить'),out=el('pre')
+  badge.className=verb; head.append(badge,el('code',path),el('span',op.summary));box.append(head)
+  if(verb==='post'){input.value='{"name":"Медовик"}';input.setAttribute('aria-label','Тело запроса JSON');box.append(input)}
+  go.onclick=async()=>{go.disabled=true;try{
+    const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},body:verb==='post'?input.value:undefined})
+    let text=await r.text();try{text=JSON.stringify(JSON.parse(text),null,2)}catch{}
+    out.textContent=r.status+' '+r.statusText+'\n'+text
+  }catch(e){out.textContent=String(e)}finally{go.disabled=false}}
+  box.append(go,out);document.querySelector('main').append(box)
+ }
+}
+load().catch(e=>document.querySelector('main').textContent=String(e))
+</script></html>
