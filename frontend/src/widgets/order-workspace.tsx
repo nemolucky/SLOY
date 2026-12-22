@@ -1,6 +1,7 @@
+import { AnimateIcon } from "@animate-ui/react/icons";
 import { useState, type KeyboardEvent } from "react";
 import { Link } from "react-router";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft } from "@/shared/ui/animated-icons/arrow-left";
 
 import { SkeletonBlock } from "@/shared/ui/wireframe";
 import { cn } from "@/shared/lib/utils";
@@ -55,13 +56,15 @@ export function OrderWorkspace({
   return (
     <div className={cn("min-w-0", !isAdmin && "pt-5")}>
       <div className="mb-4 flex items-center justify-between gap-4">
-        <Link
-          to={isAdmin ? "/admin/orders" : "/orders"}
-          className="flex min-h-11 items-center gap-2 text-sm"
-        >
-          <ArrowLeft size={16} />
-          {isAdmin ? "Все заказы" : "Мои заказы"}
-        </Link>
+        <AnimateIcon animateOnHover animateOnTap asChild>
+          <Link
+            to={isAdmin ? "/admin/orders" : "/orders"}
+            className="flex min-h-11 items-center gap-2 text-sm"
+          >
+            <ArrowLeft size={16} />
+            {isAdmin ? "Все заказы" : "Мои заказы"}
+          </Link>
+        </AnimateIcon>
         <SkeletonBlock className="h-6 w-28 rounded-full" />
       </div>
       <div

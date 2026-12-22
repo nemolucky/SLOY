@@ -1,3 +1,4 @@
+import { AnimateIcon } from "@animate-ui/react/icons";
 import { Link, useLocation } from "react-router";
 
 import { BOTTOM_NAVIGATION_ITEMS } from "@/shared/config/navigation";
@@ -12,15 +13,18 @@ export function BottomNavigation() {
     >
       <div className="grid h-(--bottom-navigation-height) grid-cols-5">
         {BOTTOM_NAVIGATION_ITEMS.map(({ to, label, icon: Icon }) => (
-          <Link
-            key={to}
-            to={to}
-            aria-current={isShopRouteActive(pathname, to) ? "page" : undefined}
-            className="flex min-w-0 flex-col items-center justify-center gap-1 text-[10px] text-muted-foreground aria-[current=page]:text-navigation-active"
-          >
-            <Icon size={20} strokeWidth={1.6} />
-            {label}
-          </Link>
+          <AnimateIcon key={to} animateOnHover animateOnTap asChild>
+            <Link
+              to={to}
+              aria-current={
+                isShopRouteActive(pathname, to) ? "page" : undefined
+              }
+              className="flex min-w-0 flex-col items-center justify-center gap-1 text-[10px] text-muted-foreground aria-[current=page]:text-navigation-active"
+            >
+              <Icon size={20} strokeWidth={1.6} />
+              {label}
+            </Link>
+          </AnimateIcon>
         ))}
       </div>
     </nav>

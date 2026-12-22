@@ -1,5 +1,6 @@
+import { AnimateIcon } from "@animate-ui/react/icons";
 import { useState } from "react";
-import { Menu } from "lucide-react";
+import { Menu } from "@/shared/ui/animated-icons/menu";
 
 import { Logo } from "@/shared/ui/logo";
 import {
@@ -14,12 +15,14 @@ export function AdminMobileMenu() {
   const [isOpen, setIsOpen] = useState(false);
   return (
     <Sheet open={isOpen} onOpenChange={setIsOpen}>
-      <SheetTrigger
-        aria-label="Открыть меню администратора"
-        className="icon-link"
-      >
-        <Menu size={22} />
-      </SheetTrigger>
+      <AnimateIcon animateOnHover animateOnTap asChild>
+        <SheetTrigger
+          aria-label="Открыть меню администратора"
+          className="icon-link"
+        >
+          <Menu size={22} />
+        </SheetTrigger>
+      </AnimateIcon>
       <SheetContent
         side="left"
         className="w-[260px]! gap-7 overflow-y-auto px-4 py-6"

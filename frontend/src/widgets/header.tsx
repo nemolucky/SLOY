@@ -1,5 +1,7 @@
+import { AnimateIcon } from "@animate-ui/react/icons";
 import { Link, useLocation } from "react-router";
-import { ShoppingBag, User } from "lucide-react";
+import { ShoppingBag } from "@/shared/ui/animated-icons/shopping-bag";
+import { User } from "@/shared/ui/animated-icons/user";
 
 import { HEADER_NAVIGATION_ITEMS } from "@/shared/config/navigation";
 import { isShopRouteActive } from "@/shared/lib/navigation";
@@ -41,12 +43,16 @@ export function Header() {
           >
             Управление
           </Link>
-          <Link to="/profile" aria-label="Профиль" className="icon-link">
-            <User size={24} strokeWidth={1.6} />
-          </Link>
-          <Link to="/cart" aria-label="Корзина" className="icon-link">
-            <ShoppingBag size={24} strokeWidth={1.6} />
-          </Link>
+          <AnimateIcon animateOnHover animateOnTap asChild>
+            <Link to="/profile" aria-label="Профиль" className="icon-link">
+              <User size={24} strokeWidth={1.6} />
+            </Link>
+          </AnimateIcon>
+          <AnimateIcon animateOnHover animateOnTap asChild>
+            <Link to="/cart" aria-label="Корзина" className="icon-link">
+              <ShoppingBag size={24} strokeWidth={1.6} />
+            </Link>
+          </AnimateIcon>
         </div>
       </div>
     </header>

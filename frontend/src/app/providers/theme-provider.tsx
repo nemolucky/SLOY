@@ -1,4 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 
 import { ThemeContext, type Theme } from "@/shared/lib/theme/theme-context";
 
@@ -11,26 +16,30 @@ function getInitialTheme(): Theme {
   return theme === "light" || theme === "dark" ? theme : "system";
 }
 
+function subscribeToSystemTheme(onChange: () => void) {
+  const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+  mediaQuery.addEventListener("change", onChange);
+  return () => mediaQuery.removeEventListener("change", onChange);
+}
+
+function getSystemTheme(): "light" | "dark" {
+  return window.matchMedia("(prefers-color-scheme: dark)").matches
+    ? "dark"
+    : "light";
+}
+
 export function ThemeProvider({ children }: ThemeProviderProps) {
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
+  const systemTheme = useSyncExternalStore(
+    subscribeToSystemTheme,
+    getSystemTheme,
+  );
+  const resolvedTheme = theme === "system" ? systemTheme : theme;
 
   useEffect(() => {
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-
-    function applyTheme() {
-      const isDark =
-        theme === "dark" || (theme === "system" && mediaQuery.matches);
-      document.documentElement.classList.toggle("dark", isDark);
-      document.documentElement.dataset.theme = theme;
-    }
-
-    applyTheme();
-
-    if (theme !== "system") return;
-
-    mediaQuery.addEventListener("change", applyTheme);
-    return () => mediaQuery.removeEventListener("change", applyTheme);
-  }, [theme]);
+    document.documentElement.classList.toggle("dark", resolvedTheme === "dark");
+    document.documentElement.dataset.theme = theme;
+  }, [theme, resolvedTheme]);
 
   function changeTheme(nextTheme: Theme) {
     setTheme(nextTheme);
@@ -43,7 +52,9 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   }
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme: changeTheme }}>
+    <ThemeContext.Provider
+      value={{ theme, resolvedTheme, setTheme: changeTheme }}
+    >
       {children}
     </ThemeContext.Provider>
   );

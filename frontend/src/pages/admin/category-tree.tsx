@@ -1,4 +1,5 @@
-import { ChevronDown } from "lucide-react";
+import { AnimateIcon } from "@animate-ui/react/icons";
+import { ChevronDown } from "@/shared/ui/animated-icons/chevron-down";
 
 import { SkeletonBlock } from "@/shared/ui/wireframe";
 
@@ -38,16 +39,18 @@ export function CategoryTree({ onCreate, onEdit }: CategoryTreeProps) {
             open={categoryIndex === 0 || undefined}
             className="group px-3 pb-3 mobile:px-4"
           >
-            <summary
-              aria-label="Показать подкатегории"
-              className="flex min-h-11 list-none items-center gap-2 rounded-lg px-2 text-sm [&::-webkit-details-marker]:hidden"
-            >
-              <ChevronDown
-                size={16}
-                className="-rotate-90 group-open:rotate-0"
-              />
-              <SkeletonBlock className="h-2 w-20" />
-            </summary>
+            <AnimateIcon animateOnHover animateOnTap asChild>
+              <summary
+                aria-label="Показать подкатегории"
+                className="flex min-h-11 list-none items-center gap-2 rounded-lg px-2 text-sm [&::-webkit-details-marker]:hidden"
+              >
+                <ChevronDown
+                  size={16}
+                  className="-rotate-90 group-open:rotate-0"
+                />
+                <SkeletonBlock className="h-2 w-20" />
+              </summary>
+            </AnimateIcon>
             <div className="grid gap-2 pl-3 mobile:pl-5">
               {[1, 2].map((subcategoryIndex) => (
                 <div

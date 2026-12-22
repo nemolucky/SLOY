@@ -17,5 +17,8 @@
     "lib": "@/shared/lib",
     "hooks": "@/shared/hooks",
     "utils": "@/shared/lib/utils"
+  },
+  "registries": {
+    "@animate-ui": "https://animate-ui.com/r/{name}.json"
   }
 }

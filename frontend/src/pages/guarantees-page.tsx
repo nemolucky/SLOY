@@ -1,4 +1,5 @@
-import { Plus } from "lucide-react";
+import { AnimateIcon } from "@animate-ui/react/icons";
+import { Plus } from "@/shared/ui/animated-icons/plus";
 
 import { SkeletonLines } from "@/shared/ui/wireframe";
 
@@ -20,10 +21,12 @@ export function GuaranteesPage() {
           open={sectionIndex === 0 || undefined}
           className="group border-b"
         >
-          <summary className="flex min-h-16 list-none text-[19px] items-center justify-between gap-4 py-5 [&::-webkit-details-marker]:hidden">
-            {title}
-            <Plus size={18} className="shrink-0 group-open:rotate-45" />
-          </summary>
+          <AnimateIcon animateOnHover animateOnTap asChild>
+            <summary className="flex min-h-16 list-none text-[19px] items-center justify-between gap-4 py-5 [&::-webkit-details-marker]:hidden">
+              {title}
+              <Plus size={18} className="shrink-0 group-open:rotate-45" />
+            </summary>
+          </AnimateIcon>
           <SkeletonLines count={4} className="pb-6" />
         </details>
       ))}

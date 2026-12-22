@@ -5,7 +5,8 @@ import { Dialog as SheetPrimitive } from "@base-ui/react/dialog";
 import { cn } from "@/shared/lib/utils";
 
 import { Button } from "@/shared/ui/button";
-import { XIcon } from "lucide-react";
+import { X as XIcon } from "@/shared/ui/animated-icons/x";
+import { AnimateIcon } from "@animate-ui/react/icons";
 
 type SheetProps = SheetPrimitive.Root.Props;
 
@@ -72,19 +73,21 @@ function SheetContent({
       >
         {children}
         {showCloseButton && (
-          <SheetPrimitive.Close
-            data-slot="sheet-close"
-            render={
-              <Button
-                variant="ghost"
-                className="absolute top-3 right-3"
-                size="icon-sm"
-              />
-            }
-          >
-            <XIcon />
-            <span className="sr-only">Закрыть</span>
-          </SheetPrimitive.Close>
+          <AnimateIcon animateOnHover animateOnTap asChild>
+            <SheetPrimitive.Close
+              data-slot="sheet-close"
+              render={
+                <Button
+                  variant="ghost"
+                  className="absolute top-3 right-3"
+                  size="icon-sm"
+                />
+              }
+            >
+              <XIcon />
+              <span className="sr-only">Закрыть</span>
+            </SheetPrimitive.Close>
+          </AnimateIcon>
         )}
       </SheetPrimitive.Popup>
     </SheetPortal>

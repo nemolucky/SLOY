@@ -69,12 +69,46 @@ HTML используется только как внешний визуаль�
 
 ## Тема оформления
 
-Доступны режимы `light`, `dark` и `system`; по умолчанию используется системная тема. Переключатель находится в шапке магазина и страниц входа, мобильной шапке администратора и шапке desktop-sidebar. Меню открывается с клавиатуры; выбор режима обозначен через menuitemradio.
+При первом посещении используется системная тема. Компактная кнопка показывает Moon в светлой теме и Sun в тёмной; одно нажатие переключает на противоположную тему. Выбор сохраняется строкой `light` или `dark` в localStorage под ключом `sloy-theme`. Меню выбора темы больше нет. До ручного выбора приложение реагирует на смену системного оформления.
 
-Выбор сохраняется строкой в localStorage под ключом `sloy-theme`. Синхронный скрипт в index.html применяет класс `.dark` к корневому элементу до загрузки React и стилей production-сборки. Выбранный режим передаётся ThemeProvider через `data-theme`. При недоступном или некорректном localStorage начальный режим — `system`; если запись запрещена, переключение продолжает работать до перезагрузки.
+Существующий ThemeProvider хранит выбранный режим `theme` и отдаёт фактически применяемую тему `resolvedTheme`. Для системной темы используется стандартный `useSyncExternalStore` с подпиской на `prefers-color-scheme`; подписка снимается при размонтировании. `useTheme` находится в shared/lib/theme и не зависит от app. Другого механизма управления темой нет.
 
-ThemeProvider отвечает за локальное состояние темы и подписку на `prefers-color-scheme` в режиме `system`. Общий `useTheme` находится в shared/lib/theme и не зависит от app. Подписка снимается при выборе явной темы или размонтировании провайдера.
+Синхронный скрипт в index.html применяет `.dark` к корневому элементу до загрузки React и стилей production-сборки. При недоступном или некорректном localStorage начальный режим — `system`; если запись запрещена, переключение работает до перезагрузки. Ранее сохранённое значение `system` продолжает поддерживаться.
 
 Все цветовые значения определены в app/styles/theme.css: светлые — в `:root`, тёмные — в `.dark`. Tailwind CSS v4 получает семантические токены через `@theme inline`; `color-scheme` задаёт оформление нативных элементов. Дополнительные токены surface, label-foreground, border-strong и оттенков заглушек сохраняют исходную светлую палитру. Геометрия и анимация Skeleton от темы не зависят.
 
-При изменении темизации проверяйте три режима, перезагрузку страницы, смену системной темы, недоступное хранилище, портальные меню/Sheet/диалоги и светлую палитру. Начальное оформление нужно проверять и в production-сборке до запуска React.
+## Animate UI Icons
+
+Используется только набор иконок из [официального shadcn registry Animate UI](https://animate-ui.com/docs/icons/lucide-icons). Компоненты shadcn/Button/Sheet не заменены на Animate UI. Добавлены зависимости `@animate-ui/react` и `motion`; остальные версии пакетов сохранены.
+
+Файлы иконок находятся в `src/shared/ui/animated-icons/` и импортируются напрямую, например:
+
+```tsx
+import { AnimateIcon } from "@animate-ui/react/icons";
+import { ShoppingBag } from "@/shared/ui/animated-icons/shopping-bag";
+
+<AnimateIcon animateOnHover animateOnTap asChild>
+  <Link to="/cart" aria-label="Корзина" className="icon-link">
+    <ShoppingBag size={24} strokeWidth={1.6} aria-hidden="true" />
+  </Link>
+</AnimateIcon>;
+```
+
+Официальный `AnimateIcon` с `asChild` привязывает hover и tap ко всей кнопке, ссылке или summary без дополнительного DOM-элемента. Размер, цвет и толщина линий задаются на самой иконке. Иконки не используют loop, animateOnView или автоматический animate при загрузке. Core Animate UI учитывает `prefers-reduced-motion`; короткая смена Sun/Moon также отключается при reduced motion.
+
+Установлен запрошенный набор из 27 иконок: sun, moon, menu, x, shopping-bag, user, search, plus, minus, chevron-down, chevron-left, chevron-right, arrow-left, arrow-right, send, check, trash-2, pencil, log-out, settings, calendar, message-circle, image, paperclip, layout-dashboard, clipboard-list, folder. Дополнительно добавлены layers и calendar-days для сохранения существующих обозначений навигации. Неиспользуемые иконки из этого базового набора не импортируются приложением.
+
+Grid2X2 и CakeSlice отсутствуют в текущем registry и сохранены из lucide-react. Декоративные иконки внутри статичных заглушек тоже остаются на lucide-react; общая коллекция не устанавливается.
+
+### Добавление иконки
+
+Сначала проверьте актуальное имя в [каталоге](https://animate-ui.com/docs/icons/lucide-icons), затем из frontend выполните, например:
+
+```sh
+npx shadcn@latest add @animate-ui/icons-lucide-heart
+mv src/shared/animate-ui/icons/heart.tsx src/shared/ui/animated-icons/heart.tsx
+```
+
+Registry задаёт исходный target `@components/animate-ui/icons`, поэтому установленный файл нужно переместить в принятую директорию. После переноса удалите пустые временные директории, если они созданы. Сохраняйте прямые импорты; универсальный Icon, словарь всех иконок и загрузчик не нужны. При автоматическом JSX runtime удалите неиспользуемый `import * as React`, если registry его добавил. После установки выполните `npm run format`, `npm run check` и `npm run build`.
+
+[Документация по триггерам и reduced motion](https://animate-ui.com/docs/icons/get-started) описывает общий API анимированных иконок. При изменениях проверяйте hover по свободной области кнопки, tap, отсутствие анимации при загрузке, reduced motion, переключение темы одним нажатием и сохранение после перезагрузки.

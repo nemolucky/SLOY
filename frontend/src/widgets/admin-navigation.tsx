@@ -1,3 +1,4 @@
+import { AnimateIcon } from "@animate-ui/react/icons";
 import { Link, NavLink } from "react-router";
 
 import { ADMIN_NAVIGATION_ITEMS } from "@/shared/config/navigation";
@@ -15,16 +16,17 @@ export function AdminNavigation({ onNavigate }: AdminNavigationProps) {
   return (
     <nav aria-label="Управление" className="flex flex-1 flex-col gap-1">
       {ADMIN_NAVIGATION_ITEMS.map(({ to, label, icon: Icon }) => (
-        <NavLink
-          key={to}
-          end={to === "/admin"}
-          onClick={onNavigate}
-          to={to}
-          className="flex min-h-11 items-center gap-3 rounded-xl px-3.5 py-2.75 text-sm text-label-foreground hover:bg-accent aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground"
-        >
-          <Icon size={18} />
-          {label}
-        </NavLink>
+        <AnimateIcon key={to} animateOnHover animateOnTap asChild>
+          <NavLink
+            end={to === "/admin"}
+            onClick={onNavigate}
+            to={to}
+            className="flex min-h-11 items-center gap-3 rounded-xl px-3.5 py-2.75 text-sm text-label-foreground hover:bg-accent aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground"
+          >
+            <Icon size={18} />
+            {label}
+          </NavLink>
+        </AnimateIcon>
       ))}
     </nav>
   );

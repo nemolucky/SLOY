@@ -1,14 +1,12 @@
-import {
-  Grid2X2,
-  CakeSlice,
-  ShoppingBag,
-  ClipboardList,
-  User,
-  CalendarDays,
-  Settings,
-  Layers,
-  LayoutDashboard,
-} from "lucide-react";
+import { Grid2X2, CakeSlice } from "lucide-react";
+import { ShoppingBag } from "@/shared/ui/animated-icons/shopping-bag";
+import { ClipboardList } from "@/shared/ui/animated-icons/clipboard-list";
+import { User } from "@/shared/ui/animated-icons/user";
+import { CalendarDays } from "@/shared/ui/animated-icons/calendar-days";
+import { Settings } from "@/shared/ui/animated-icons/settings";
+import { Layers } from "@/shared/ui/animated-icons/layers";
+import { LayoutDashboard } from "@/shared/ui/animated-icons/layout-dashboard";
+
 export const BOTTOM_NAVIGATION_ITEMS = [
   { to: "/catalog", label: "Каталог", icon: Grid2X2 },
   { to: "/custom", label: "На заказ", icon: CakeSlice },

@@ -1,5 +1,7 @@
+import { AnimateIcon } from "@animate-ui/react/icons";
 import { Link } from "react-router";
-import { ChevronRight, LogOut } from "lucide-react";
+import { ChevronRight } from "@/shared/ui/animated-icons/chevron-right";
+import { LogOut } from "@/shared/ui/animated-icons/log-out";
 
 import { ActionLink } from "@/shared/ui/action-link";
 import { SkeletonBlock } from "@/shared/ui/wireframe";
@@ -31,23 +33,26 @@ export function ProfilePage() {
             ["/guarantees", "Условия и гарантии"],
             ["/admin", "Панель кондитера"],
           ].map(([to, label]) => (
-            <Link
-              key={to}
-              to={to}
-              className="flex items-center justify-between gap-3 rounded-[14px] border px-5 py-4"
-            >
-              <span>{label}</span>
-              <ChevronRight size={18} className="shrink-0" />
-            </Link>
+            <AnimateIcon key={to} animateOnHover animateOnTap asChild>
+              <Link
+                to={to}
+                className="flex items-center justify-between gap-3 rounded-[14px] border px-5 py-4"
+              >
+                <span>{label}</span>
+                <ChevronRight size={18} className="shrink-0" />
+              </Link>
+            </AnimateIcon>
           ))}
         </nav>
-        <Link
-          to="/login"
-          className="flex min-h-11 items-center gap-2 self-start text-sm"
-        >
-          <LogOut size={18} />
-          Выйти из аккаунта
-        </Link>
+        <AnimateIcon animateOnHover animateOnTap asChild>
+          <Link
+            to="/login"
+            className="flex min-h-11 items-center gap-2 self-start text-sm"
+          >
+            <LogOut size={18} />
+            Выйти из аккаунта
+          </Link>
+        </AnimateIcon>
         <div aria-hidden="true" className="grid gap-3 border-t pt-6">
           <SkeletonBlock className="h-4 w-36" />
           <SkeletonBlock className="h-2 w-3/4" />
