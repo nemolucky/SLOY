@@ -1,0 +1,99 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/inter/index.css";
+@import "./theme.css";
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply m-0 bg-background text-foreground antialiased;
+  }
+  #root {
+    isolation: isolate;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-medium;
+  }
+  h1 {
+    @apply font-serif text-[clamp(40px,5vw,68px)] leading-none tracking-[-.03em];
+  }
+  h2 {
+    @apply text-lg;
+  }
+  button,
+  summary {
+    cursor: pointer;
+  }
+  a,
+  button,
+  summary {
+    -webkit-tap-highlight-color: transparent;
+  }
+  a:focus-visible,
+  button:focus-visible,
+  summary:focus-visible {
+    @apply outline-2 outline-offset-4 outline-ring;
+  }
+  [data-slot="skeleton"] {
+    animation: none;
+  }
+}
+@layer components {
+  .wrap {
+    @apply mx-auto w-full max-w-site px-4 mobile:px-5;
+  }
+  .narrow {
+    @apply mx-auto w-full max-w-narrow;
+  }
+  .stack {
+    @apply flex min-w-0 flex-col gap-6;
+  }
+  .panel {
+    @apply flex min-w-0 flex-col gap-4 rounded-card bg-surface p-6;
+  }
+  .admin-panel {
+    @apply flex min-w-0 flex-col gap-4 rounded-2xl border bg-card p-6;
+  }
+  .page {
+    @apply pt-8 pb-18;
+  }
+  .page-heading {
+    @apply flex flex-wrap items-center justify-between gap-4;
+  }
+  .split {
+    @apply grid min-w-0 items-start gap-8 tablet:grid-cols-2;
+  }
+  .logo {
+    @apply shrink-0 text-[28px] leading-none font-bold tracking-[-.06em];
+  }
+  .section-heading {
+    @apply font-serif text-[clamp(28px,3vw,42px)] leading-[1.05] tracking-[-.02em];
+  }
+  .admin-main h1 {
+    @apply font-serif text-[clamp(28px,3vw,42px)] leading-[1.05] tracking-[-.02em];
+  }
+  .summary {
+    @apply flex min-w-0 flex-col gap-4 rounded-card bg-surface p-6 tablet:sticky tablet:top-[calc(var(--header-height)+20px)];
+  }
+  .table-card {
+    @apply overflow-hidden rounded-[18px] border bg-card;
+  }
+  .data-table {
+    @apply w-full table-fixed border-collapse text-sm;
+  }
+  .data-table th {
+    @apply border-b bg-surface px-4 py-3.25 text-left text-xs font-normal text-muted-foreground;
+  }
+  .data-table td {
+    @apply border-b px-4 py-3.5;
+  }
+  .data-table tr:last-child td {
+    @apply border-b-0;
+  }
+  .icon-link {
+    @apply inline-flex size-11 shrink-0 items-center justify-center rounded-full hover:bg-accent;
+  }
+}
