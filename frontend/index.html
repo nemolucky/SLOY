@@ -6,6 +6,27 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
+    <script>
+      (() => {
+        let theme = "system";
+        try {
+          const storedTheme = localStorage.getItem("sloy-theme");
+          if (storedTheme === "light" || storedTheme === "dark") {
+            theme = storedTheme;
+          }
+        } catch {
+          theme = "system";
+        }
+        const root = document.documentElement;
+        root.dataset.theme = theme;
+        root.classList.toggle(
+          "dark",
+          theme === "dark" ||
+            (theme === "system" &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches),
+        );
+      })();
+    </script>
     <title>слой. — Кондитерская</title>
   </head>
   <body>

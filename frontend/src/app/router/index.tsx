@@ -1,18 +1,33 @@
 import { createBrowserRouter, Outlet, ScrollRestoration } from "react-router";
-import { AdminLayout, AuthLayout, MainLayout } from "@/app/layouts";
-import { Cart, Custom, Home, Login, Product, Profile } from "@/pages/store";
-import { Orders, Order } from "@/pages/orders";
-import {
-  Dashboard,
-  Calendar,
-  Categories,
-  Products,
-  ProductForm,
-  Settings,
-} from "@/pages/admin";
-import { CatalogGrid } from "@/widgets/catalog";
-import { Action } from "@/shared/ui/wireframe";
-export const router = createBrowserRouter([
+
+import { AdminLayout } from "@/app/layouts/admin-layout";
+import { AuthLayout } from "@/app/layouts/auth-layout";
+import { MainLayout } from "@/app/layouts/main-layout";
+import { HomePage } from "@/pages/home-page";
+import { CatalogPage } from "@/pages/catalog-page";
+import { ProductPage } from "@/pages/product-page";
+import { CustomPage } from "@/pages/custom-page";
+import { CartPage } from "@/pages/cart-page";
+import { CheckoutPage } from "@/pages/checkout-page";
+import { OrdersPage } from "@/pages/orders-page";
+import { OrderPage } from "@/pages/order-page";
+import { ProfilePage } from "@/pages/profile-page";
+import { ProfileEditPage } from "@/pages/profile-edit-page";
+import { LoginPage } from "@/pages/login-page";
+import { VerifyPage } from "@/pages/verify-page";
+import { AboutPage } from "@/pages/about-page";
+import { GuaranteesPage } from "@/pages/guarantees-page";
+import { NotFoundPage } from "@/pages/not-found-page";
+import { AdminDashboardPage } from "@/pages/admin/dashboard-page";
+import { AdminOrdersPage } from "@/pages/admin/orders-page";
+import { AdminOrderPage } from "@/pages/admin/order-page";
+import { AdminProductsPage } from "@/pages/admin/products-page";
+import { AdminProductFormPage } from "@/pages/admin/product-form-page";
+import { AdminCategoriesPage } from "@/pages/admin/categories-page";
+import { AdminCalendarPage } from "@/pages/admin/calendar-page";
+import { AdminSettingsPage } from "@/pages/admin/settings-page";
+
+export const APP_ROUTER = createBrowserRouter([
   {
     element: (
       <>
@@ -25,47 +40,45 @@ export const router = createBrowserRouter([
         path: "/",
         element: <MainLayout />,
         children: [
-          { index: true, element: <Home /> },
-          { path: "catalog", element: <CatalogGrid /> },
-          { path: "catalog/:id", element: <Product /> },
-          { path: "custom", element: <Custom /> },
-          { path: "cart", element: <Cart /> },
-          { path: "checkout", element: <Cart checkout /> },
-          { path: "orders", element: <Orders /> },
-          { path: "orders/:id", element: <Order /> },
-          { path: "profile", element: <Profile /> },
-          {
-            path: "*",
-            element: (
-              <section className="stack items-start">
-                <h1>404 · Страница не найдена</h1>
-                <Action to="/" label="На главную" />
-              </section>
-            ),
-          },
+          { index: true, element: <HomePage /> },
+          { path: "catalog", element: <CatalogPage /> },
+          { path: "catalog/:id", element: <ProductPage /> },
+          { path: "custom", element: <CustomPage /> },
+          { path: "cart", element: <CartPage /> },
+          { path: "checkout", element: <CheckoutPage /> },
+          { path: "orders", element: <OrdersPage /> },
+          { path: "orders/:id", element: <OrderPage /> },
+          { path: "profile", element: <ProfilePage /> },
+          { path: "profile/edit", element: <ProfileEditPage /> },
+          { path: "about", element: <AboutPage /> },
+          { path: "guarantees", element: <GuaranteesPage /> },
+          { path: "*", element: <NotFoundPage /> },
         ],
       },
       {
         path: "login",
         element: <AuthLayout />,
         children: [
-          { index: true, element: <Login /> },
-          { path: "verify", element: <Login verify /> },
+          { index: true, element: <LoginPage /> },
+          { path: "verify", element: <VerifyPage /> },
         ],
       },
       {
         path: "admin",
         element: <AdminLayout />,
         children: [
-          { index: true, element: <Dashboard /> },
-          { path: "orders", element: <Orders admin /> },
-          { path: "orders/:id", element: <Order admin /> },
-          { path: "catalog", element: <Products /> },
-          { path: "catalog/create", element: <ProductForm /> },
-          { path: "catalog/:id/edit", element: <ProductForm edit /> },
-          { path: "categories", element: <Categories /> },
-          { path: "calendar", element: <Calendar /> },
-          { path: "settings", element: <Settings /> },
+          { index: true, element: <AdminDashboardPage /> },
+          { path: "orders", element: <AdminOrdersPage /> },
+          { path: "orders/:id", element: <AdminOrderPage /> },
+          { path: "catalog", element: <AdminProductsPage /> },
+          { path: "catalog/create", element: <AdminProductFormPage /> },
+          {
+            path: "catalog/:id/edit",
+            element: <AdminProductFormPage mode="edit" />,
+          },
+          { path: "categories", element: <AdminCategoriesPage /> },
+          { path: "calendar", element: <AdminCalendarPage /> },
+          { path: "settings", element: <AdminSettingsPage /> },
         ],
       },
     ],
