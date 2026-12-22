@@ -3,13 +3,16 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/nemolucky/SLOY/backend/internal/config"
-	"github.com/pressly/goose/v3"
 	"log"
 	"os"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/nemolucky/SLOY/backend/internal/config"
+	"github.com/pressly/goose/v3"
 )
 
 func main() {
@@ -56,10 +59,15 @@ func run(args []string) error {
 		}
 		return err
 	}
-	db, err := config.Open()
+	pg, err := config.ReadPostgres()
 	if err != nil {
 		return err
 	}
+	connConfig, err := pgx.ParseConfig(pg.ConnectionString())
+	if err != nil {
+		return fmt.Errorf("invalid PostgreSQL connection configuration")
+	}
+	db := stdlib.OpenDB(*connConfig)
 	defer func() { _ = db.Close() }()
 	return goose.RunContext(context.Background(), args[0], db, "migrations", args[1:]...)
 }

@@ -1,15 +1,13 @@
 package config
 
 import (
-	"database/sql"
-
-	_ "github.com/jackc/pgx/v5/stdlib"
-
 	"errors"
-	"github.com/joho/godotenv"
-	"net"
-	"net/url"
+	"fmt"
 	"os"
+	"time"
+
+	"github.com/caarlos0/env/v11"
+	"github.com/joho/godotenv"
 )
 
 func Load() error {
@@ -19,20 +17,33 @@ func Load() error {
 	}
 	return err
 }
-func Env(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
+
+type Config struct {
+	Server         HTTPServerConfig
+	Postgres       PostgresConfig
+	Redis          RedisConfig
+	S3             S3Config
+	StartupTimeout time.Duration `env:"STARTUP_TIMEOUT" envDefault:"6s"`
 }
-func DSN() string {
-	if v := os.Getenv("POSTGRES_DSN"); v != "" {
-		return v
+
+func Read() (*Config, error) {
+	if err := Load(); err != nil {
+		return nil, err
 	}
-	u := url.URL{Scheme: "postgres", Host: net.JoinHostPort(Env("POSTGRES_HOST", "localhost"), Env("POSTGRES_PORT", "5432")), User: url.UserPassword(os.Getenv("POSTGRES_USER"), os.Getenv("POSTGRES_PASSWORD")), Path: "/" + os.Getenv("POSTGRES_DB")}
-	q := u.Query()
-	q.Set("sslmode", Env("POSTGRES_SSL_MODE", "disable"))
-	u.RawQuery = q.Encode()
-	return u.String()
+
+	var c Config
+	if err := env.Parse(&c); err != nil {
+		return nil, err
+	}
+	if err := c.Server.validate(); err != nil {
+		return nil, err
+	}
+	if err := c.Postgres.validate(); err != nil {
+		return nil, err
+	}
+	if c.StartupTimeout <= 0 {
+		return nil, fmt.Errorf("STARTUP_TIMEOUT must be positive")
+	}
+
+	return &c, nil
 }
-func Open() (*sql.DB, error) { return sql.Open("pgx", DSN()) }
