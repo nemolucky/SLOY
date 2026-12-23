@@ -17,3 +17,8 @@ var (
 	ErrInvalidCSRFToken     = errors.New("invalid CSRF token")
 	ErrRateLimitExceeded    = errors.New("rate limit exceeded")
 )
+
+var (
+	ErrOTPChallengeAlreadyExists = errors.New("OTP challenge already exists")
+	ErrOTPBindingMismatch        = errors.New("OTP account or session binding mismatch")
+)
