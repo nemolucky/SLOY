@@ -19,6 +19,10 @@ func Load() error {
 }
 
 type Config struct {
+	Environment    Environment `env:"APP_ENV" envDefault:"development"`
+	Auth           AuthConfig
+	Accounts       AccountsConfig
+	Mail           MailConfig
 	Logger         LoggerConfig
 	Server         HTTPServerConfig
 	Postgres       PostgresConfig
@@ -36,15 +40,35 @@ func Read() (*Config, error) {
 	if err := env.Parse(&c); err != nil {
 		return nil, err
 	}
-	if err := c.Server.validate(); err != nil {
+	if err := c.validate(); err != nil {
 		return nil, err
+	}
+	return &c, nil
+}
+
+func (c Config) validate() error {
+	if err := c.Environment.validate(); err != nil {
+		return err
+	}
+	if err := c.Server.validate(); err != nil {
+		return err
 	}
 	if err := c.Postgres.validate(); err != nil {
-		return nil, err
+		return err
 	}
 	if c.StartupTimeout <= 0 {
-		return nil, fmt.Errorf("STARTUP_TIMEOUT must be positive")
+		return fmt.Errorf("STARTUP_TIMEOUT must be positive")
 	}
 
-	return &c, nil
+	production := c.Environment == EnvironmentProduction
+	if err := c.Auth.validate(production); err != nil {
+		return err
+	}
+	if err := c.Accounts.validate(); err != nil {
+		return err
+	}
+	if err := c.Mail.validate(production); err != nil {
+		return err
+	}
+	return nil
 }
