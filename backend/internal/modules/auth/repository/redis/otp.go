@@ -1,8 +1,7 @@
-package repository
+package redis
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"strconv"
 	"time"
@@ -12,12 +11,6 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	"github.com/redis/go-redis/v9"
 )
-
-//go:embed lua/create_otp.lua
-var createOTPScript string
-
-//go:embed lua/verify_otp.lua
-var verifyOTPScript string
 
 type RedisOTP struct {
 	client *redis.Client

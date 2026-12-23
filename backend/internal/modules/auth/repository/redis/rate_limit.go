@@ -1,10 +1,9 @@
-package repository
+package redis
 
 import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/hex"
 	"fmt"
 	"net/netip"
@@ -15,9 +14,6 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	"github.com/redis/go-redis/v9"
 )
-
-//go:embed lua/reserve_otp.lua
-var reserveOTPScript string
 
 type RedisOTPRateLimiter struct {
 	client   *redis.Client

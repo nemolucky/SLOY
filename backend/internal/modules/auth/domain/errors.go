@@ -22,3 +22,8 @@ var (
 	ErrOTPChallengeAlreadyExists = errors.New("OTP challenge already exists")
 	ErrOTPBindingMismatch        = errors.New("OTP account or session binding mismatch")
 )
+
+var (
+	ErrSessionAlreadyExists   = errors.New("session already exists")
+	ErrSessionAccountMismatch = errors.New("session belongs to a different account")
+)

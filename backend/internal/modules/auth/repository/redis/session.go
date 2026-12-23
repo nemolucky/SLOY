@@ -1,0 +1,156 @@
+package redis
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
+	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
+	"github.com/redis/go-redis/v9"
+)
+
+const sessionPrefix = "auth:session:"
+
+type RedisSessions struct {
+	client                            *redis.Client
+	create, rotate, revoke, revokeAll *redis.Script
+}
+
+var _ usecase.SessionsRepository = (*RedisSessions)(nil)
+
+func NewRedisSessions(client *redis.Client) *RedisSessions {
+	return &RedisSessions{
+		client:    client,
+		create:    redis.NewScript(sessionIndexLua + "\n" + createSessionLua),
+		rotate:    redis.NewScript(sessionIndexLua + "\n" + rotateSessionLua),
+		revoke:    redis.NewScript(sessionIndexLua + "\n" + revokeSessionLua),
+		revokeAll: redis.NewScript(revokeAllSessionsLua),
+	}
+}
+
+func sessionKey(id uuid.UUID) string      { return sessionPrefix + id.String() }
+func sessionIndexKey(id uuid.UUID) string { return "auth:account_sessions:" + id.String() }
+
+func (r *RedisSessions) Create(ctx context.Context, s domain.Session) error {
+	if !validSession(s) {
+		return fmt.Errorf("auth: invalid session parameters")
+	}
+	return r.run(ctx, "create", r.create, []string{sessionKey(s.ID), sessionIndexKey(s.AccountID)},
+		s.AccountID.String(), string(s.RefreshTokenHash), string(s.CSRFToken), s.CreatedAt.UnixMilli(),
+		s.LastRefreshedAt.UnixMilli(), s.ID.String(), s.ExpiresAt.UnixMilli())
+}
+
+func (r *RedisSessions) GetByID(ctx context.Context, id uuid.UUID) (domain.Session, error) {
+	fields, err := r.client.HGetAll(ctx, sessionKey(id)).Result()
+	if err != nil {
+		return domain.Session{}, fmt.Errorf("auth: read session: %w", err)
+	}
+	if len(fields) == 0 {
+		return domain.Session{}, domain.ErrSessionNotFound
+	}
+	accountID, err1 := uuid.Parse(fields["account_id"])
+	created, err2 := parseSessionTime(fields["created_at"])
+	refreshed, err3 := parseSessionTime(fields["last_refreshed_at"])
+	expiry, err4 := parseSessionTime(fields["expires_at"])
+	s := domain.Session{ID: id, AccountID: accountID, RefreshTokenHash: domain.Secret(fields["refresh_token_hash"]),
+		CSRFToken: domain.Secret(fields["csrf_token"]), CreatedAt: created, LastRefreshedAt: refreshed, ExpiresAt: expiry}
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || !validSession(s) {
+		return domain.Session{}, fmt.Errorf("auth: invalid stored session")
+	}
+	if s.IsExpired(time.Now()) {
+		return domain.Session{}, domain.ErrSessionExpired
+	}
+	return s, nil
+}
+
+func (r *RedisSessions) Rotate(ctx context.Context, change usecase.SessionRotation) error {
+	if change.SessionID == uuid.Nil || change.AccountID == uuid.Nil || !validRefreshHash(change.CurrentHash) ||
+		!validRefreshHash(change.NewHash) || change.CurrentHash == change.NewHash || !validSessionTime(change.RefreshedAt) ||
+		!validSessionTime(change.ExpiresAt) || change.ExpiresAt.UnixMilli() <= change.RefreshedAt.UnixMilli() {
+		return fmt.Errorf("auth: invalid session rotation parameters")
+	}
+	if change.CSRFToken == "" {
+		return domain.ErrInvalidCSRFToken
+	}
+	return r.run(ctx, "rotate", r.rotate, []string{sessionKey(change.SessionID), sessionIndexKey(change.AccountID)},
+		change.AccountID.String(), change.SessionID.String(), string(change.CurrentHash), string(change.NewHash),
+		string(change.CSRFToken), change.RefreshedAt.UnixMilli(), change.ExpiresAt.UnixMilli())
+}
+
+func (r *RedisSessions) Revoke(ctx context.Context, sessionID, accountID uuid.UUID) error {
+	if sessionID == uuid.Nil || accountID == uuid.Nil {
+		return fmt.Errorf("auth: invalid session revocation parameters")
+	}
+	return r.run(ctx, "revoke", r.revoke, []string{sessionKey(sessionID), sessionIndexKey(accountID)}, accountID.String(), sessionID.String())
+}
+
+func (r *RedisSessions) RevokeAll(ctx context.Context, accountID uuid.UUID) error {
+	if accountID == uuid.Nil {
+		return fmt.Errorf("auth: invalid session account ID")
+	}
+	return r.run(ctx, "revoke all", r.revokeAll, []string{sessionIndexKey(accountID)}, accountID.String(), sessionPrefix)
+}
+
+func (r *RedisSessions) run(ctx context.Context, op string, script *redis.Script, keys []string, args ...any) error {
+	result, err := script.Run(ctx, r.client, keys, args...).Text()
+	if err != nil {
+		return fmt.Errorf("auth: %s session: %w", op, err)
+	}
+	switch result {
+	case "ok":
+		return nil
+	case "missing":
+		return domain.ErrSessionNotFound
+	case "expired":
+		return domain.ErrSessionExpired
+	case "exists":
+		return domain.ErrSessionAlreadyExists
+	case "account":
+		return domain.ErrSessionAccountMismatch
+	case "csrf":
+		return domain.ErrInvalidCSRFToken
+	case "reused":
+		return domain.ErrRefreshTokenReused
+	case "corrupt":
+		return fmt.Errorf("auth: invalid stored session")
+	case "deadline":
+		return fmt.Errorf("auth: invalid session rotation time or deadline")
+	default:
+		return fmt.Errorf("auth: unexpected session script response")
+	}
+}
+
+func validRefreshHash(hash domain.Secret) bool {
+	if len(hash) != 64 {
+		return false
+	}
+	for _, c := range hash {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func validSession(s domain.Session) bool {
+	return s.ID != uuid.Nil && s.AccountID != uuid.Nil && validRefreshHash(s.RefreshTokenHash) && s.CSRFToken != "" &&
+		validSessionTime(s.CreatedAt) && validSessionTime(s.LastRefreshedAt) && validSessionTime(s.ExpiresAt) &&
+		s.LastRefreshedAt.UnixMilli() >= s.CreatedAt.UnixMilli() && s.ExpiresAt.UnixMilli() > s.LastRefreshedAt.UnixMilli()
+}
+
+func validSessionTime(value time.Time) bool {
+	// Redis Sorted Set scores and Lua numbers must represent the timestamp exactly.
+	ms := value.UnixMilli()
+	return ms > 0 && ms <= 1<<53-1
+}
+
+func parseSessionTime(raw string) (time.Time, error) {
+	ms, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.UnixMilli(ms).UTC(), nil
+}
