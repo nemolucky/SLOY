@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/nemolucky/SLOY/backend/internal/config"
+	"github.com/nemolucky/SLOY/backend/internal/modules/auth/token"
 	"github.com/nemolucky/SLOY/backend/internal/shared"
 	"github.com/nemolucky/SLOY/backend/pkg/logger"
 )
@@ -29,6 +30,12 @@ func Run(ctx context.Context) error {
 
 	// The Auth usecase will receive this provider when its routes are wired.
 	if _, err := newMailProvider(cfg, log); err != nil {
+		return err
+	}
+
+	// Auth routes will receive the manager when the usecases are wired.
+	if _, err := token.NewManager(cfg.Auth.AccessSecret, cfg.Auth.RefreshSecret,
+		cfg.Auth.JWTIssuer, cfg.Auth.JWTAudience, cfg.Auth.AccessTTL, cfg.Auth.RefreshTTL); err != nil {
 		return err
 	}
 

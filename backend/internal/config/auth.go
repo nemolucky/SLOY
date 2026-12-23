@@ -9,6 +9,8 @@ import (
 )
 
 type AuthConfig struct {
+	JWTIssuer          string        `env:"AUTH_JWT_ISSUER" envDefault:"sloy"`
+	JWTAudience        string        `env:"AUTH_JWT_AUDIENCE" envDefault:"sloy-api"`
 	AccessSecret       string        `env:"AUTH_ACCESS_SECRET"`
 	RefreshSecret      string        `env:"AUTH_REFRESH_SECRET"`
 	OTPSecret          string        `env:"AUTH_OTP_SECRET"`
@@ -24,12 +26,19 @@ type AuthConfig struct {
 }
 
 func (c AuthConfig) validate(production bool) error {
+	if strings.TrimSpace(c.JWTIssuer) == "" || strings.TrimSpace(c.JWTAudience) == "" {
+		return fmt.Errorf("AUTH_JWT_ISSUER and AUTH_JWT_AUDIENCE must not be blank")
+	}
+	if c.AccessTTL < time.Second {
+		return fmt.Errorf("AUTH_ACCESS_TTL must be at least one second")
+	}
+	if c.RefreshTTL < time.Second {
+		return fmt.Errorf("AUTH_REFRESH_TTL must be at least one second")
+	}
 	for _, field := range []struct {
 		name  string
 		value time.Duration
 	}{
-		{"AUTH_ACCESS_TTL", c.AccessTTL},
-		{"AUTH_REFRESH_TTL", c.RefreshTTL},
 		{"AUTH_OTP_TTL", c.OTPTTL},
 		{"AUTH_OTP_RESEND_INTERVAL", c.OTPResendInterval},
 	} {

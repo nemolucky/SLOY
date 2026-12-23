@@ -96,7 +96,7 @@ PostgreSQL использует нативный `pgxpool`. `POSTGRES_DSN` им�
 [Архитектура Auth и Accounts](docs/auth-accounts.md): границы модулей, OTP, сессии, CSRF и жизненный цикл аккаунта.
 [REST-контракты](docs/auth-accounts-api.md): DTO, HTTP errors, cookies и security requirements.
 
-Настройки подготовлены для будущих модулей; JWT, OTP, отправка почты и удаление аккаунтов пока не реализованы.
+Инфраструктура JWT, OTP и локальной почты готова. Бизнес-маршруты Auth и Accounts ещё не подключены.
 `APP_ENV` задаёт окружение: `development` (по умолчанию), `test`, `staging` или `production`.
 В production `AUTH_COOKIE_SECURE` должен быть `true`, а `MAIL_PROVIDER` не может быть `log`.
 Compose передаёт эти настройки через существующий `env_file: .env`; дублировать их в `environment` не нужно.
@@ -106,6 +106,8 @@ Compose передаёт эти настройки через существую
 | AUTH_ACCESS_SECRET | нет | Отдельный секрет access-токенов |
 | AUTH_REFRESH_SECRET | нет | Отдельный секрет refresh-токенов |
 | AUTH_OTP_SECRET | нет | Отдельный секрет OTP |
+| AUTH_JWT_ISSUER | sloy | Ожидаемый издатель обоих JWT |
+| AUTH_JWT_AUDIENCE | sloy-api | Ожидаемая аудитория обоих JWT |
 | AUTH_ACCESS_TTL | 15m | Срок жизни access-токена |
 | AUTH_REFRESH_TTL | 720h | Срок жизни refresh-токена |
 | AUTH_OTP_TTL | 5m | Срок жизни OTP |
@@ -118,7 +120,7 @@ Compose передаёт эти настройки через существую
 | ACCOUNTS_DELETION_GRACE_PERIOD | 168h | Положительный срок отсрочки удаления |
 | MAIL_PROVIDER | log | Имя будущего почтового провайдера |
 
-Все новые TTL должны быть строго положительными. SameSite `none` требует Secure даже вне production.
+TTL JWT должен быть не меньше секунды, TTL OTP — строго положительным. SameSite `none` требует Secure даже вне production.
 `MAIL_PROVIDER=log` доступен в development и test. При запуске сервер отклоняет неизвестные провайдеры. Для запуска в staging и production требуется добавить почтовый адаптер.
 
 Перед запуском заполните три секрета в локальном `.env`: каждый — независимое значение в стандартном Base64
