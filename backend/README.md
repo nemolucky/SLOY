@@ -93,6 +93,8 @@ PostgreSQL использует нативный `pgxpool`. `POSTGRES_DSN` им�
 
 ## Настройки Auth и Accounts
 
+[Архитектура Auth и Accounts](docs/auth-accounts.md): границы модулей, OTP, сессии, CSRF и жизненный цикл аккаунта.
+
 Настройки подготовлены для будущих модулей; JWT, OTP, отправка почты и удаление аккаунтов пока не реализованы.
 `APP_ENV` задаёт окружение: `development` (по умолчанию), `test`, `staging` или `production`.
 В production `AUTH_COOKIE_SECURE` должен быть `true`, а `MAIL_PROVIDER` не может быть `log`.
