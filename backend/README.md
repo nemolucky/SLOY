@@ -1,85 +1,144 @@
 # backend
 
-Шаблон **modular**. HTTP-сервис на Go 1.25.5+ и chi. Модуль `github.com/nemolucky/SLOY/backend`. Для локальной работы нужны GNU Make и Go, для race-тестов также C-компилятор.
+HTTP-сервис на Go 1.25.5+ и chi. Модуль: `github.com/nemolucky/SLOY/backend`.
+Для локальной разработки нужны Go и GNU Make, для зависимостей — Docker Compose v2.
+Race-тесты требуют C-компилятор.
 
-## Локальный запуск
+## Запуск
+
+Все команды ниже выполняются из `backend`:
 
 ```bash
 make init
+# Замените демонстрационные пароли в .env
 make up
 make migrate-up
 make run
 ```
 
-Проверка из другого терминала
+`make init` копирует `.env.example` в `.env` с правами 0600, если файл отсутствует.
+Существующий `.env` сохраняется и не попадает в Git. Сервер по умолчанию слушает `127.0.0.1:8080`.
 
 ```bash
 curl -i http://127.0.0.1:8080/health/live
 curl -i http://127.0.0.1:8080/health/ready
 ```
 
+`/health/live` возвращает 200, пока HTTP-сервер обрабатывает запросы.
+`/health/ready` проверяет PostgreSQL с таймаутом 2 секунды и возвращает 200 или 503.
+Redis и MinIO пока не проверяются при запуске и в readiness.
+Бизнес-маршруты модулей пока не подключены.
+
+## Структура и зависимости
+
+```text
+cmd/server         — точка входа, сигналы завершения, экспорт OpenAPI
+cmd/migrate        — команды миграций Goose
+internal/config    — чтение .env, env-теги и валидация
+internal/app       — запуск HTTP-сервера и подключение маршрутов
+internal/shared    — общие экземпляры PostgreSQL, Redis и MinIO
+internal/docs      — генерация OpenAPI и HTML-шаблон документации
+internal/modules   — модули приложения
+pkg                — конструкторы postgres, redis, minio и logger
+```
+
+`config.Read()` читает настройки один раз через `caarlos0/env/v11`.
+Переменные окружения процесса имеют приоритет над `.env`.
+`pkg` принимает собственные структуры настроек и не импортирует `internal/config`.
+`internal/shared` преобразует настройки приложения, создаёт клиенты и проверяет PostgreSQL через Ping
+в пределах `STARTUP_TIMEOUT`. При ошибке созданные ресурсы освобождаются.
+`app.Run()` создаёт логгер, общие зависимости и HTTP-сервер. После остановки сервера закрываются Redis и пул PostgreSQL.
+
+В `shared.Shared` доступны `Postgres`, `Redis` и `Minio`.
+Модули должны получать эти экземпляры извне и использовать один общий пул PostgreSQL.
+В `module.go` собирается цепочка `repository → usecase → transport/http`.
+В `app/delivery.go` структура `moduleRoutes` задаёт префикс и функцию регистрации маршрутов.
+Репозитории и `module.go` сейчас оставлены заготовками; в domain, usecase и transport ещё есть демонстрационный код.
+
 ## Конфигурация
 
-Генератор записывает .env с правами 0600. При клонировании make init копирует .env.example только при отсутствии .env. Замените демонстрационные пароли перед запуском. Переменные процесса имеют приоритет. По умолчанию сервер слушает 127.0.0.1:8080. HTTP_ADDR меняет локальный адрес.
-
-- PostgreSQL подключается через нативный pgxpool. POSTGRES_DSN имеет приоритет над полями POSTGRES_* при локальном запуске API и миграций. Проверяйте целевую базу перед изменениями.
-- Redis доступен в Dependencies.Cache. REDIS_ADDR задаёт адрес, REDIS_PASSWORD нужен при подключении к внешнему серверу с паролем.
-- Клиент MinIO доступен в Dependencies.Storage. Для локального S3 в Compose используется Silo (pgsty/silo), имя сервиса — minio. S3_ENDPOINT задаётся без схемы. Для HTTPS включите S3_TLS=true. Проверка готовности вызывает ListBuckets, нужны соответствующие права. Бакеты автоматически не создаются.
-
-Настройки приложения загружаются один раз в `internal/config.Config`. Поля структур описаны тегами `env` и `envDefault` (библиотека `caarlos0/env/v11`). Ошибки формата и недопустимые значения приводят к остановке до подключения зависимостей.
-
-Таймауты задаются длительностями Go (`5s`, `30m`):
+Полный шаблон находится в `.env.example`. Длительности задаются в формате Go: `5s`, `30m`.
+HTTP-таймауты, `STARTUP_TIMEOUT` и обе длительности PostgreSQL должны быть строго положительными.
+Ноль и отрицательные длительности PostgreSQL отклоняются как при чтении env, так и в `pkg/postgres.New`.
 
 | Переменная | По умолчанию | Назначение |
 | --- | --- | --- |
-| HTTP_READ_HEADER_TIMEOUT | 5s | Чтение заголовков запроса |
-| HTTP_READ_TIMEOUT | 10s | Чтение всего запроса |
+| HTTP_ADDR | 127.0.0.1:8080 | Адрес HTTP-сервера |
+| HTTP_READ_HEADER_TIMEOUT | 5s | Чтение заголовков |
+| HTTP_READ_TIMEOUT | 10s | Чтение запроса |
 | HTTP_WRITE_TIMEOUT | 10s | Запись ответа |
 | HTTP_IDLE_TIMEOUT | 60s | Ожидание следующего запроса |
-| HTTP_SHUTDOWN_TIMEOUT | 10s | Завершение сервера |
-| STARTUP_TIMEOUT | 6s | Общий срок проверки зависимостей при запуске |
+| HTTP_SHUTDOWN_TIMEOUT | 10s | Завершение HTTP-сервера |
+| STARTUP_TIMEOUT | 6s | Проверка PostgreSQL при запуске |
 | POSTGRES_MAX_CONNS | 20 | Максимум соединений на экземпляр API |
 | POSTGRES_MIN_IDLE_CONNS | 2 | Минимальный запас свободных соединений |
-| POSTGRES_CONN_MAX_LIFETIME | 30m | Максимальное время жизни соединения |
+| POSTGRES_CONN_MAX_LIFETIME | 30m | Время жизни соединения |
 | POSTGRES_CONN_MAX_IDLE_TIME | 5m | Максимальное время простоя соединения |
+| LOG_LEVEL | info | Уровень debug, info, warn или error |
+| LOG_FORMAT | json | Формат json или text |
+| LOG_ADD_SOURCE | false | Добавлять место вызова в лог |
 
-HTTP-таймауты и STARTUP_TIMEOUT должны быть положительными. POSTGRES_MAX_CONNS — положительное целое, POSTGRES_MIN_IDLE_CONNS — от нуля до POSTGRES_MAX_CONNS. Нулевые длительности PostgreSQL отключают соответствующее ограничение. Эти настройки пула применяются к API. Команда миграций Goose использует отдельное подключение через адаптер pgx/stdlib, поскольку Goose требует database/sql.
+`POSTGRES_MAX_CONNS` — положительное целое, `POSTGRES_MIN_IDLE_CONNS` — от нуля до `POSTGRES_MAX_CONNS`.
+Пулы нескольких экземпляров API суммируются.
 
-## Добавление модуля
+PostgreSQL использует нативный `pgxpool`. `POSTGRES_DSN` имеет приоритет над полями
+`POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_SSL_MODE`.
+Команда миграций читает только настройки PostgreSQL через `ReadPostgres()` и использует отдельное подключение
+через `pgx/stdlib`, поскольку Goose требует `database/sql`.
 
-Из корня проекта с установленным gostart 0.4 выполните команду с новым именем.
+Для Redis задаются `REDIS_ADDR` и `REDIS_PASSWORD`.
+Для MinIO: `S3_ENDPOINT` без схемы, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_TLS`.
+Бакеты автоматически не создаются. Логгер пишет в stderr, настраивается до создания общих зависимостей
+и устанавливается как стандартный `slog.Logger`.
+
+## Миграции
 
 ```bash
-gostart module reviews
+make migrate-create NAME=add_example
+# Заполните секции Up и Down созданного SQL-файла
 make migrate-up
-make docs
-make test
-make run
+make migrate-status
+make migrate-version
 ```
 
-В internal/modules/reviews слой domain содержит сущность и правила создания. Usecase описывает сценарии и интерфейс Repository. Пакет repository реализует этот интерфейс, а transport/http содержит обработчики и DTO. В module.go собираются зависимости. Для отдельной проверки выполните `go test ./internal/modules/reviews/...`. Подключение маршрутов вынесено в internal/app/register_reviews_module.go. Перезапустите работающий сервер, чтобы увидеть изменения. В .gostart.json хранится конфигурация для генерации следующих модулей. Добавьте этот файл в Git.
+`make migrate-down` откатывает последнюю миграцию и может удалить данные.
+Проверяйте целевую базу перед применением команд.
+
+Изолированная проверка миграций создаёт собственный временный PostgreSQL 18 в Docker:
 
 ```bash
-curl -i -H 'Content-Type: application/json' -d '{"name":"Медовик"}' http://127.0.0.1:8080/api/v1/reviews
-curl -i http://127.0.0.1:8080/api/v1/reviews
+SLOY_MIGRATION_TEST=1 go test -v ./migrations
 ```
 
-Каждый модуль демонстрирует один и тот же контракт. POST принимает name длиной от 1 до 120 символов и возвращает 201. GET возвращает до 100 последних записей. Записи сохраняются в таблице mod_<имя>. Команда make migrate-create NAME=add_column создаёт заготовку SQL. Перед make migrate-up заполните Up и Down. Проверяйте состояние через make migrate-status. Команда make migrate-down откатывает последнюю миграцию и может удалить данные. Перед публикацией добавьте проверку прав и бизнес-правила.
+Без этой переменной интеграционный тест миграций пропускается.
 
 ## Документация API
 
-Откройте [интерактивную страницу](http://127.0.0.1:8080/docs) или [OpenAPI 3.0.3](http://127.0.0.1:8080/openapi.json). Страница работает без CDN. Кнопка POST действительно создаёт запись. Экспорт через make docs сохраняет docs/openapi.json без подключения к сервисам. При изменении полей и операций обновите описание в internal/app/docs.go.
+```bash
+make docs
+```
+
+Экспорт сохраняет `docs/openapi.json` без подключения к сервисам.
+Генератор находится в `internal/docs/docs.go`; спецификация описывает health-маршруты.
+HTML-шаблон сохранён в `internal/docs/docs.html`. HTTP-маршруты `/docs` и `/openapi.json` пока не подключены.
 
 ## Проверки
 
-make help показывает доступные команды. make fmt форматирует код. make ci проверяет форматирование, запускает vet, тесты с race, сборку и golangci-lint. Первый запуск скачивает линтер. GitHub Actions выполняет make ci при push и pull request.
+```bash
+make fmt-check
+make vet
+make test
+make test-race
+make build
+```
+
+`make fmt` форматирует код. `make fmt-check` проверяет `cmd`, `internal` и `pkg`.
+`make ci` также запускает golangci-lint; первый запуск скачивает линтер.
+GitHub Actions выполняет проверки при push и pull request. `make help` выводит команды.
 
 ## Docker
 
-Для локальной разработки с Docker Compose v2 и GNU Make
-
 ```bash
-# Если .env отсутствует, скопируйте .env.example и замените пароли
 make docker-check
 make docker-up
 make ps
@@ -87,11 +146,15 @@ make logs
 make down
 ```
 
-make docker-up собирает образ, запускает зависимости, применяет миграции к локальному PostgreSQL через одноразовый контейнер, запускает API и ждёт готовности. Повторите после изменения кода. Опубликованные порты привязаны к 127.0.0.1. make down сохраняет именованные тома.
+`make docker-up` собирает образ, запускает PostgreSQL, Redis и MinIO, применяет миграции
+через одноразовый контейнер и запускает API с проверкой `/health/ready`.
+В контейнере API слушает `:8080`, зависимости доступны по именам сервисов.
+`POSTGRES_DSN` сбрасывается, используются параметры контейнерного PostgreSQL.
+`make down` сохраняет именованные тома.
 
-В Compose API использует postgres:5432, POSTGRES_DSN внутри контейнера сбрасывается. После инициализации тома изменяйте пароль в самой БД и .env согласованно. Для подключения используйте make db-shell.
+Порты опубликованы на `127.0.0.1`: API — 8080, PostgreSQL — `POSTGRES_PORT`, Redis — 6379,
+S3 — 9000, консоль MinIO — 9001. Локальный Redis работает без пароля и постоянного тома.
+Для S3 используется Silo, сервис в Compose называется `minio`; вход в консоль — по `S3_ACCESS_KEY` и `S3_SECRET_KEY`.
 
-Локальный Redis работает на 6379 без пароля и постоянного тома.
-
-Silo слушает 9000, консоль доступна на http://127.0.0.1:9001. Для входа используйте S3_ACCESS_KEY и S3_SECRET_KEY из .env. Эти локальные учётные данные дают права администратора.
-
+После инициализации PostgreSQL меняйте пароль в самой БД и `.env` согласованно.
+`make db-shell` открывает psql в контейнере.

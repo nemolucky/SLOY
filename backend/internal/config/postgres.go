@@ -38,11 +38,11 @@ func (c PostgresConfig) validate() error {
 	if c.MinIdleConns < 0 || c.MinIdleConns > c.MaxConns {
 		return fmt.Errorf("POSTGRES_MIN_IDLE_CONNS must be between zero and POSTGRES_MAX_CONNS")
 	}
-	if c.ConnMaxLifetime < 0 {
-		return fmt.Errorf("POSTGRES_CONN_MAX_LIFETIME must be non-negative")
+	if c.ConnMaxLifetime <= 0 {
+		return fmt.Errorf("POSTGRES_CONN_MAX_LIFETIME must be positive")
 	}
-	if c.ConnMaxIdleTime < 0 {
-		return fmt.Errorf("POSTGRES_CONN_MAX_IDLE_TIME must be non-negative")
+	if c.ConnMaxIdleTime <= 0 {
+		return fmt.Errorf("POSTGRES_CONN_MAX_IDLE_TIME must be positive")
 	}
 	return nil
 }

@@ -19,6 +19,7 @@ func Load() error {
 }
 
 type Config struct {
+	Logger         LoggerConfig
 	Server         HTTPServerConfig
 	Postgres       PostgresConfig
 	Redis          RedisConfig

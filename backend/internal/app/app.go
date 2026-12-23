@@ -5,18 +5,43 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"time"
+
+	"github.com/nemolucky/SLOY/backend/internal/config"
+	"github.com/nemolucky/SLOY/backend/internal/shared"
+	"github.com/nemolucky/SLOY/backend/pkg/logger"
 )
 
 func Run(ctx context.Context) error {
-	server := &http.Server{
-		Addr:              "127.0.0.1:8080",
-		Handler:           http.NewServeMux(),
-		ReadHeaderTimeout: 5 * time.Second,
+	cfg, err := config.Read()
+	if err != nil {
+		return err
 	}
+
+	log, err := logger.New(logger.Config{
+		Level:     cfg.Logger.Level,
+		Format:    cfg.Logger.Format,
+		AddSource: cfg.Logger.AddSource,
+	})
+	if err != nil {
+		return err
+	}
+	slog.SetDefault(log)
+
+	deps, err := shared.New(ctx, *cfg)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := deps.Close(); err != nil {
+			log.Warn("close shared clients", "error", err)
+		}
+	}()
+
+	server := newDelivery(cfg.Server, deps.Postgres.Ping)
+
 	done := make(chan error, 1)
 	go func() { done <- server.ListenAndServe() }()
-	slog.Info("backend starting", "addr", server.Addr)
+	log.Info("backend starting", "addr", server.Addr)
 
 	select {
 	case err := <-done:
@@ -25,7 +50,7 @@ func Run(ctx context.Context) error {
 		}
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			_ = server.Close()

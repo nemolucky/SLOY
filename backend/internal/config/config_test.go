@@ -75,6 +75,8 @@ func TestPostgresPool(t *testing.T) {
 		{"POSTGRES_MIN_IDLE_CONNS", "-1"},
 		{"POSTGRES_MIN_IDLE_CONNS", "21"},
 		{"POSTGRES_CONN_MAX_LIFETIME", "-1s"},
+		{"POSTGRES_CONN_MAX_LIFETIME", "0s"},
+		{"POSTGRES_CONN_MAX_IDLE_TIME", "0s"},
 		{"POSTGRES_CONN_MAX_IDLE_TIME", "invalid"},
 	} {
 		t.Run(tc.key+tc.value, func(t *testing.T) {
@@ -86,8 +88,6 @@ func TestPostgresPool(t *testing.T) {
 		})
 	}
 	t.Setenv("POSTGRES_MIN_IDLE_CONNS", "0")
-	t.Setenv("POSTGRES_CONN_MAX_LIFETIME", "0s")
-	t.Setenv("POSTGRES_CONN_MAX_IDLE_TIME", "0s")
 	if _, err := ReadPostgres(); err != nil {
 		t.Fatal(err)
 	}
