@@ -27,6 +27,11 @@ func Run(ctx context.Context) error {
 	}
 	slog.SetDefault(log)
 
+	// The Auth usecase will receive this provider when its routes are wired.
+	if _, err := newMailProvider(cfg, log); err != nil {
+		return err
+	}
+
 	deps, err := shared.New(ctx, *cfg)
 	if err != nil {
 		return err

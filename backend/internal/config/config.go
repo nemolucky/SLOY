@@ -67,7 +67,7 @@ func (c Config) validate() error {
 	if err := c.Accounts.validate(); err != nil {
 		return err
 	}
-	if err := c.Mail.validate(production); err != nil {
+	if err := c.Mail.validate(c.Environment); err != nil {
 		return err
 	}
 	return nil

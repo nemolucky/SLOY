@@ -166,6 +166,7 @@ func TestEnvironmentCookieMailRules(t *testing.T) {
 		{"development", "false", "lax", "log", true},
 		{"test", "false", "strict", "log", true},
 		{"staging", "true", "lax", "smtp", true},
+		{"staging", "true", "lax", "log", false},
 		{"production", "true", "lax", "smtp", true},
 		{"production", "false", "lax", "smtp", false},
 		{"production", "true", "strict", "log", false},
