@@ -32,7 +32,7 @@ migrate-up migrate-down migrate-status migrate-version:
 fmt:
 	go fmt ./...
 fmt-check:
-	@test -z "$$(gofmt -l cmd internal)" || (gofmt -l cmd internal && exit 1)
+	@test -z "$$(gofmt -l cmd internal pkg)" || (gofmt -l cmd internal pkg && exit 1)
 lint:
 	$(LINT) run
 lint-fix:
