@@ -1,0 +1,20 @@
+package usecase
+
+import (
+	"errors"
+	"time"
+
+	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
+)
+
+var (
+	ErrInvalidEmail    = errors.New("auth: invalid email")
+	ErrInvalidClientIP = errors.New("auth: invalid client IP")
+)
+
+type RateLimitError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitError) Error() string { return domain.ErrRateLimitExceeded.Error() }
+func (e *RateLimitError) Unwrap() error { return domain.ErrRateLimitExceeded }

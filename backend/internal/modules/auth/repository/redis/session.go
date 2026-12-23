@@ -43,13 +43,13 @@ func (r *RedisSessions) Create(ctx context.Context, s domain.Session) error {
 		s.LastRefreshedAt.UnixMilli(), s.ID.String(), s.ExpiresAt.UnixMilli())
 }
 
-func (r *RedisSessions) GetByID(ctx context.Context, id uuid.UUID) (domain.Session, error) {
+func (r *RedisSessions) GetByID(ctx context.Context, id uuid.UUID) (*domain.Session, error) {
 	fields, err := r.client.HGetAll(ctx, sessionKey(id)).Result()
 	if err != nil {
-		return domain.Session{}, fmt.Errorf("auth: read session: %w", err)
+		return nil, fmt.Errorf("auth: read session: %w", err)
 	}
 	if len(fields) == 0 {
-		return domain.Session{}, domain.ErrSessionNotFound
+		return nil, domain.ErrSessionNotFound
 	}
 	accountID, err1 := uuid.Parse(fields["account_id"])
 	created, err2 := parseSessionTime(fields["created_at"])
@@ -58,12 +58,12 @@ func (r *RedisSessions) GetByID(ctx context.Context, id uuid.UUID) (domain.Sessi
 	s := domain.Session{ID: id, AccountID: accountID, RefreshTokenHash: domain.Secret(fields["refresh_token_hash"]),
 		CSRFToken: domain.Secret(fields["csrf_token"]), CreatedAt: created, LastRefreshedAt: refreshed, ExpiresAt: expiry}
 	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || !validSession(s) {
-		return domain.Session{}, fmt.Errorf("auth: invalid stored session")
+		return nil, fmt.Errorf("auth: invalid stored session")
 	}
 	if s.IsExpired(time.Now()) {
-		return domain.Session{}, domain.ErrSessionExpired
+		return nil, domain.ErrSessionExpired
 	}
-	return s, nil
+	return &s, nil
 }
 
 func (r *RedisSessions) Rotate(ctx context.Context, change usecase.SessionRotation) error {

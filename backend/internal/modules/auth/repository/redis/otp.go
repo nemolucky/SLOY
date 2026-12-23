@@ -63,52 +63,52 @@ func (r *RedisOTP) Create(ctx context.Context, c domain.OTPChallenge, ttl time.D
 	}
 }
 
-func (r *RedisOTP) GetByID(ctx context.Context, id uuid.UUID) (domain.OTPChallenge, error) {
+func (r *RedisOTP) GetByID(ctx context.Context, id uuid.UUID) (*domain.OTPChallenge, error) {
 	fields, err := r.client.HMGet(ctx, otpKey(id), "email", "purpose", "account_id", "session_id", "code_hash", "attempts", "created_at", "expires_at").Result()
 	if err != nil {
-		return domain.OTPChallenge{}, fmt.Errorf("auth: get OTP challenge: %w", err)
+		return nil, fmt.Errorf("auth: get OTP challenge: %w", err)
 	}
 	if fields[0] == nil {
-		return domain.OTPChallenge{}, domain.ErrOTPChallengeNotFound
+		return nil, domain.ErrOTPChallengeNotFound
 	}
 	return parseOTP(id, fields)
 }
 
-func (r *RedisOTP) VerifyAndConsume(ctx context.Context, id uuid.UUID, hash domain.Secret, maxAttempts int, binding *usecase.OTPDeletionBinding) (domain.OTPChallenge, error) {
+func (r *RedisOTP) VerifyAndConsume(ctx context.Context, id uuid.UUID, hash domain.Secret, maxAttempts int, binding *usecase.OTPDeletionBinding) (*domain.OTPChallenge, error) {
 	if maxAttempts <= 0 || hash == "" {
-		return domain.OTPChallenge{}, fmt.Errorf("auth: invalid OTP verification parameters")
+		return nil, fmt.Errorf("auth: invalid OTP verification parameters")
 	}
 	mode, accountID, sessionID := "public", "", ""
 	if binding != nil {
 		if binding.AccountID == uuid.Nil || binding.SessionID == uuid.Nil {
-			return domain.OTPChallenge{}, domain.ErrOTPBindingMismatch
+			return nil, domain.ErrOTPBindingMismatch
 		}
 		mode, accountID, sessionID = "delete", binding.AccountID.String(), binding.SessionID.String()
 	}
 	result, err := r.verify.Run(ctx, r.client, []string{otpKey(id)}, string(hash), maxAttempts, mode, accountID, sessionID).Slice()
 	if err != nil {
-		return domain.OTPChallenge{}, fmt.Errorf("auth: verify OTP challenge: %w", err)
+		return nil, fmt.Errorf("auth: verify OTP challenge: %w", err)
 	}
 	if len(result) == 0 {
-		return domain.OTPChallenge{}, fmt.Errorf("auth: empty OTP verification result")
+		return nil, fmt.Errorf("auth: empty OTP verification result")
 	}
 	switch result[0] {
 	case "ok":
 		return parseOTP(id, result[1:])
 	case "missing":
-		return domain.OTPChallenge{}, domain.ErrOTPChallengeNotFound
+		return nil, domain.ErrOTPChallengeNotFound
 	case "expired":
-		return domain.OTPChallenge{}, domain.ErrOTPExpired
+		return nil, domain.ErrOTPExpired
 	case "purpose":
-		return domain.OTPChallenge{}, domain.ErrOTPPurposeMismatch
+		return nil, domain.ErrOTPPurposeMismatch
 	case "binding":
-		return domain.OTPChallenge{}, domain.ErrOTPBindingMismatch
+		return nil, domain.ErrOTPBindingMismatch
 	case "attempts":
-		return domain.OTPChallenge{}, domain.ErrOTPAttemptsExceeded
+		return nil, domain.ErrOTPAttemptsExceeded
 	case "invalid":
-		return domain.OTPChallenge{}, domain.ErrInvalidOTP
+		return nil, domain.ErrInvalidOTP
 	default:
-		return domain.OTPChallenge{}, fmt.Errorf("auth: unexpected OTP verification result")
+		return nil, fmt.Errorf("auth: unexpected OTP verification result")
 	}
 }
 
@@ -119,9 +119,9 @@ func (r *RedisOTP) Delete(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func parseOTP(id uuid.UUID, fields []any) (domain.OTPChallenge, error) {
-	invalid := func() (domain.OTPChallenge, error) {
-		return domain.OTPChallenge{}, fmt.Errorf("auth: invalid stored OTP challenge")
+func parseOTP(id uuid.UUID, fields []any) (*domain.OTPChallenge, error) {
+	invalid := func() (*domain.OTPChallenge, error) {
+		return nil, fmt.Errorf("auth: invalid stored OTP challenge")
 	}
 	var values [8]string
 	if len(fields) != len(values) {
@@ -152,5 +152,5 @@ func parseOTP(id uuid.UUID, fields []any) (domain.OTPChallenge, error) {
 			*dest = &parsed
 		}
 	}
-	return challenge, nil
+	return &challenge, nil
 }

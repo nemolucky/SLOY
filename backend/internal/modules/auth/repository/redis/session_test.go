@@ -54,7 +54,7 @@ func TestRedisSessionsIntegration(t *testing.T) {
 		expectExpiry(t, sessionKey(short.ID), short.ExpiresAt)
 		got, err := repo.GetByID(ctx, short.ID)
 		requireError(t, err, nil)
-		if got != short {
+		if got == nil || *got != short {
 			t.Fatal("stored session differs")
 		}
 		expectExpiry(t, sessionKey(short.ID), short.ExpiresAt)
@@ -97,7 +97,7 @@ func TestRedisSessionsIntegration(t *testing.T) {
 		requireError(t, repo.Create(ctx, s), nil)
 		requireError(t, client.HSet(ctx, sessionKey(s.ID), "expires_at", "invalid").Err(), nil)
 		got, err := repo.GetByID(ctx, s.ID)
-		if err == nil || got.ID != uuid.Nil {
+		if err == nil || got != nil {
 			t.Fatal("corrupt session accepted")
 		}
 		if err := repo.Rotate(ctx, rotation(s)); err == nil {
@@ -122,7 +122,7 @@ func TestRedisSessionsIntegration(t *testing.T) {
 		s.RefreshTokenHash = change.NewHash
 		s.ExpiresAt = change.ExpiresAt
 		s.LastRefreshedAt = change.RefreshedAt
-		if got != s {
+		if got == nil || *got != s {
 			t.Fatal("rotation changed incorrect fields")
 		}
 		score, err := client.ZScore(ctx, sessionIndexKey(s.AccountID), s.ID.String()).Result()

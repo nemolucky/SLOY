@@ -79,6 +79,8 @@ func TestAuthAccountsInvalidValues(t *testing.T) {
 		{"APP_ENV", "prodution"},
 		{"AUTH_ACCESS_TTL", "0s"}, {"AUTH_ACCESS_TTL", "-1m"},
 		{"AUTH_REFRESH_TTL", "0s"}, {"AUTH_REFRESH_TTL", "-1h"},
+		{"AUTH_OTP_IP_MAX", "5"}, {"AUTH_OTP_IP_WINDOW", "1m"},
+		{"AUTH_OTP_IP_MAX", "-1"}, {"AUTH_OTP_IP_WINDOW", "-1s"},
 		{"AUTH_OTP_TTL", "0s"}, {"AUTH_OTP_TTL", "-1s"},
 		{"AUTH_OTP_RESEND_INTERVAL", "0s"}, {"AUTH_OTP_RESEND_INTERVAL", "-1s"},
 		{"AUTH_OTP_LENGTH", "5"}, {"AUTH_OTP_LENGTH", "9"},

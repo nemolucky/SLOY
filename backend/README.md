@@ -115,10 +115,16 @@ Compose передаёт эти настройки через существую
 | AUTH_OTP_MAX_ATTEMPTS | 5 | Положительное число попыток |
 | AUTH_OTP_RESEND_INTERVAL | 60s | Положительный интервал повторной отправки |
 | AUTH_OTP_MAX_SENDS_PER_HOUR | 5 | Положительный лимит отправок за час |
+| AUTH_OTP_IP_MAX | нет | Число выдач OTP на IP за окно |
+| AUTH_OTP_IP_WINDOW | нет | Длительность окна ограничения по IP |
 | AUTH_COOKIE_SECURE | false | Cookie только по HTTPS |
 | AUTH_COOKIE_SAME_SITE | lax | lax, strict или none |
 | ACCOUNTS_DELETION_GRACE_PERIOD | 168h | Положительный срок отсрочки удаления |
 | MAIL_PROVIDER | log | Имя будущего почтового провайдера |
+
+Для Register настройте оба параметра IP-лимита. Пустая пара сохраняет запуск сервера,
+но лимитер отклоняет попытку регистрации до отправки письма. IP передаёт вызывающий слой
+из доверенного источника. HTTP-маршрут регистрации пока не подключён.
 
 TTL JWT должен быть не меньше секунды, TTL OTP — строго положительным. SameSite `none` требует Secure даже вне production.
 `MAIL_PROVIDER=log` доступен в development и test. При запуске сервер отклоняет неизвестные провайдеры. Для запуска в staging и production требуется добавить почтовый адаптер.
@@ -169,7 +175,7 @@ make migrate-version
 Изолированная проверка миграций создаёт собственный временный PostgreSQL 18 в Docker:
 
 ```bash
-SLOY_MIGRATION_TEST=1 go test -v ./migrations
+SLOY_MIGRATION_TEST=1 go test -v ./migrations/tests
 ```
 
 Без этой переменной интеграционный тест миграций пропускается.

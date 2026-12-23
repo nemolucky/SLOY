@@ -31,7 +31,7 @@ func TestIssueTokenPair(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, c := range []domain.TokenClaims{access, refresh} {
+		for _, c := range []*domain.TokenClaims{access, refresh} {
 			if c.AccountID != account || c.SessionID != session || !c.IssuedAt.Equal(now) {
 				t.Fatal("identity or issuance time changed")
 			}

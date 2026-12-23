@@ -9,6 +9,8 @@ import (
 )
 
 type AuthConfig struct {
+	OTPIPMax           int           `env:"AUTH_OTP_IP_MAX"`
+	OTPIPWindow        time.Duration `env:"AUTH_OTP_IP_WINDOW"`
 	JWTIssuer          string        `env:"AUTH_JWT_ISSUER" envDefault:"sloy"`
 	JWTAudience        string        `env:"AUTH_JWT_AUDIENCE" envDefault:"sloy-api"`
 	AccessSecret       string        `env:"AUTH_ACCESS_SECRET"`
@@ -55,6 +57,10 @@ func (c AuthConfig) validate(production bool) error {
 	if c.OTPMaxSendsPerHour <= 0 {
 		return fmt.Errorf("AUTH_OTP_MAX_SENDS_PER_HOUR must be positive")
 	}
+	if (c.OTPIPMax != 0 || c.OTPIPWindow != 0) && (c.OTPIPMax <= 0 || c.OTPIPWindow < time.Millisecond) {
+		return fmt.Errorf("AUTH_OTP_IP_MAX and AUTH_OTP_IP_WINDOW must be configured together with positive values")
+	}
+
 	switch c.CookieSameSite {
 	case "lax", "strict", "none":
 	default:

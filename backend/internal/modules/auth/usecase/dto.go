@@ -1,0 +1,42 @@
+package usecase
+
+import (
+	"net/netip"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
+)
+
+type RegisterInput struct {
+	Email string
+	IP    netip.Addr
+}
+
+type RegisterOutput struct {
+	ChallengeID uuid.UUID
+	ExpiresIn   int64
+	ResendAfter int64
+}
+
+type OTPDeletionBinding struct {
+	AccountID uuid.UUID
+	SessionID uuid.UUID
+}
+
+type OTPRateLimits struct {
+	Cooldown     time.Duration
+	EmailPerHour int
+	IPMax        int
+	IPWindow     time.Duration
+}
+
+type SessionRotation struct {
+	SessionID   uuid.UUID
+	AccountID   uuid.UUID
+	CurrentHash domain.Secret
+	NewHash     domain.Secret
+	CSRFToken   domain.Secret
+	RefreshedAt time.Time
+	ExpiresAt   time.Time
+}

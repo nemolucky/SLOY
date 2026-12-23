@@ -47,43 +47,43 @@ func NewPostgres(pool *pgxpool.Pool) *Postgres {
 	return &Postgres{pool: pool}
 }
 
-func (r *Postgres) Create(ctx context.Context, email string) (domain.Account, error) {
+func (r *Postgres) Create(ctx context.Context, email string) (*domain.Account, error) {
 	db, err := postgres.Executor(ctx, r.pool)
 	if err != nil {
-		return domain.Account{}, err
+		return nil, err
 	}
 	account, err := scanAccount(db.QueryRow(ctx, createAccountSQL, email))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "accounts_email_uq" {
-		return domain.Account{}, domain.ErrAccountAlreadyExists
+		return nil, domain.ErrAccountAlreadyExists
 	}
 	return accountResult("create", account, err)
 }
 
-func (r *Postgres) GetByID(ctx context.Context, id uuid.UUID) (domain.Account, error) {
+func (r *Postgres) GetByID(ctx context.Context, id uuid.UUID) (*domain.Account, error) {
 	db, err := postgres.Executor(ctx, r.pool)
 	if err != nil {
-		return domain.Account{}, err
+		return nil, err
 	}
 	account, err := scanAccount(db.QueryRow(ctx, getAccountByIDSQL, id))
 	return accountResult("get by ID", account, err)
 }
 
-func (r *Postgres) GetByEmail(ctx context.Context, email string) (domain.Account, error) {
+func (r *Postgres) GetByEmail(ctx context.Context, email string) (*domain.Account, error) {
 	db, err := postgres.Executor(ctx, r.pool)
 	if err != nil {
-		return domain.Account{}, err
+		return nil, err
 	}
 	account, err := scanAccount(db.QueryRow(ctx, getAccountByEmailSQL, email))
 	return accountResult("get by email", account, err)
 }
 
-func (r *Postgres) SoftDelete(ctx context.Context, id uuid.UUID, now time.Time) (domain.Account, error) {
+func (r *Postgres) SoftDelete(ctx context.Context, id uuid.UUID, now time.Time) (*domain.Account, error) {
 	return r.update(ctx, "soft delete", id, domain.ErrAccountDeleted,
 		softDeleteAccountSQL, now)
 }
 
-func (r *Postgres) Restore(ctx context.Context, id uuid.UUID, now, cutoff time.Time) (domain.Account, error) {
+func (r *Postgres) Restore(ctx context.Context, id uuid.UUID, now, cutoff time.Time) (*domain.Account, error) {
 	return r.update(ctx, "restore", id, domain.ErrRestorePeriodExpired,
 		restoreAccountSQL, now, cutoff)
 }
@@ -101,7 +101,9 @@ func (r *Postgres) ListPendingAnonymization(ctx context.Context, cutoff time.Tim
 		return nil, fmt.Errorf("accounts: list pending anonymization: %w", err)
 	}
 	accounts, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Account, error) {
-		return scanAccount(row)
+		var account domain.Account
+		err := scanAccountFields(row, &account)
+		return account, err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("accounts: list pending anonymization: %w", err)
@@ -109,15 +111,15 @@ func (r *Postgres) ListPendingAnonymization(ctx context.Context, cutoff time.Tim
 	return accounts, nil
 }
 
-func (r *Postgres) Anonymize(ctx context.Context, id uuid.UUID, now, cutoff time.Time) (domain.Account, error) {
+func (r *Postgres) Anonymize(ctx context.Context, id uuid.UUID, now, cutoff time.Time) (*domain.Account, error) {
 	return r.update(ctx, "anonymize", id, domain.ErrAccountStateConflict,
 		anonymizeAccountSQL, now, cutoff)
 }
 
-func (r *Postgres) update(ctx context.Context, operation string, id uuid.UUID, deletedError error, query string, times ...time.Time) (domain.Account, error) {
+func (r *Postgres) update(ctx context.Context, operation string, id uuid.UUID, deletedError error, query string, times ...time.Time) (*domain.Account, error) {
 	db, err := postgres.Executor(ctx, r.pool)
 	if err != nil {
-		return domain.Account{}, err
+		return nil, err
 	}
 	args := []any{id}
 	for _, timestamp := range times {
@@ -140,21 +142,24 @@ func (r *Postgres) update(ctx context.Context, operation string, id uuid.UUID, d
 	return accountResult(operation, account, err)
 }
 
-func scanAccount(row pgx.Row) (domain.Account, error) {
+func scanAccount(row pgx.Row) (*domain.Account, error) {
 	var account domain.Account
-	err := row.Scan(&account.ID, &account.Email, &account.Role, &account.Status, &account.CreatedAt, &account.UpdatedAt, &account.DeletedAt, &account.AnonymizedAt)
-	if err != nil {
-		return domain.Account{}, err
+	if err := scanAccountFields(row, &account); err != nil {
+		return nil, err
 	}
-	return account, nil
+	return &account, nil
 }
 
-func accountResult(operation string, account domain.Account, err error) (domain.Account, error) {
+func scanAccountFields(row pgx.Row, account *domain.Account) error {
+	return row.Scan(&account.ID, &account.Email, &account.Role, &account.Status, &account.CreatedAt, &account.UpdatedAt, &account.DeletedAt, &account.AnonymizedAt)
+}
+
+func accountResult(operation string, account *domain.Account, err error) (*domain.Account, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = domain.ErrAccountNotFound
 	}
 	if err != nil {
-		return domain.Account{}, fmt.Errorf("accounts: %s: %w", operation, err)
+		return nil, fmt.Errorf("accounts: %s: %w", operation, err)
 	}
 	return account, nil
 }
