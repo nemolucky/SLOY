@@ -94,6 +94,7 @@ PostgreSQL использует нативный `pgxpool`. `POSTGRES_DSN` им�
 ## Настройки Auth и Accounts
 
 [Архитектура Auth и Accounts](docs/auth-accounts.md): границы модулей, OTP, сессии, CSRF и жизненный цикл аккаунта.
+[REST-контракты](docs/auth-accounts-api.md): DTO, HTTP errors, cookies и security requirements.
 
 Настройки подготовлены для будущих модулей; JWT, OTP, отправка почты и удаление аккаунтов пока не реализованы.
 `APP_ENV` задаёт окружение: `development` (по умолчанию), `test`, `staging` или `production`.
@@ -161,7 +162,7 @@ make docs
 ```
 
 Экспорт сохраняет `docs/openapi.json` без подключения к сервисам.
-Генератор находится в `internal/docs/docs.go`; спецификация описывает health-маршруты.
+Генератор находится в `internal/docs/docs.go`; спецификация описывает health-маршруты и запланированные Auth/Accounts (`x-implementation-status: planned`).
 HTML-шаблон сохранён в `internal/docs/docs.html`. HTTP-маршруты `/docs` и `/openapi.json` пока не подключены.
 
 ## Проверки

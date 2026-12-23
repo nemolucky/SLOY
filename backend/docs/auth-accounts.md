@@ -74,8 +74,8 @@ Access JWT действует 15 минут, Refresh JWT — 30 дней (`720h`
 Точный алгоритм, issuer/audience и формат claims ещё не утверждены.
 
 Оба JWT передаются в HttpOnly cookies, `SameSite=Lax`, `Secure=true` в production.
-Cookie Path должен позволять получать refresh на `/api/v1/auth/csrf`, а также refresh/logout;
-имена и область cookies фиксируются отдельно. При logout cookies удаляются с теми же Path/Domain.
+Имена и область cookies зафиксированы [REST-контрактом](auth-accounts-api.md#cookies-и-openapi-security):
+`access_token` с Path=/api/v1, `refresh_token` с Path=/api/v1/auth, без Domain. При logout cookies удаляются с теми же Path/Domain.
 JWT и секреты подписи не пишутся в логи.
 
 У аккаунта может быть несколько независимых сессий. Каждая содержит идентификатор аккаунта,
@@ -217,7 +217,7 @@ Cooldown и лимит отправок общие для email: смена на
 
 ## 7. Предварительный HTTP API
 
-Все маршруты ниже запланированы. Подробные DTO, коды ошибок и OpenAPI разрабатываются отдельно.
+Все маршруты ниже запланированы. DTO, коды ошибок и cookie/security-политика зафиксированы в [REST-контрактах](auth-accounts-api.md); машиночитаемая спецификация генерируется существующим `WriteSpec`.
 «Access» означает также действующую Redis-сессию и разрешённое состояние аккаунта.
 
 | Метод и маршрут | Назначение | Требования |
@@ -259,7 +259,7 @@ sequenceDiagram
         A->>U: Получить аккаунт и проверить состояние
     end
     A->>R: Атомарно создать сессию + индекс
-    A-->>C: Access/refresh HttpOnly cookies, no-store
+    A-->>C: Account, CSRF, access/refresh cookies, no-store
     C->>A: GET csrf
     A->>R: Проверить сессию
     A-->>C: CSRF-токен, no-store
@@ -320,7 +320,7 @@ sequenceDiagram
 ## 9. Уточнить до реализации
 
 - Единый фиксированный или конфигурируемый срок восстановления/анонимизации и допустимые переопределения OTP.
-- JWT-библиотеку, алгоритм, claims/issuer/audience, имена/Path cookies; нужен ли абсолютный срок и максимум сессий.
+- JWT-библиотеку, алгоритм, claims/issuer/audience; нужен ли абсолютный срок и максимум сессий.
 - IP-лимит и окно, trusted proxies, allowlist Origin, CORS и политику запросов без Origin.
 - Production Mail Provider, гарантии повторной отправки и поведение после погашения OTP при сбое следующего шага.
 - Надёжное повторение отзыва всех сессий, фоновую анонимизацию и координацию PostgreSQL/Redis при сбоях и восстановлении;

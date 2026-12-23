@@ -1,10 +1,1112 @@
 {
+  "components": {
+    "headers": {
+      "ClearedCookies": {
+        "description": "Два отдельных Set-Cookie с пустыми значениями и Max-Age=0, теми же Path/Domain и атрибутами. Примеры для production.",
+        "examples": {
+          "access": {
+            "value": "access_token=; Path=/api/v1; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
+          },
+          "refresh": {
+            "value": "refresh_token=; Path=/api/v1/auth; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
+          }
+        },
+        "schema": {
+          "type": "string"
+        }
+      },
+      "NoStore": {
+        "description": "Обязателен на всех ответах Auth/Accounts, включая ошибки и 204.",
+        "example": "no-store",
+        "schema": {
+          "enum": [
+            "no-store"
+          ],
+          "type": "string"
+        }
+      },
+      "RetryAfter": {
+        "description": "Обязателен при 429. Целое положительное число секунд до следующей допустимой попытки: максимум задержек сработавших лимитов/cooldown, округлённый вверх.",
+        "example": "60",
+        "schema": {
+          "pattern": "^[1-9][0-9]*$",
+          "type": "string"
+        }
+      },
+      "TokenCookies": {
+        "description": "Два отдельных заголовка Set-Cookie, не одна строка через запятую. Примеры показаны для production; срок берётся из конфигурации, Domain отсутствует (host-only). Каждый пример ниже — отдельное значение заголовка.",
+        "examples": {
+          "access": {
+            "value": "access_token=ACCESS_JWT; Path=/api/v1; Max-Age=900; HttpOnly; Secure; SameSite=Lax"
+          },
+          "refresh": {
+            "value": "refresh_token=REFRESH_JWT; Path=/api/v1/auth; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax"
+          }
+        },
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "parameters": {
+      "Origin": {
+        "description": "Браузерный контракт: точное совпадение с allowlist схемы/хоста/порта. Отсутствующий/null origin отклоняется. Политика небраузерных клиентов ещё не определена.",
+        "example": "https://shop.example.test",
+        "in": "header",
+        "name": "Origin",
+        "required": true,
+        "schema": {
+          "format": "uri",
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "content": {
+          "application/json": {
+            "examples": {
+              "invalidRequest": {
+                "value": {
+                  "code": "invalid_request",
+                  "message": "Invalid request"
+                }
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "Невалидный JSON, неизвестные/отсутствующие/null поля, неверные типы, email/UUID/формат кода или тело у операции без request body.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "Conflict": {
+        "content": {
+          "application/json": {
+            "examples": {
+              "conflict": {
+                "value": {
+                  "code": "account_state_conflict",
+                  "message": "Account state does not allow this operation"
+                }
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "Конфликт состояния после подтверждения владения аккаунтом/авторизации: например, восстановление уже недопустимо или параллельно изменился lifecycle. Не используется для публичного запроса challenge.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "Forbidden": {
+        "content": {
+          "application/json": {
+            "examples": {
+              "account": {
+                "value": {
+                  "code": "account_forbidden",
+                  "message": "Account access is forbidden"
+                }
+              },
+              "csrf": {
+                "value": {
+                  "code": "csrf_invalid",
+                  "message": "Invalid CSRF token"
+                }
+              },
+              "origin": {
+                "value": {
+                  "code": "origin_not_allowed",
+                  "message": "Origin is not allowed"
+                }
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "Origin не разрешён; CSRF отсутствует/не совпадает; либо аккаунт заблокирован после подтверждения личности. На публичных challenge-запросах допустим только origin_not_allowed.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "InternalError": {
+        "content": {
+          "application/json": {
+            "examples": {
+              "internal": {
+                "value": {
+                  "code": "internal_error",
+                  "message": "Internal server error"
+                }
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "Непредвиденная внутренняя ошибка без SQL, ключей Redis, токенов и stack trace.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "InvalidOTPOrRequest": {
+        "content": {
+          "application/json": {
+            "examples": {
+              "invalidOTP": {
+                "value": {
+                  "code": "invalid_otp",
+                  "message": "Invalid or expired verification code"
+                }
+              },
+              "invalidRequest": {
+                "value": {
+                  "code": "invalid_request",
+                  "message": "Invalid request"
+                }
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "400 invalid_request для формата DTO; invalid_otp для неверного, истёкшего, погашенного, исчерпанного или неподходящего challenge. Случаи invalid_otp не различаются внешним ответом.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "OriginForbidden": {
+        "content": {
+          "application/json": {
+            "examples": {
+              "origin": {
+                "value": {
+                  "code": "origin_not_allowed",
+                  "message": "Origin is not allowed"
+                }
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "Origin не разрешён. Никакой информации о состоянии аккаунта.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "TooManyRequests": {
+        "content": {
+          "application/json": {
+            "examples": {
+              "limited": {
+                "value": {
+                  "code": "rate_limited",
+                  "message": "Too many requests"
+                }
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "Лимит запросов, отправок или cooldown. Обязателен Retry-After; ограничения независимы от существования аккаунта.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "Retry-After": {
+            "$ref": "#/components/headers/RetryAfter"
+          }
+        }
+      },
+      "Unauthorized": {
+        "content": {
+          "application/json": {
+            "examples": {
+              "unauthorized": {
+                "value": {
+                  "code": "unauthorized",
+                  "message": "Authentication required"
+                }
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "Отсутствующий/неверный/истёкший JWT, отозванная сессия, удалённый аккаунт или повтор refresh. При недействительном refresh/сессии cookies очищаются; истечение только access не должно очищать действующий refresh.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "Set-Cookie": {
+            "$ref": "#/components/headers/ClearedCookies"
+          }
+        }
+      },
+      "Unavailable": {
+        "content": {
+          "application/json": {
+            "examples": {
+              "unavailable": {
+                "value": {
+                  "code": "service_unavailable",
+                  "message": "Service temporarily unavailable"
+                }
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "Зависимость недоступна. Детали PostgreSQL, Redis и почты не раскрываются. Публичный challenge не должен давать зависящий от существования аккаунта 503.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      }
+    },
+    "schemas": {
+      "AccountResponse": {
+        "additionalProperties": false,
+        "example": {
+          "created_at": "2026-12-23T09:00:00Z",
+          "email": "owner@example.test",
+          "id": "019b4870-7c00-7000-8000-000000000001",
+          "role": "customer",
+          "status": "active",
+          "updated_at": "2026-12-23T09:00:00Z"
+        },
+        "properties": {
+          "created_at": {
+            "description": "RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "email": {
+            "description": "Непустой канонический email доступного аккаунта. Анонимизированные аккаунты не возвращаются этим API.",
+            "format": "email",
+            "type": "string"
+          },
+          "id": {
+            "description": "auth.accounts.id, UUIDv7 по умолчанию в БД.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "customer",
+              "admin"
+            ],
+            "type": "string"
+          },
+          "status": {
+            "description": "Enum из SQL. Текущие успешные verify/me возвращают active; blocked не авторизуется.",
+            "enum": [
+              "active",
+              "blocked"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "RFC 3339, UTC.",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "role",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "CSRFResponse": {
+        "additionalProperties": false,
+        "example": {
+          "csrf_token": "example-csrf-token-not-a-credential"
+        },
+        "properties": {
+          "csrf_token": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "csrf_token"
+        ],
+        "type": "object"
+      },
+      "ChallengeResponse": {
+        "additionalProperties": false,
+        "example": {
+          "challenge_id": "8c8f79c4-5c0e-4abe-89a8-6b69b367ab18",
+          "expires_in": 300,
+          "resend_after": 60
+        },
+        "properties": {
+          "challenge_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "expires_in": {
+            "description": "Оставшийся срок challenge в целых секундах, округлённый вверх; AUTH_OTP_TTL, по умолчанию 300.",
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "resend_after": {
+            "description": "До окончания cooldown в целых секундах, округлённых вверх; AUTH_OTP_RESEND_INTERVAL, по умолчанию 60. Не отменяет часовой лимит.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "expires_in",
+          "resend_after"
+        ],
+        "type": "object"
+      },
+      "EmailRequest": {
+        "additionalProperties": false,
+        "example": {
+          "email": "owner@example.test"
+        },
+        "properties": {
+          "email": {
+            "description": "Один email, без display name. После удаления внешних пробелов: ASCII-адрес длиной до 254 байт, без внутренних пробелов; нижний регистр перед поиском. Доставляемость подтверждается только OTP.",
+            "format": "email",
+            "maxLength": 254,
+            "minLength": 3,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
+      },
+      "ErrorResponse": {
+        "additionalProperties": false,
+        "example": {
+          "code": "invalid_otp",
+          "message": "Invalid or expired verification code"
+        },
+        "properties": {
+          "code": {
+            "enum": [
+              "invalid_request",
+              "invalid_otp",
+              "unauthorized",
+              "origin_not_allowed",
+              "csrf_invalid",
+              "account_forbidden",
+              "account_state_conflict",
+              "rate_limited",
+              "internal_error",
+              "service_unavailable"
+            ],
+            "type": "string"
+          },
+          "message": {
+            "description": "Безопасное пояснение для человека. Клиент использует code; текст не является стабильным идентификатором.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "OTPVerificationRequest": {
+        "additionalProperties": false,
+        "example": {
+          "challenge_id": "8c8f79c4-5c0e-4abe-89a8-6b69b367ab18",
+          "code": "012345"
+        },
+        "properties": {
+          "challenge_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "code": {
+            "description": "Ровно 6 ASCII-цифр. Строка сохраняет ведущие нули.",
+            "maxLength": 6,
+            "minLength": 6,
+            "pattern": "^[0-9]{6}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "code"
+        ],
+        "type": "object"
+      },
+      "VerifyResponse": {
+        "additionalProperties": false,
+        "example": {
+          "account": {
+            "created_at": "2026-12-23T09:00:00Z",
+            "email": "owner@example.test",
+            "id": "019b4870-7c00-7000-8000-000000000001",
+            "role": "customer",
+            "status": "active",
+            "updated_at": "2026-12-23T09:00:00Z"
+          },
+          "csrf_token": "example-csrf-token-not-a-credential"
+        },
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/AccountResponse"
+          },
+          "csrf_token": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "csrf_token"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "AccessCookie": {
+        "description": "Access JWT: HttpOnly; Secure в production; SameSite=Lax; Path=/api/v1; Max-Age из AUTH_ACCESS_TTL (по умолчанию 900). Проверяются серверная сессия и аккаунт.",
+        "in": "cookie",
+        "name": "access_token",
+        "type": "apiKey"
+      },
+      "CSRFToken": {
+        "description": "Synchronizer token той же серверной сессии, полученный в verify или GET /api/v1/auth/csrf. JWT не передаётся в этом заголовке.",
+        "in": "header",
+        "name": "X-CSRF-Token",
+        "type": "apiKey"
+      },
+      "RefreshCookie": {
+        "description": "Refresh JWT: HttpOnly; Secure в production; SameSite=Lax; Path=/api/v1/auth; Max-Age из AUTH_REFRESH_TTL (по умолчанию 2592000). Для refresh/CSRF/logout проверяется текущий хеш.",
+        "in": "cookie",
+        "name": "refresh_token",
+        "type": "apiKey"
+      }
+    }
+  },
   "info": {
+    "description": "Health реализован. Auth и Accounts — планируемые REST-контракты; handlers ещё не подключены.",
     "title": "backend",
     "version": "0.1.0"
   },
   "openapi": "3.0.3",
   "paths": {
+    "/api/v1/accounts/me": {
+      "delete": {
+        "description": "Планируемый контракт. Принимается только delete challenge того же аккаунта и сессии. 204 означает завершённый отзыв всех сессий. При частичном сбое после soft delete доступ остаётся запрещённым, очистка повторяется сервером; возможен 503.",
+        "operationId": "accountsConfirmDelete",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OTPVerificationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Аккаунт soft-deleted, все его сессии отозваны, cookies очищены; тела нет.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Set-Cookie": {
+                "$ref": "#/components/headers/ClearedCookies"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidOTPOrRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessCookie": [],
+            "CSRFToken": []
+          }
+        ],
+        "summary": "Подтвердить soft delete аккаунта",
+        "tags": [
+          "Accounts"
+        ],
+        "x-implementation-status": "planned"
+      },
+      "get": {
+        "description": "Планируемый контракт; handler пока не реализован. Все ответы имеют Cache-Control: no-store.",
+        "operationId": "accountsMe",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountResponse"
+                }
+              }
+            },
+            "description": "Учётная запись без профиля Users и без полей удаления.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessCookie": []
+          }
+        ],
+        "summary": "Получить текущую учётную запись",
+        "tags": [
+          "Accounts"
+        ],
+        "x-implementation-status": "planned"
+      }
+    },
+    "/api/v1/accounts/me/delete": {
+      "post": {
+        "description": "Планируемый контракт. Тело запроса отсутствует; email берётся из аккаунта. Challenge привязан к аккаунту и инициирующей сессии; применяются общие email/IP limits и cooldown.",
+        "operationId": "accountsRequestDelete",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChallengeResponse"
+                }
+              }
+            },
+            "description": "Challenge удаления для email текущего аккаунта.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessCookie": [],
+            "CSRFToken": []
+          }
+        ],
+        "summary": "Запросить OTP удаления",
+        "tags": [
+          "Accounts"
+        ],
+        "x-implementation-status": "planned"
+      }
+    },
+    "/api/v1/accounts/restore": {
+      "post": {
+        "description": "Планируемый контракт. Канонизация email, Origin, общие лимиты и cooldown. Наличие аккаунта не меняет статус, форму ответа или TTL. Для неподходящего сценария возвращается неотличимый challenge без отправки OTP. 409 здесь не возвращается.",
+        "operationId": "accountsRestore",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChallengeResponse"
+                }
+              }
+            },
+            "description": "Единый ответ независимо от существования, блокировки или удаления аккаунта; отправка письма не гарантируется этим ответом.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/OriginForbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [],
+        "summary": "Запросить OTP восстановления",
+        "tags": [
+          "Accounts"
+        ],
+        "x-implementation-status": "planned"
+      }
+    },
+    "/api/v1/auth/csrf": {
+      "get": {
+        "description": "Планируемый контракт. При отсутствующем/истёкшем access проверяются текущий refresh, его хеш, серверная сессия и состояние аккаунта. Сам CSRF-заголовок не нужен. Ответ нельзя кешировать.",
+        "operationId": "authCSRF",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CSRFResponse"
+                }
+              }
+            },
+            "description": "CSRF-токен без ротации JWT и продления сессии.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessCookie": []
+          },
+          {
+            "RefreshCookie": []
+          }
+        ],
+        "summary": "Получить CSRF текущей сессии",
+        "tags": [
+          "Auth"
+        ],
+        "x-implementation-status": "planned"
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "description": "Планируемый контракт. Канонизация email, Origin, общие лимиты и cooldown. Наличие аккаунта не меняет статус, форму ответа или TTL. Для неподходящего сценария возвращается неотличимый challenge без отправки OTP. 409 здесь не возвращается.",
+        "operationId": "authLogin",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChallengeResponse"
+                }
+              }
+            },
+            "description": "Единый ответ независимо от существования, блокировки или удаления аккаунта; отправка письма не гарантируется этим ответом.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/OriginForbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [],
+        "summary": "Запросить OTP входа",
+        "tags": [
+          "Auth"
+        ],
+        "x-implementation-status": "planned"
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "description": "Планируемый контракт. Тело запроса отсутствует. Access + CSRF либо текущий refresh + CSRF при отсутствующем/истёкшем access. Недействительная сессия даёт 401; это не безусловный идемпотентный logout.",
+        "operationId": "authLogout",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Текущая сессия отозвана, обе cookies очищены; тела нет.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Set-Cookie": {
+                "$ref": "#/components/headers/ClearedCookies"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessCookie": [],
+            "CSRFToken": []
+          },
+          {
+            "CSRFToken": [],
+            "RefreshCookie": []
+          }
+        ],
+        "summary": "Отозвать текущую сессию",
+        "tags": [
+          "Auth"
+        ],
+        "x-implementation-status": "planned"
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "description": "Планируемый контракт. Тело запроса отсутствует. Access не требуется. Нужны текущий refresh и CSRF. Старый корректный refresh приводит к отзыву сессии, 401 и очистке cookies.",
+        "operationId": "authRefresh",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Новые access/refresh cookies; сессия продлена на AUTH_REFRESH_TTL. Тела ответа нет.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Set-Cookie": {
+                "$ref": "#/components/headers/TokenCookies"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "CSRFToken": [],
+            "RefreshCookie": []
+          }
+        ],
+        "summary": "Ротировать токены и продлить сессию",
+        "tags": [
+          "Auth"
+        ],
+        "x-implementation-status": "planned"
+      }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "description": "Планируемый контракт. Канонизация email, Origin, общие лимиты и cooldown. Наличие аккаунта не меняет статус, форму ответа или TTL. Для неподходящего сценария возвращается неотличимый challenge без отправки OTP. 409 здесь не возвращается.",
+        "operationId": "authRegister",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChallengeResponse"
+                }
+              }
+            },
+            "description": "Единый ответ независимо от существования, блокировки или удаления аккаунта; отправка письма не гарантируется этим ответом.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/OriginForbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [],
+        "summary": "Запросить OTP регистрации",
+        "tags": [
+          "Auth"
+        ],
+        "x-implementation-status": "planned"
+      }
+    },
+    "/api/v1/auth/verify": {
+      "post": {
+        "description": "Планируемый контракт. Назначение register/login/restore определяется серверным challenge, не клиентским полем. Delete challenge здесь не принимается. Состояние аккаунта раскрывается только после проверки владения email.",
+        "operationId": "authVerify",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OTPVerificationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyResponse"
+                }
+              }
+            },
+            "description": "Аккаунт, CSRF и две JWT cookies. JWT отсутствуют в JSON.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Set-Cookie": {
+                "$ref": "#/components/headers/TokenCookies"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidOTPOrRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [],
+        "summary": "Подтвердить OTP и создать сессию",
+        "tags": [
+          "Auth"
+        ],
+        "x-implementation-status": "planned"
+      }
+    },
     "/health/live": {
       "get": {
         "responses": {
@@ -26,5 +1128,15 @@
         }
       }
     }
-  }
+  },
+  "tags": [
+    {
+      "description": "OTP, JWT, сессии и CSRF — план",
+      "name": "Auth"
+    },
+    {
+      "description": "Учётные записи и их жизненный цикл — план",
+      "name": "Accounts"
+    }
+  ]
 }
