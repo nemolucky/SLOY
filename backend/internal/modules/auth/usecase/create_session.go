@@ -63,7 +63,7 @@ func (r *UseCase) revokeFailedSession(ctx context.Context, session domain.Sessio
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := r.verification.Sessions.Revoke(cleanup, session.ID, session.AccountID); err != nil {
-		return errors.Join(cause, fmt.Errorf("verify: revoke session after failure: %w", err))
+		return errors.Join(cause, fmt.Errorf("auth: revoke session after failure: %w", err))
 	}
 	return cause
 }

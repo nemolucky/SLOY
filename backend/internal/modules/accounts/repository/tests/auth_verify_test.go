@@ -119,10 +119,66 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		if logged.Account.ID != registered.Account.ID {
 			t.Fatal("login changed account")
 		}
-		old, err2 := manager.ValidateRefreshToken(registered.RefreshToken, time.Now())
-		must(t, err2)
-		_, err2 = sessions.GetByID(ctx, old.SessionID)
-		must(t, err2)
+		registeredClaims, err := manager.ValidateRefreshToken(registered.RefreshToken, time.Now())
+		must(t, err)
+		loggedClaims, err := manager.ValidateRefreshToken(logged.RefreshToken, time.Now())
+		must(t, err)
+		_, err = sessions.GetByID(ctx, registeredClaims.SessionID)
+		must(t, err)
+
+		// JWT NumericDate has second precision. Wait for the next issued-at value.
+		timer := time.NewTimer(time.Until(loggedClaims.IssuedAt.Add(time.Second)))
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		refreshInput := auth.RefreshInput{RefreshToken: logged.RefreshToken, CSRFToken: logged.CSRFToken}
+		rotated, err := r.Refresh(ctx, refreshInput)
+		must(t, err)
+		currentClaims, err := manager.ValidateRefreshToken(rotated.RefreshToken, time.Now())
+		must(t, err)
+		stored, err := sessions.GetByID(ctx, loggedClaims.SessionID)
+		must(t, err)
+		if currentClaims.SessionID != loggedClaims.SessionID || !currentClaims.ExpiresAt.After(loggedClaims.ExpiresAt) ||
+			!stored.ExpiresAt.Equal(currentClaims.ExpiresAt) || !stored.LastRefreshedAt.Equal(currentClaims.IssuedAt) ||
+			!stored.CreatedAt.Equal(loggedClaims.IssuedAt) || stored.CSRFToken != logged.CSRFToken {
+			t.Fatal("sliding expiration or session fields differ")
+		}
+		_, err = r.Refresh(ctx, auth.RefreshInput{RefreshToken: rotated.RefreshToken, CSRFToken: logged.CSRFToken})
+		must(t, err)
+		pair, err := r.Refresh(ctx, refreshInput)
+		if pair != nil || !errors.Is(err, domain.ErrRefreshTokenReused) {
+			t.Fatalf("expected reuse, got %v", err)
+		}
+		_, err = sessions.GetByID(ctx, loggedClaims.SessionID)
+		if !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Fatalf("reused session survived: %v", err)
+		}
+		_, err = sessions.GetByID(ctx, registeredClaims.SessionID)
+		must(t, err)
+		start, results := make(chan struct{}), make(chan error, 2)
+		for range 2 {
+			go func() {
+				<-start
+				_, err := r.Refresh(ctx, auth.RefreshInput{RefreshToken: registered.RefreshToken, CSRFToken: registered.CSRFToken})
+				results <- err
+			}()
+		}
+		close(start)
+		first, second := <-results, <-results
+		if first != nil {
+			first, second = second, first
+		}
+		if first != nil || !errors.Is(second, domain.ErrRefreshTokenReused) {
+			t.Fatalf("unexpected concurrent refresh results: %v, %v", first, second)
+		}
+		_, err = sessions.GetByID(ctx, registeredClaims.SessionID)
+		if !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Fatalf("concurrently replayed session survived: %v", err)
+		}
+
 	})
 	t.Run("rollback on Users repository error", func(t *testing.T) {
 		_, err := pool.Exec(ctx, "ALTER TABLE users.users ADD CONSTRAINT fixture_require_name CHECK (first_name IS NOT NULL) NOT VALID")
@@ -168,6 +224,22 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			if first != nil || !errors.Is(second, expected) {
 				t.Fatalf("unexpected errors: %v, %v", first, second)
 			}
+		}
+	})
+	t.Run("account blocked between verify and refresh", func(t *testing.T) {
+		output, err := r.Verify(ctx, seedChallenge(t, "blocked-refresh@example.test", domain.OTPPurposeRegister))
+		must(t, err)
+		claims, err := manager.ValidateRefreshToken(output.RefreshToken, time.Now())
+		must(t, err)
+		_, err = pool.Exec(ctx, "UPDATE auth.accounts SET status='blocked' WHERE id=$1", output.Account.ID)
+		must(t, err)
+		pair, err := r.Refresh(ctx, auth.RefreshInput{RefreshToken: output.RefreshToken, CSRFToken: output.CSRFToken})
+		if pair != nil || !errors.Is(err, auth.ErrAccountUnavailable) {
+			t.Fatalf("expected unavailable account: %v", err)
+		}
+		_, err = sessions.GetByID(ctx, claims.SessionID)
+		if !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Fatalf("blocked account's session survived: %v", err)
 		}
 	})
 	t.Run("Redis closed after commit", func(t *testing.T) {

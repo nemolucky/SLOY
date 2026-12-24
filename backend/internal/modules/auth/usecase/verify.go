@@ -85,14 +85,25 @@ func (r *UseCase) verifyRegistration(ctx context.Context, email string) (*accoun
 }
 
 func (r *UseCase) authenticatableAccount(ctx context.Context, id uuid.UUID, email string) (*accounts.Account, error) {
+	account, err := r.activeAccount(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("verify: read account: %w", err)
+	}
+	if *account.Email != email {
+		return nil, ErrAccountUnavailable
+	}
+	return account, nil
+}
+
+func (r *UseCase) activeAccount(ctx context.Context, id uuid.UUID) (*accounts.Account, error) {
 	account, err := r.verification.Accounts.GetByID(ctx, id)
 	if errors.Is(err, accounts.ErrAccountNotFound) {
 		return nil, ErrAccountUnavailable
 	}
 	if err != nil {
-		return nil, fmt.Errorf("verify: read account: %w", err)
+		return nil, err
 	}
-	if account == nil || account.ID != id || account.Email == nil || *account.Email != email || !account.CanAuthenticate() {
+	if account == nil || account.ID != id || account.Email == nil || !account.CanAuthenticate() {
 		return nil, ErrAccountUnavailable
 	}
 	return account, nil

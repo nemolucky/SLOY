@@ -55,3 +55,8 @@ type VerifyOutput struct {
 	domain.TokenPair
 	CSRFToken domain.Secret
 }
+
+type RefreshInput struct {
+	RefreshToken domain.Secret
+	CSRFToken    domain.Secret
+}
