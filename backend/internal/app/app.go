@@ -42,11 +42,12 @@ func Run(ctx context.Context) error {
 		}
 	}()
 
-	if _, err := newAuth(cfg.Auth, deps, provider); err != nil {
+	auth, err := newAuth(cfg.Auth, deps, provider)
+	if err != nil {
 		return err
 	}
 
-	server := newDelivery(cfg.Server, deps.Postgres.Ping)
+	server := newDelivery(cfg.Server, deps.Postgres.Ping, moduleRoutes{path: "/api/v1/auth", register: auth.register})
 
 	done := make(chan error, 1)
 	go func() { done <- server.ListenAndServe() }()

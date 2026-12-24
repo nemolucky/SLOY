@@ -75,18 +75,23 @@ func authenticationStatus(err error) int {
 }
 
 func writeAuthError(w http.ResponseWriter, status int) {
+	var code, message string
+	switch status {
+	case http.StatusUnauthorized:
+		code, message = "unauthorized", "Authentication required"
+	case http.StatusForbidden:
+		code, message = "account_forbidden", "Access forbidden"
+	default:
+		code, message = "service_unavailable", "Service temporarily unavailable"
+	}
+	writeAPIError(w, status, code, message)
+}
+
+func writeAPIError(w http.ResponseWriter, status int, code, message string) {
 	response := struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
-	}{}
-	switch status {
-	case http.StatusUnauthorized:
-		response.Code, response.Message = "unauthorized", "Authentication required"
-	case http.StatusForbidden:
-		response.Code, response.Message = "account_forbidden", "Access forbidden"
-	default:
-		response.Code, response.Message = "service_unavailable", "Service temporarily unavailable"
-	}
+	}{Code: code, Message: message}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -74,9 +75,29 @@ func TestAuthAccountsMailOverrides(t *testing.T) {
 	}
 }
 
+func TestAuthAllowedOrigins(t *testing.T) {
+	want := []string{"http://localhost:5173", "https://app.example.test"}
+	for _, value := range []string{"", strings.Join(want, ",")} {
+		c, err := parseAuthTestConfig(map[string]string{"AUTH_ALLOWED_ORIGINS": value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.validate(); err != nil {
+			t.Fatal(err)
+		}
+		if (value == "" && len(c.Auth.AllowedOrigins) != 0) || (value != "" && !slices.Equal(c.Auth.AllowedOrigins, want)) {
+			t.Fatal("unexpected allowlist")
+		}
+	}
+}
+
 func TestAuthAccountsInvalidValues(t *testing.T) {
 	cases := []struct{ key, value string }{
 		{"APP_ENV", "prodution"},
+		{"AUTH_ALLOWED_ORIGINS", "*"}, {"AUTH_ALLOWED_ORIGINS", "https://*.example.test"},
+		{"AUTH_ALLOWED_ORIGINS", "null"}, {"AUTH_ALLOWED_ORIGINS", "https://example.test/"},
+		{"AUTH_ALLOWED_ORIGINS", "https://example.test:65536"}, {"AUTH_ALLOWED_ORIGINS", "https://user@example.test"},
+		{"AUTH_ALLOWED_ORIGINS", "ftp://example.test"},
 		{"AUTH_ACCESS_TTL", "0s"}, {"AUTH_ACCESS_TTL", "-1m"},
 		{"AUTH_REFRESH_TTL", "0s"}, {"AUTH_REFRESH_TTL", "-1h"},
 		{"AUTH_OTP_IP_MAX", "5"}, {"AUTH_OTP_IP_WINDOW", "1m"},

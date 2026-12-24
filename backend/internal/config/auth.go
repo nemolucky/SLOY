@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
+	"github.com/nemolucky/SLOY/backend/pkg/httporigin"
 )
 
 type AuthConfig struct {
+	AllowedOrigins     []string      `env:"AUTH_ALLOWED_ORIGINS"`
 	OTPIPMax           int           `env:"AUTH_OTP_IP_MAX"`
 	OTPIPWindow        time.Duration `env:"AUTH_OTP_IP_WINDOW"`
 	JWTIssuer          string        `env:"AUTH_JWT_ISSUER" envDefault:"sloy"`
@@ -73,6 +75,11 @@ func (c AuthConfig) validate(production bool) error {
 	}
 	if c.CookieSameSite == "none" && !c.CookieSecure {
 		return fmt.Errorf("AUTH_COOKIE_SECURE must be true when AUTH_COOKIE_SAME_SITE is none")
+	}
+	for _, origin := range c.AllowedOrigins {
+		if _, ok := httporigin.Parse(origin, false); !ok {
+			return fmt.Errorf("AUTH_ALLOWED_ORIGINS must contain comma-separated HTTP(S) origins without paths")
+		}
 	}
 	return c.validateSecrets()
 }

@@ -370,6 +370,60 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			})
 		}
 	})
+	t.Run("CSRF uses a live session without changing its expiry", func(t *testing.T) {
+		verified, err := r.Verify(ctx, seedChallenge(t, "csrf@example.test", domain.OTPPurposeRegister))
+		must(t, err)
+		claims, err := manager.ValidateRefreshToken(verified.RefreshToken, time.Now())
+		must(t, err)
+		expired, err := manager.IssueTokenPair(claims.AccountID, claims.SessionID, verified.Account.Role, time.Now().Add(-20*time.Minute))
+		must(t, err)
+		key := "auth:session:" + claims.SessionID.String()
+		expiry, err := client.PExpireTime(ctx, key).Result()
+		must(t, err)
+		if expiry <= 0 {
+			t.Fatal("expected an expiring Redis session")
+		}
+		must(t, r.ValidateCSRF(ctx, claims.AccountID, claims.SessionID, verified.CSRFToken))
+		if err := r.ValidateCSRF(ctx, claims.AccountID, claims.SessionID, "incorrect"); !errors.Is(err, domain.ErrInvalidCSRFToken) {
+			t.Fatalf("wrong CSRF validation error: %v", err)
+		}
+		for _, access := range []domain.Secret{verified.AccessToken, "", expired.AccessToken} {
+			csrf, err := r.GetCSRFToken(ctx, access, verified.RefreshToken)
+			must(t, err)
+			if csrf != verified.CSRFToken {
+				t.Fatal("CSRF token changed")
+			}
+		}
+		gotExpiry, err := client.PExpireTime(ctx, key).Result()
+		must(t, err)
+		if gotExpiry != expiry {
+			t.Fatal("CSRF changed the session expiry")
+		}
+		rotated, err := r.Refresh(ctx, auth.RefreshInput{RefreshToken: verified.RefreshToken, CSRFToken: verified.CSRFToken})
+		must(t, err)
+		if _, err := r.GetCSRFToken(ctx, "", verified.RefreshToken); !errors.Is(err, domain.ErrInvalidToken) {
+			t.Fatalf("old refresh remained valid for CSRF: %v", err)
+		}
+		csrf, err := r.GetCSRFToken(ctx, "", rotated.RefreshToken)
+		must(t, err)
+		if csrf != verified.CSRFToken {
+			t.Fatal("rotation changed CSRF token")
+		}
+		_, err = pool.Exec(ctx, "UPDATE auth.accounts SET status = 'blocked' WHERE id = $1", claims.AccountID)
+		must(t, err)
+		if _, err := r.GetCSRFToken(ctx, rotated.AccessToken, rotated.RefreshToken); !errors.Is(err, accountdomain.ErrAccountBlocked) {
+			t.Fatalf("expected blocked account error: %v", err)
+		}
+		_, err = pool.Exec(ctx, "UPDATE auth.accounts SET status = 'active', deleted_at = now() WHERE id = $1", claims.AccountID)
+		must(t, err)
+		if _, err := r.GetCSRFToken(ctx, "", rotated.RefreshToken); !errors.Is(err, auth.ErrAccountUnavailable) {
+			t.Fatalf("expected deleted account error: %v", err)
+		}
+		must(t, r.Logout(ctx, auth.LogoutInput{RefreshToken: rotated.RefreshToken, CSRFToken: verified.CSRFToken}))
+		if _, err := r.GetCSRFToken(ctx, "", rotated.RefreshToken); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Fatalf("expected revoked session error: %v", err)
+		}
+	})
 	t.Run("Redis closed after commit", func(t *testing.T) {
 		email := "committed@example.test"
 		output, err := newUseCase(profiles, afterCommit{TransactionManager: tx, closeRedis: client.Close}).Verify(ctx,

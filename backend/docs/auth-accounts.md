@@ -9,9 +9,10 @@
 **Уже есть:** типизированные конфиги Auth, Accounts, Mail и `APP_ENV`, их валидация;
 общие PostgreSQL/Redis-клиенты в `internal/shared`, конструкторы в `pkg`;
 HTTP-сборка в `internal/app/delivery.go`, health-маршруты и SQL-схема.
-В `internal/modules/auth` остался демонстрационный код; репозиторий и `module.go` пустые.
 Accounts управляет учётной записью, Users — профилем. Verify использует публичные контракты обоих модулей.
-Генератор, HMAC, Redis-хранилище OTP, log-провайдер и Token Manager готовы. Redis-репозиторий сессий готов. Register, Login и Verify реализованы на уровне usecase. HTTP-маршруты, CSRF middleware и фоновые задачи жизненного цикла ещё не подключены.
+Auth реализует Register, Login, Verify, Refresh, Logout и Authenticate на уровне usecase.
+Из HTTP-маршрутов Auth подключён `GET /api/v1/auth/csrf`. Middleware для аутентификации, ролей, Origin и CSRF
+готовы для подключения к остальным маршрутам при их реализации. Фоновые задачи жизненного цикла запланированы.
 
 **План:** модульный монолит на Go, с существующим разделением `domain → usecase → repository/transport`.
 
@@ -24,7 +25,7 @@ Accounts управляет учётной записью, Users — профи�
 | Redis | Временные OTP, сессии, индекс сессий и rate limits |
 | Mail Provider | В development/test доступен вывод письма в локальный лог. Для production нужен другой провайдер |
 
-`module.go` собирает зависимости модуля; `app` передаёт общие экземпляры из `shared` и подключает маршруты через `moduleRoutes`.
+`internal/app` собирает зависимости из `shared` и подключает маршруты через `moduleRoutes`.
 Модули не создают собственные пулы и не импортируют чужие репозитории.
 Accounts владеет операциями над существующей таблицей `auth.accounts`: имя SQL-схемы не определяет владельца Go-модуля.
 
@@ -168,11 +169,21 @@ Cooldown и лимит отправок общие для email: смена на
 Он возвращает существующий CSRF-токен без ротации JWT и продления сессии; при недействительном refresh ответ отклоняется.
 Получение CSRF не требует самого CSRF-токена. Это не основание разрешать refresh/logout без его проверки.
 
-На публичных register/login/verify/restore проверяется Origin по явному allowlist доверенных origin.
-Для браузерного API отсутствующий/`null` Origin не разрешается автоматически; точную политику небраузерных клиентов нужно согласовать.
-Проверка Origin также применяется к refresh/logout; SameSite не заменяет CSRF.
-Для credentialed CORS допустимы только доверенные origin, не `*`; чужому origin нельзя прочитать ответ `/auth/csrf`.
-Настройки allowlist/CORS и доверенных прокси сейчас отсутствуют.
+Для изменяющих browser API запросов `RequireOrigin` сравнивает scheme, host и явный port
+со списком `AUTH_ALLOWED_ORIGINS`. При отсутствующем Origin проверяется origin из Referer.
+`Origin: null`, несовпадение или отсутствие обоих заголовков дают 403. Пустой список запрещает все
+изменяющие запросы, к которым подключена эта проверка. GET, HEAD и OPTIONS проходят без проверки Origin.
+Проверка Origin не выставляет CORS-заголовки. CORS в текущем HTTP-сервере не включён.
+
+На register/login/verify/restore Composition Root подключает `RequireOrigin` и `RequireJSON`.
+Для refresh/logout подключается Origin, а CSRF проверяется атомарно внутри Redis Rotate/RevokeAuthenticated.
+На остальных защищённых маршрутах `RequireCSRF` подключается после `Authenticate` и получает AccountID
+и SessionID из Principal. GET, HEAD и OPTIONS пропускают эту проверку. Пример для защищённого PATCH
+при регистрации в `internal/app`
+
+```go
+r.With(auth.requireOrigin, auth.authenticate, auth.requireCSRF).Patch("/resource", handler)
+```
 
 Ответы с JWT/cookies, challenge или CSRF должны иметь `Cache-Control: no-store`; CSRF также нельзя кешировать на CDN.
 Тела auth-запросов и заголовки Cookie/Authorization/`X-CSRF-Token` не логируются.
@@ -233,7 +244,7 @@ Cooldown и лимит отправок общие для email: смена на
 | `POST /api/v1/auth/login` | Запрос OTP входа | Публичный; те же проверки, без раскрытия наличия аккаунта |
 | `POST /api/v1/auth/verify` | Погасить OTP register/login/restore; создать/найти/восстановить аккаунт по назначению, затем выдать новую сессию | Публичный; Origin, challenge, код, попытки и IP limits; delete challenge здесь не выдаёт сессию |
 | `POST /api/v1/auth/refresh` | Ротация JWT и продление сессии | Текущий refresh cookie, сессия, состояние аккаунта, Origin и CSRF; действующий access не обязателен |
-| `POST /api/v1/auth/logout` | Отозвать текущую сессию и удалить cookies | Сессия по access либо текущему refresh при истёкшем access; Origin и CSRF; не использовать истечение access как причину запретить выход |
+| `POST /api/v1/auth/logout` | Отозвать текущую сессию и удалить cookies | Текущий refresh cookie, Origin и CSRF; действующий access не обязателен |
 | `GET /api/v1/auth/csrf` | Получить CSRF текущей сессии | Access либо текущий refresh при истёкшем/отсутствующем access; состояние аккаунта, доверенный origin/CORS, no-store |
 | `GET /api/v1/accounts/me` | Получить учётную запись; профиль Users не подразумевается | Access; CSRF для чтения не требуется |
 | `POST /api/v1/accounts/me/delete` | Выдать дополнительный OTP для удаления на email аккаунта | Access и CSRF; cooldown и общие лимиты; challenge связан с аккаунтом/сессией |
@@ -328,7 +339,7 @@ sequenceDiagram
 
 - Единый фиксированный или конфигурируемый срок восстановления/анонимизации и допустимые переопределения OTP.
 - Нужен ли абсолютный срок и максимум сессий.
-- IP-лимит и окно, trusted proxies, allowlist Origin, CORS и политику запросов без Origin.
+- Настройка trusted proxies и необходимость credentialed CORS для развёртывания frontend на другом origin.
 - Production Mail Provider, гарантии повторной отправки и поведение после погашения OTP при сбое следующего шага.
 - Надёжное повторение отзыва всех сессий, фоновую анонимизацию и координацию PostgreSQL/Redis при сбоях и восстановлении;
   общую транзакционную границу Accounts/Users для очистки профиля.

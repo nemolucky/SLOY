@@ -119,6 +119,7 @@ Compose передаёт эти настройки через существую
 | AUTH_OTP_IP_WINDOW | нет | Длительность окна ограничения по IP |
 | AUTH_COOKIE_SECURE | false | Cookie только по HTTPS |
 | AUTH_COOKIE_SAME_SITE | lax | lax, strict или none |
+| AUTH_ALLOWED_ORIGINS | пусто | Точные HTTP(S) origins через запятую, например `http://localhost:5173`. Пустой список запрещает изменяющие запросы с проверкой Origin. |
 | ACCOUNTS_DELETION_GRACE_PERIOD | 168h | Положительный срок отсрочки удаления |
 | MAIL_PROVIDER | log | Имя будущего почтового провайдера |
 
