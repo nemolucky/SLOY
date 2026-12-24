@@ -20,3 +20,11 @@ local function trim_index(key, now)
         redis.call('DEL', key)
     end
 end
+
+local function equal_secret(first, second)
+    local mismatch = bit.bxor(#first, #second)
+    for i = 1, #first do
+        mismatch = bit.bor(mismatch, bit.bxor(string.byte(first, i), string.byte(second, i) or 0))
+    end
+    return mismatch == 0
+end

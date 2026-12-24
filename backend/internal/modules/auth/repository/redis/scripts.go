@@ -14,6 +14,9 @@ var reserveOTPScript string
 //go:embed scripts/revoke_all_sessions.lua
 var revokeAllSessionsLua string
 
+//go:embed scripts/revoke_authenticated_session.lua
+var revokeAuthenticatedSessionLua string
+
 //go:embed scripts/revoke_session.lua
 var revokeSessionLua string
 

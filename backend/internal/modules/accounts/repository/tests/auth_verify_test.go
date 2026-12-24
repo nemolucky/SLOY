@@ -242,6 +242,72 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			t.Fatalf("blocked account's session survived: %v", err)
 		}
 	})
+	t.Run("register and login logout", func(t *testing.T) {
+		input := auth.RegisterInput{Email: "logout@example.test", IP: netip.MustParseAddr("192.0.2.2")}
+		registration, err := r.Register(ctx, input)
+		must(t, err)
+		registered, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: registration.ChallengeID, Code: "012345"})
+		must(t, err)
+		mac := hmac.New(sha256.New, bytes.Repeat([]byte{4}, 32))
+		_, _ = mac.Write([]byte("auth:otp-rate-email\x00" + input.Email))
+		must(t, client.Del(ctx, "auth:cooldown:"+hex.EncodeToString(mac.Sum(nil))).Err())
+		challenge, err := r.Login(ctx, input)
+		must(t, err)
+		logged, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: challenge.ChallengeID, Code: "012345"})
+		must(t, err)
+		loggedClaims, err := manager.ValidateRefreshToken(logged.RefreshToken, time.Now())
+		must(t, err)
+		regInput := auth.LogoutInput{RefreshToken: registered.RefreshToken, CSRFToken: registered.CSRFToken}
+		must(t, r.Logout(ctx, regInput))
+		must(t, r.Logout(ctx, regInput))
+		_, err = sessions.GetByID(ctx, loggedClaims.SessionID)
+		must(t, err)
+		pair, err := r.Refresh(ctx, auth.RefreshInput(regInput))
+		if pair != nil || !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Fatalf("logged out token refreshed: %v", err)
+		}
+
+		loginInput := auth.LogoutInput{RefreshToken: logged.RefreshToken, CSRFToken: logged.CSRFToken}
+		current, err := r.Refresh(ctx, auth.RefreshInput(loginInput))
+		must(t, err)
+		if err := r.Logout(ctx, loginInput); !errors.Is(err, domain.ErrRefreshTokenMismatch) {
+			t.Fatalf("stale logout: %v", err)
+		}
+		_, err = sessions.GetByID(ctx, loggedClaims.SessionID)
+		must(t, err)
+		// Logout stays available even if the account was blocked after login.
+		_, err = pool.Exec(ctx, "UPDATE auth.accounts SET status='blocked' WHERE id=$1", logged.Account.ID)
+		must(t, err)
+		must(t, r.Logout(ctx, auth.LogoutInput{RefreshToken: current.RefreshToken, CSRFToken: logged.CSRFToken}))
+		_, err = sessions.GetByID(ctx, loggedClaims.SessionID)
+		if !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Fatalf("login session survived: %v", err)
+		}
+	})
+	t.Run("concurrent logout and refresh", func(t *testing.T) {
+		output, err := r.Verify(ctx, seedChallenge(t, "logout-race@example.test", domain.OTPPurposeRegister))
+		must(t, err)
+		claims, err := manager.ValidateRefreshToken(output.RefreshToken, time.Now())
+		must(t, err)
+		input := auth.LogoutInput{RefreshToken: output.RefreshToken, CSRFToken: output.CSRFToken}
+		start := make(chan struct{})
+		logout, refresh := make(chan error, 1), make(chan error, 1)
+		go func() { <-start; logout <- r.Logout(ctx, input) }()
+		go func() { <-start; _, err := r.Refresh(ctx, auth.RefreshInput(input)); refresh <- err }()
+		close(start)
+		logoutErr, refreshErr := <-logout, <-refresh
+		stored, err := sessions.GetByID(ctx, claims.SessionID)
+		if logoutErr == nil {
+			if !errors.Is(refreshErr, domain.ErrSessionNotFound) || !errors.Is(err, domain.ErrSessionNotFound) {
+				t.Fatalf("logout won but refresh or session survived: %v, %v", refreshErr, err)
+			}
+		} else {
+			if !errors.Is(logoutErr, domain.ErrRefreshTokenMismatch) || refreshErr != nil || err != nil ||
+				stored.RefreshTokenHash == token.HashRefreshToken(output.RefreshToken) {
+				t.Fatalf("refresh won but session did not rotate: %v, %v, %v", logoutErr, refreshErr, err)
+			}
+		}
+	})
 	t.Run("Redis closed after commit", func(t *testing.T) {
 		email := "committed@example.test"
 		output, err := newUseCase(profiles, afterCommit{TransactionManager: tx, closeRedis: client.Close}).Verify(ctx,

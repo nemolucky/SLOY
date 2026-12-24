@@ -1,11 +1,3 @@
-local function equal_secret(first, second)
-    local mismatch = bit.bxor(#first, #second)
-    for i = 1, #first do
-        mismatch = bit.bor(mismatch, bit.bxor(string.byte(first, i), string.byte(second, i) or 0))
-    end
-    return mismatch == 0
-end
-
 if redis.call('EXISTS', KEYS[1]) == 0 then return 'missing' end
 local fields = redis.call('HMGET', KEYS[1], 'account_id', 'refresh_token_hash',
     'csrf_token', 'created_at', 'last_refreshed_at', 'expires_at')

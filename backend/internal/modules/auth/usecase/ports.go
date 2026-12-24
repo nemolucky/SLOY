@@ -35,7 +35,8 @@ type SessionsRepository interface {
 	GetByID(context.Context, uuid.UUID) (*domain.Session, error)
 	Rotate(context.Context, SessionRotation) error
 	Revoke(context.Context, uuid.UUID, uuid.UUID) error // session ID, account ID
-	RevokeAll(context.Context, uuid.UUID) error         // account ID
+	RevokeAuthenticated(ctx context.Context, sessionID, accountID uuid.UUID, refreshHash, csrfToken domain.Secret) error
+	RevokeAll(context.Context, uuid.UUID) error // account ID
 }
 
 type VerificationAccounts interface {

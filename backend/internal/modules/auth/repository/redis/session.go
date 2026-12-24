@@ -15,19 +15,20 @@ import (
 const sessionPrefix = "auth:session:"
 
 type RedisSessions struct {
-	client                            *redis.Client
-	create, rotate, revoke, revokeAll *redis.Script
+	client                                                 *redis.Client
+	create, rotate, revoke, revokeAll, revokeAuthenticated *redis.Script
 }
 
 var _ usecase.SessionsRepository = (*RedisSessions)(nil)
 
 func NewRedisSessions(client *redis.Client) *RedisSessions {
 	return &RedisSessions{
-		client:    client,
-		create:    redis.NewScript(sessionIndexLua + "\n" + createSessionLua),
-		rotate:    redis.NewScript(sessionIndexLua + "\n" + rotateSessionLua),
-		revoke:    redis.NewScript(sessionIndexLua + "\n" + revokeSessionLua),
-		revokeAll: redis.NewScript(revokeAllSessionsLua),
+		client:              client,
+		create:              redis.NewScript(sessionIndexLua + "\n" + createSessionLua),
+		rotate:              redis.NewScript(sessionIndexLua + "\n" + rotateSessionLua),
+		revoke:              redis.NewScript(sessionIndexLua + "\n" + revokeSessionLua),
+		revokeAll:           redis.NewScript(revokeAllSessionsLua),
+		revokeAuthenticated: redis.NewScript(sessionIndexLua + "\n" + revokeAuthenticatedSessionLua),
 	}
 }
 
@@ -87,6 +88,17 @@ func (r *RedisSessions) Revoke(ctx context.Context, sessionID, accountID uuid.UU
 	return r.run(ctx, "revoke", r.revoke, []string{sessionKey(sessionID), sessionIndexKey(accountID)}, accountID.String(), sessionID.String())
 }
 
+func (r *RedisSessions) RevokeAuthenticated(ctx context.Context, sessionID, accountID uuid.UUID, refreshHash, csrfToken domain.Secret) error {
+	if sessionID == uuid.Nil || accountID == uuid.Nil || !validRefreshHash(refreshHash) {
+		return domain.ErrInvalidToken
+	}
+	if csrfToken == "" {
+		return domain.ErrInvalidCSRFToken
+	}
+	return r.run(ctx, "revoke authenticated", r.revokeAuthenticated, []string{sessionKey(sessionID), sessionIndexKey(accountID)},
+		accountID.String(), sessionID.String(), string(refreshHash), string(csrfToken))
+}
+
 func (r *RedisSessions) RevokeAll(ctx context.Context, accountID uuid.UUID) error {
 	if accountID == uuid.Nil {
 		return fmt.Errorf("auth: invalid session account ID")
@@ -112,6 +124,8 @@ func (r *RedisSessions) run(ctx context.Context, op string, script *redis.Script
 		return domain.ErrSessionAccountMismatch
 	case "csrf":
 		return domain.ErrInvalidCSRFToken
+	case "refresh_mismatch":
+		return domain.ErrRefreshTokenMismatch
 	case "reused":
 		return domain.ErrRefreshTokenReused
 	case "corrupt":

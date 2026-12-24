@@ -60,3 +60,8 @@ type RefreshInput struct {
 	RefreshToken domain.Secret
 	CSRFToken    domain.Secret
 }
+
+type LogoutInput struct {
+	RefreshToken domain.Secret
+	CSRFToken    domain.Secret
+}

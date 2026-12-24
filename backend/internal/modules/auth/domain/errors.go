@@ -13,6 +13,7 @@ var (
 	ErrInvalidToken         = errors.New("invalid token")
 	ErrTokenExpired         = errors.New("token expired")
 	ErrInvalidTokenType     = errors.New("invalid token type")
+	ErrRefreshTokenMismatch = errors.New("refresh token does not match the current session")
 	ErrRefreshTokenReused   = errors.New("refresh token reused")
 	ErrInvalidCSRFToken     = errors.New("invalid CSRF token")
 	ErrRateLimitExceeded    = errors.New("rate limit exceeded")
