@@ -19,6 +19,9 @@ type RegisterOutput struct {
 	ResendAfter int64
 }
 
+type LoginInput = RegisterInput
+type LoginOutput = RegisterOutput
+
 type OTPDeletionBinding struct {
 	AccountID uuid.UUID
 	SessionID uuid.UUID

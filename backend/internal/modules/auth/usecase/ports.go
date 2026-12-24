@@ -6,15 +6,17 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 )
 
-type AccountEmailLookup interface {
+type Accounts interface {
 	EmailExists(context.Context, string) (bool, error)
+	GetByEmail(context.Context, string) (*accounts.Account, error)
 }
 
-type RegistrationMailer interface {
-	SendRegistrationOTP(context.Context, string, string) error
+type OTPMailer interface {
+	SendOTP(context.Context, string, domain.OTPPurpose, string) error
 }
 
 type OTPRepository interface {

@@ -3,14 +3,15 @@ package usecase_test
 import (
 	"context"
 	"errors"
-	usecase "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	"net/netip"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
+	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 )
 
 type registerDouble struct {
@@ -18,6 +19,7 @@ type registerDouble struct {
 	calls                                                []string
 	email                                                string
 	occupied                                             bool
+	account                                              *accounts.Account
 	reserveErr, lookupErr, createErr, sendErr, deleteErr error
 	wait                                                 time.Duration
 	challenge                                            domain.OTPChallenge
@@ -49,9 +51,9 @@ func (d *registerDouble) Create(_ context.Context, c domain.OTPChallenge, ttl ti
 	return d.createErr
 }
 
-func (d *registerDouble) SendRegistrationOTP(_ context.Context, email, code string) error {
+func (d *registerDouble) SendOTP(_ context.Context, email string, purpose domain.OTPPurpose, code string) error {
 	d.calls = append(d.calls, "send")
-	if email != d.challenge.Email {
+	if email != d.challenge.Email || purpose != d.challenge.Purpose {
 		return errors.New("wrong recipient")
 	}
 	d.sentCode = code

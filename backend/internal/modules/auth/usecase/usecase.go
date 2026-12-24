@@ -14,17 +14,17 @@ type RegisterConfig struct {
 }
 
 type UseCase struct {
-	accounts   AccountEmailLookup
+	accounts   Accounts
 	limiter    OTPRateLimiter
 	challenges OTPRepository
-	mailer     RegistrationMailer
+	mailer     OTPMailer
 	generate   func(int) (string, error)
 	hash       func(uuid.UUID, string) domain.Secret
 	config     RegisterConfig
 }
 
-func New(accounts AccountEmailLookup, limiter OTPRateLimiter, challenges OTPRepository,
-	mailer RegistrationMailer, generate func(int) (string, error), hash func(uuid.UUID, string) domain.Secret,
+func New(accounts Accounts, limiter OTPRateLimiter, challenges OTPRepository,
+	mailer OTPMailer, generate func(int) (string, error), hash func(uuid.UUID, string) domain.Secret,
 	config RegisterConfig) *UseCase {
 	return &UseCase{accounts: accounts, limiter: limiter, challenges: challenges, mailer: mailer,
 		generate: generate, hash: hash, config: config}
