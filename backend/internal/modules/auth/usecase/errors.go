@@ -18,3 +18,9 @@ type RateLimitError struct {
 
 func (e *RateLimitError) Error() string { return domain.ErrRateLimitExceeded.Error() }
 func (e *RateLimitError) Unwrap() error { return domain.ErrRateLimitExceeded }
+
+var (
+	ErrInvalidVerificationInput = errors.New("auth: invalid challenge ID or OTP format")
+	ErrVerificationUnavailable  = errors.New("auth: verification dependencies are unavailable")
+	ErrAccountUnavailable       = errors.New("auth: account cannot authenticate")
+)

@@ -57,7 +57,7 @@ func TestAuthAccountsMailOverrides(t *testing.T) {
 	c, err := parseAuthTestConfig(map[string]string{
 		"APP_ENV":         "production",
 		"AUTH_ACCESS_TTL": "20m", "AUTH_REFRESH_TTL": "240h",
-		"AUTH_OTP_TTL": "10m", "AUTH_OTP_LENGTH": "8",
+		"AUTH_OTP_TTL": "10m", "AUTH_OTP_LENGTH": "6",
 		"AUTH_OTP_MAX_ATTEMPTS": "3", "AUTH_OTP_RESEND_INTERVAL": "90s",
 		"AUTH_OTP_MAX_SENDS_PER_HOUR": "4",
 		"AUTH_COOKIE_SECURE":          "true", "AUTH_COOKIE_SAME_SITE": "strict",
@@ -69,7 +69,7 @@ func TestAuthAccountsMailOverrides(t *testing.T) {
 	if err := c.validate(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Environment != EnvironmentProduction || c.Auth.AccessTTL != 20*time.Minute || c.Auth.RefreshTTL != 240*time.Hour || c.Auth.OTPTTL != 10*time.Minute || c.Auth.OTPLength != 8 || c.Auth.OTPMaxAttempts != 3 || c.Auth.OTPResendInterval != 90*time.Second || c.Auth.OTPMaxSendsPerHour != 4 || !c.Auth.CookieSecure || c.Auth.CookieSameSite != "strict" || c.Accounts.DeletionGracePeriod != 240*time.Hour || c.Mail.Provider != "smtp" {
+	if c.Environment != EnvironmentProduction || c.Auth.AccessTTL != 20*time.Minute || c.Auth.RefreshTTL != 240*time.Hour || c.Auth.OTPTTL != 10*time.Minute || c.Auth.OTPLength != 6 || c.Auth.OTPMaxAttempts != 3 || c.Auth.OTPResendInterval != 90*time.Second || c.Auth.OTPMaxSendsPerHour != 4 || !c.Auth.CookieSecure || c.Auth.CookieSameSite != "strict" || c.Accounts.DeletionGracePeriod != 240*time.Hour || c.Mail.Provider != "smtp" {
 		t.Fatal("Auth, Accounts or Mail overrides were not applied")
 	}
 }
@@ -83,7 +83,7 @@ func TestAuthAccountsInvalidValues(t *testing.T) {
 		{"AUTH_OTP_IP_MAX", "-1"}, {"AUTH_OTP_IP_WINDOW", "-1s"},
 		{"AUTH_OTP_TTL", "0s"}, {"AUTH_OTP_TTL", "-1s"},
 		{"AUTH_OTP_RESEND_INTERVAL", "0s"}, {"AUTH_OTP_RESEND_INTERVAL", "-1s"},
-		{"AUTH_OTP_LENGTH", "5"}, {"AUTH_OTP_LENGTH", "9"},
+		{"AUTH_OTP_LENGTH", "5"}, {"AUTH_OTP_LENGTH", "7"}, {"AUTH_OTP_LENGTH", "8"}, {"AUTH_OTP_LENGTH", "9"},
 		{"AUTH_OTP_MAX_ATTEMPTS", "0"}, {"AUTH_OTP_MAX_ATTEMPTS", "-1"},
 		{"AUTH_OTP_MAX_SENDS_PER_HOUR", "0"}, {"AUTH_OTP_MAX_SENDS_PER_HOUR", "-1"},
 		{"AUTH_COOKIE_SAME_SITE", "invalid"},

@@ -1,0 +1,99 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
+	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
+)
+
+func (r *UseCase) Verify(ctx context.Context, input VerifyInput) (*VerifyOutput, error) {
+	if input.ChallengeID == uuid.Nil || len(input.Code) != domain.OTPLength {
+		return nil, ErrInvalidVerificationInput
+	}
+	for _, digit := range input.Code {
+		if digit < '0' || digit > '9' {
+			return nil, ErrInvalidVerificationInput
+		}
+	}
+	v := r.verification
+	if v.Accounts == nil || v.Tokens == nil || v.Sessions == nil || v.MaxAttempts <= 0 {
+		return nil, ErrVerificationUnavailable
+	}
+	hash := r.hash(input.ChallengeID, input.Code)
+	challenge, err := r.challenges.VerifyAndConsume(ctx, input.ChallengeID, hash, v.MaxAttempts, nil)
+	switch {
+	case errors.Is(err, domain.ErrOTPChallengeNotFound), errors.Is(err, domain.ErrInvalidOTP),
+		errors.Is(err, domain.ErrOTPExpired), errors.Is(err, domain.ErrOTPAttemptsExceeded),
+		errors.Is(err, domain.ErrOTPPurposeMismatch), errors.Is(err, domain.ErrOTPBindingMismatch):
+		return nil, domain.ErrInvalidOTP
+	case err != nil:
+		return nil, fmt.Errorf("verify: consume OTP: %w", err)
+	}
+	if challenge == nil {
+		return nil, domain.ErrInvalidOTP
+	}
+
+	var account *accounts.Account
+	switch challenge.Purpose {
+	case domain.OTPPurposeRegister:
+		account, err = r.verifyRegistration(ctx, challenge.Email)
+	case domain.OTPPurposeLogin:
+		if challenge.AccountID == nil || *challenge.AccountID == uuid.Nil {
+			return nil, domain.ErrInvalidOTP
+		}
+		account, err = r.authenticatableAccount(ctx, *challenge.AccountID, challenge.Email)
+	default:
+		return nil, domain.ErrInvalidOTP
+	}
+	if err != nil {
+		return nil, err
+	}
+	return r.createSession(ctx, account, challenge.Email)
+}
+
+func (r *UseCase) verifyRegistration(ctx context.Context, email string) (*accounts.Account, error) {
+	v := r.verification
+	if v.Profiles == nil || v.Transactions == nil {
+		return nil, ErrVerificationUnavailable
+	}
+	var account *accounts.Account
+	err := v.Transactions.WithTx(ctx, func(txCtx context.Context) error {
+		occupied, err := v.Accounts.EmailExists(txCtx, email)
+		if err != nil {
+			return err
+		}
+		if occupied {
+			return accounts.ErrAccountAlreadyExists
+		}
+		account, err = v.Accounts.Create(txCtx, email)
+		if err != nil {
+			return err
+		}
+		if account == nil || account.ID == uuid.Nil || !account.CanAuthenticate() || account.Role != accounts.RoleCustomer {
+			return ErrAccountUnavailable
+		}
+		return v.Profiles.CreateProfile(txCtx, account.ID)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("verify: create account and profile: %w", err)
+	}
+	return account, nil
+}
+
+func (r *UseCase) authenticatableAccount(ctx context.Context, id uuid.UUID, email string) (*accounts.Account, error) {
+	account, err := r.verification.Accounts.GetByID(ctx, id)
+	if errors.Is(err, accounts.ErrAccountNotFound) {
+		return nil, ErrAccountUnavailable
+	}
+	if err != nil {
+		return nil, fmt.Errorf("verify: read account: %w", err)
+	}
+	if account == nil || account.ID != id || account.Email == nil || *account.Email != email || !account.CanAuthenticate() {
+		return nil, ErrAccountUnavailable
+	}
+	return account, nil
+}

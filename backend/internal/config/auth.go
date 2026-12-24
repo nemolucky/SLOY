@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 )
 
 type AuthConfig struct {
@@ -48,8 +50,8 @@ func (c AuthConfig) validate(production bool) error {
 			return fmt.Errorf("%s must be positive", field.name)
 		}
 	}
-	if c.OTPLength < 6 || c.OTPLength > 8 {
-		return fmt.Errorf("AUTH_OTP_LENGTH must be between 6 and 8")
+	if c.OTPLength != domain.OTPLength {
+		return fmt.Errorf("AUTH_OTP_LENGTH must be 6")
 	}
 	if c.OTPMaxAttempts <= 0 {
 		return fmt.Errorf("AUTH_OTP_MAX_ATTEMPTS must be positive")

@@ -4,6 +4,8 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
+
+	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 )
 
 func Generate(length int) (string, error) {
@@ -11,8 +13,8 @@ func Generate(length int) (string, error) {
 }
 
 func generate(source io.Reader, length int) (string, error) {
-	if length < 6 || length > 8 {
-		return "", fmt.Errorf("otp: length must be between 6 and 8")
+	if length != domain.OTPLength {
+		return "", fmt.Errorf("otp: length must be 6")
 	}
 	code := make([]byte, length)
 	var sample [1]byte

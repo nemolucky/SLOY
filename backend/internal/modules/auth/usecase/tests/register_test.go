@@ -175,5 +175,5 @@ func newTestUseCase(t *testing.T, d *registerDouble, generatorErr error) *usecas
 			t.Error("incorrect hash input")
 		}
 		return "fixture-hash"
-	}, usecase.RegisterConfig{OTPLength: 6, OTPTTL: 5 * time.Minute, Limits: usecase.OTPRateLimits{Cooldown: time.Minute}})
+	}, usecase.RegisterConfig{OTPLength: 6, OTPTTL: 5 * time.Minute, Limits: usecase.OTPRateLimits{Cooldown: time.Minute}}, usecase.Verification{})
 }

@@ -6,6 +6,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const OTPLength = 6
+
 type OTPPurpose string
 
 const (

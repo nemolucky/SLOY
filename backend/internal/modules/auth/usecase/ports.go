@@ -37,3 +37,22 @@ type SessionsRepository interface {
 	Revoke(context.Context, uuid.UUID, uuid.UUID) error // session ID, account ID
 	RevokeAll(context.Context, uuid.UUID) error         // account ID
 }
+
+type VerificationAccounts interface {
+	EmailExists(context.Context, string) (bool, error)
+	GetByID(context.Context, uuid.UUID) (*accounts.Account, error)
+	Create(context.Context, string) (*accounts.Account, error)
+}
+
+type ProfileCreator interface {
+	CreateProfile(context.Context, uuid.UUID) error
+}
+
+type TransactionManager interface {
+	WithTx(context.Context, func(context.Context) error) error
+}
+
+type TokenManager interface {
+	IssueTokenPair(uuid.UUID, uuid.UUID, accounts.Role, time.Time) (*domain.TokenPair, error)
+	ValidateRefreshToken(domain.Secret, time.Time) (*domain.TokenClaims, error)
+}

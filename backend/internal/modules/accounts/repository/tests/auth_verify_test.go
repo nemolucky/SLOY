@@ -1,0 +1,215 @@
+package repository_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"net/netip"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	accountdomain "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
+	accountsrepo "github.com/nemolucky/SLOY/backend/internal/modules/accounts/repository"
+	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
+	"github.com/nemolucky/SLOY/backend/internal/modules/auth/otp"
+	authredis "github.com/nemolucky/SLOY/backend/internal/modules/auth/repository/redis"
+	"github.com/nemolucky/SLOY/backend/internal/modules/auth/token"
+	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
+	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
+	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
+	"github.com/nemolucky/SLOY/backend/pkg/postgres"
+	"github.com/redis/go-redis/v9"
+)
+
+type suppressOTPLog struct{}
+
+func (suppressOTPLog) SendOTP(context.Context, string, domain.OTPPurpose, string) error { return nil }
+
+type afterCommit struct {
+	auth.TransactionManager
+	closeRedis func() error
+}
+
+func (a afterCommit) WithTx(ctx context.Context, fn func(context.Context) error) error {
+	if err := a.TransactionManager.WithTx(ctx, fn); err != nil {
+		return err
+	}
+	return a.closeRedis()
+}
+
+func TestAuthVerifyIntegration(t *testing.T) {
+	if os.Getenv("SLOY_MIGRATION_TEST") != "1" || os.Getenv("SLOY_REDIS_TEST") != "1" {
+		t.Skip("set SLOY_MIGRATION_TEST=1 and SLOY_REDIS_TEST=1 for disposable PostgreSQL and Redis")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	pool := disposablePostgres(t, ctx)
+	client := verifyRedis(t, ctx)
+	must := func(t *testing.T, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	accountsService := accounts.New(accountsrepo.NewPostgres(pool))
+	otpRepo := authredis.NewRedisOTP(client)
+	sessions := authredis.NewRedisSessions(client)
+	secret := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
+	hasher, err := otp.NewHasher(secret(1))
+	must(t, err)
+	manager, err := token.NewManager(secret(2), secret(3), "fixture", "fixture-api", 15*time.Minute, 720*time.Hour)
+	must(t, err)
+	limiter, err := authredis.NewRedisOTPRateLimiter(client, bytes.Repeat([]byte{4}, 32))
+	must(t, err)
+	tx := postgres.NewTxManager(pool)
+	newUseCase := func(profiles auth.ProfileCreator, trans auth.TransactionManager) *auth.UseCase {
+		return auth.New(accountsService, limiter, otpRepo, suppressOTPLog{}, func(int) (string, error) { return "012345", nil }, hasher.Hash,
+			auth.RegisterConfig{OTPLength: 6, OTPTTL: 5 * time.Minute, Limits: auth.OTPRateLimits{Cooldown: time.Minute, EmailPerHour: 5, IPMax: 50, IPWindow: time.Minute}},
+			auth.Verification{Accounts: accountsService, Profiles: profiles, Transactions: trans, Tokens: manager, Sessions: sessions, MaxAttempts: 5})
+	}
+	seedChallenge := func(t *testing.T, email string, purpose domain.OTPPurpose) auth.VerifyInput {
+		t.Helper()
+		id := uuid.New()
+		now := time.Now()
+		must(t, otpRepo.Create(ctx, domain.OTPChallenge{ID: id, Email: email, Purpose: purpose, CodeHash: hasher.Hash(id, "012345"),
+			CreatedAt: now, ExpiresAt: now.Add(time.Minute)}, time.Minute))
+		return auth.VerifyInput{ChallengeID: id, Code: "012345"}
+	}
+	profiles := users.NewProfiles(usersrepo.NewPostgres(pool))
+	r := newUseCase(profiles, tx)
+	t.Run("register then login", func(t *testing.T) {
+		input := auth.RegisterInput{Email: "verify@example.test", IP: netip.MustParseAddr("192.0.2.1")}
+		challenge, err := r.Register(ctx, input)
+		must(t, err)
+		registered, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: challenge.ChallengeID, Code: "012345"})
+		must(t, err)
+		var firstName, lastName *string
+		must(t, pool.QueryRow(ctx, "SELECT first_name, last_name FROM users.users WHERE id=$1", registered.Account.ID).Scan(&firstName, &lastName))
+		if firstName != nil || lastName != nil {
+			t.Fatal("expected NULL profile names")
+		}
+		for _, query := range []string{
+			"UPDATE users.users SET first_name = ' ' WHERE id=$1",
+			"UPDATE users.users SET last_name = '' WHERE id=$1",
+		} {
+			_, err := pool.Exec(ctx, query, registered.Account.ID)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+				t.Fatalf("expected nonblank constraint: %v", err)
+			}
+		}
+		// Test setup advances only this account's cooldown on the isolated Redis.
+		mac := hmac.New(sha256.New, bytes.Repeat([]byte{4}, 32))
+		_, _ = mac.Write([]byte("auth:otp-rate-email\x00" + input.Email))
+		must(t, client.Del(ctx, "auth:cooldown:"+hex.EncodeToString(mac.Sum(nil))).Err())
+		challenge, loginErr := r.Login(ctx, input)
+		must(t, loginErr)
+		logged, loginErr := r.Verify(ctx, auth.VerifyInput{ChallengeID: challenge.ChallengeID, Code: "012345"})
+		must(t, loginErr)
+		if logged.Account.ID != registered.Account.ID {
+			t.Fatal("login changed account")
+		}
+		old, err2 := manager.ValidateRefreshToken(registered.RefreshToken, time.Now())
+		must(t, err2)
+		_, err2 = sessions.GetByID(ctx, old.SessionID)
+		must(t, err2)
+	})
+	t.Run("rollback on Users repository error", func(t *testing.T) {
+		_, err := pool.Exec(ctx, "ALTER TABLE users.users ADD CONSTRAINT fixture_require_name CHECK (first_name IS NOT NULL) NOT VALID")
+		must(t, err)
+		defer func() {
+			_, err := pool.Exec(ctx, "ALTER TABLE users.users DROP CONSTRAINT fixture_require_name")
+			must(t, err)
+		}()
+		const email = "rollback@example.test"
+		output, err := r.Verify(ctx, seedChallenge(t, email, domain.OTPPurposeRegister))
+		var pgErr *pgconn.PgError
+		if output != nil || !errors.As(err, &pgErr) || pgErr.ConstraintName != "fixture_require_name" {
+			t.Fatalf("expected profile insert failure: %v", err)
+		}
+		exists, err := accountsService.EmailExists(ctx, email)
+		must(t, err)
+		if exists {
+			t.Fatal("account persisted without profile")
+		}
+	})
+	t.Run("concurrent verification", func(t *testing.T) {
+		for _, same := range []bool{true, false} {
+			email := "same-challenge@example.test"
+			expected := domain.ErrInvalidOTP
+			if !same {
+				email = "same-email@example.test"
+				expected = accountdomain.ErrAccountAlreadyExists
+			}
+			a := seedChallenge(t, email, domain.OTPPurposeRegister)
+			b := a
+			if !same {
+				b = seedChallenge(t, email, domain.OTPPurposeRegister)
+			}
+			start, results := make(chan struct{}), make(chan error, 2)
+			for _, input := range []auth.VerifyInput{a, b} {
+				go func() { <-start; _, err := r.Verify(ctx, input); results <- err }()
+			}
+			close(start)
+			first, second := <-results, <-results
+			if first != nil {
+				first, second = second, first
+			}
+			if first != nil || !errors.Is(second, expected) {
+				t.Fatalf("unexpected errors: %v, %v", first, second)
+			}
+		}
+	})
+	t.Run("Redis closed after commit", func(t *testing.T) {
+		email := "committed@example.test"
+		output, err := newUseCase(profiles, afterCommit{TransactionManager: tx, closeRedis: client.Close}).Verify(ctx,
+			seedChallenge(t, email, domain.OTPPurposeRegister))
+		if output != nil || !errors.Is(err, redis.ErrClosed) {
+			t.Fatalf("expected Redis write failure: %v", err)
+		}
+		account, err := accountsService.GetByEmail(ctx, email)
+		must(t, err)
+		var id uuid.UUID
+		must(t, pool.QueryRow(ctx, "SELECT id FROM users.users WHERE id=$1", account.ID).Scan(&id))
+	})
+}
+
+func verifyRedis(t *testing.T, ctx context.Context) *redis.Client {
+	t.Helper()
+	docker := func(args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("docker %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	id := docker("run", "--detach", "--rm", "--publish", "127.0.0.1::6379", "redis:7-alpine")
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if out, err := exec.CommandContext(cleanup, "docker", "rm", "-f", id).CombinedOutput(); err != nil {
+			t.Errorf("remove Redis: %v: %s", err, out)
+		}
+	})
+	client := redis.NewClient(&redis.Options{Addr: docker("port", id, "6379/tcp"), ContextTimeoutEnabled: true})
+	t.Cleanup(func() { _ = client.Close() })
+	for client.Ping(ctx).Err() != nil {
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return client
+}

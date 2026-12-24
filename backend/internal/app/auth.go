@@ -1,0 +1,50 @@
+package app
+
+import (
+	"encoding/base64"
+	"fmt"
+
+	"github.com/nemolucky/SLOY/backend/internal/config"
+	accountsrepo "github.com/nemolucky/SLOY/backend/internal/modules/accounts/repository"
+	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
+	authmail "github.com/nemolucky/SLOY/backend/internal/modules/auth/mail"
+	"github.com/nemolucky/SLOY/backend/internal/modules/auth/otp"
+	authredis "github.com/nemolucky/SLOY/backend/internal/modules/auth/repository/redis"
+	"github.com/nemolucky/SLOY/backend/internal/modules/auth/token"
+	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
+	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
+	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/shared"
+	"github.com/nemolucky/SLOY/backend/pkg/mail"
+	"github.com/nemolucky/SLOY/backend/pkg/postgres"
+)
+
+func newAuth(cfg config.AuthConfig, deps *shared.Shared, provider *mail.LogProvider) (*usecase.UseCase, error) {
+	hasher, err := otp.NewHasher(cfg.OTPSecret)
+	if err != nil {
+		return nil, err
+	}
+	key, err := base64.StdEncoding.Strict().DecodeString(cfg.OTPSecret)
+	if err != nil {
+		return nil, fmt.Errorf("auth: invalid AUTH_OTP_SECRET")
+	}
+	limiter, err := authredis.NewRedisOTPRateLimiter(deps.Redis, key)
+	if err != nil {
+		return nil, err
+	}
+	manager, err := token.NewManager(cfg.AccessSecret, cfg.RefreshSecret, cfg.JWTIssuer, cfg.JWTAudience, cfg.AccessTTL, cfg.RefreshTTL)
+	if err != nil {
+		return nil, err
+	}
+	accountService := accounts.New(accountsrepo.NewPostgres(deps.Postgres))
+	return usecase.New(accountService, limiter, authredis.NewRedisOTP(deps.Redis), authmail.NewOTPMailer(provider),
+		otp.Generate, hasher.Hash, usecase.RegisterConfig{
+			OTPLength: cfg.OTPLength, OTPTTL: cfg.OTPTTL,
+			Limits: usecase.OTPRateLimits{Cooldown: cfg.OTPResendInterval, EmailPerHour: cfg.OTPMaxSendsPerHour,
+				IPMax: cfg.OTPIPMax, IPWindow: cfg.OTPIPWindow},
+		}, usecase.Verification{
+			Accounts: accountService, Transactions: postgres.NewTxManager(deps.Postgres), Tokens: manager,
+			Sessions: authredis.NewRedisSessions(deps.Redis), MaxAttempts: cfg.OTPMaxAttempts,
+			Profiles: users.NewProfiles(usersrepo.NewPostgres(deps.Postgres)),
+		}), nil
+}

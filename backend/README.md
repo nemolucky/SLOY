@@ -111,7 +111,7 @@ Compose передаёт эти настройки через существую
 | AUTH_ACCESS_TTL | 15m | Срок жизни access-токена |
 | AUTH_REFRESH_TTL | 720h | Срок жизни refresh-токена |
 | AUTH_OTP_TTL | 5m | Срок жизни OTP |
-| AUTH_OTP_LENGTH | 6 | Длина OTP, от 6 до 8 |
+| AUTH_OTP_LENGTH | 6 | Длина OTP, допускается только 6 |
 | AUTH_OTP_MAX_ATTEMPTS | 5 | Положительное число попыток |
 | AUTH_OTP_RESEND_INTERVAL | 60s | Положительный интервал повторной отправки |
 | AUTH_OTP_MAX_SENDS_PER_HOUR | 5 | Положительный лимит отправок за час |

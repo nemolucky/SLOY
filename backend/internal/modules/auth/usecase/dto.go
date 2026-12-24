@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 )
 
@@ -42,4 +43,15 @@ type SessionRotation struct {
 	CSRFToken   domain.Secret
 	RefreshedAt time.Time
 	ExpiresAt   time.Time
+}
+
+type VerifyInput struct {
+	ChallengeID uuid.UUID
+	Code        string
+}
+
+type VerifyOutput struct {
+	Account *accounts.Account
+	domain.TokenPair
+	CSRFToken domain.Secret
 }
