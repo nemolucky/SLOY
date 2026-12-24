@@ -1,5 +1,7 @@
 package docs
 
+import authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
+
 func authAccountsSchemas() object {
 	challengeExample := object{
 		"challenge_id": "8c8f79c4-5c0e-4abe-89a8-6b69b367ab18", "expires_in": 300, "resend_after": 60,
@@ -77,7 +79,7 @@ func authAccountsComponents() object {
 	return object{
 		"schemas": authAccountsSchemas(),
 		"securitySchemes": object{
-			"AccessCookie":  object{"type": "apiKey", "in": "cookie", "name": "access_token", "description": "Access JWT: HttpOnly; Secure в production; SameSite=Lax; Path=/api/v1; Max-Age из AUTH_ACCESS_TTL (по умолчанию 900). Проверяются серверная сессия и аккаунт."},
+			"AccessCookie":  object{"type": "apiKey", "in": "cookie", "name": authhttp.AccessCookieName, "description": "Access JWT: HttpOnly; Secure в production; SameSite=Lax; Path=/api/v1; Max-Age из AUTH_ACCESS_TTL (по умолчанию 900). Проверяются серверная сессия и аккаунт."},
 			"RefreshCookie": object{"type": "apiKey", "in": "cookie", "name": "refresh_token", "description": "Refresh JWT: HttpOnly; Secure в production; SameSite=Lax; Path=/api/v1/auth; Max-Age из AUTH_REFRESH_TTL (по умолчанию 2592000). Для refresh/CSRF/logout проверяется текущий хеш."},
 			"CSRFToken":     object{"type": "apiKey", "in": "header", "name": "X-CSRF-Token", "description": "Synchronizer token той же серверной сессии, полученный в verify или GET /api/v1/auth/csrf. JWT не передаётся в этом заголовке."},
 		},
@@ -91,7 +93,7 @@ func authAccountsComponents() object {
 				"description": "Два отдельных заголовка Set-Cookie, не одна строка через запятую. Примеры показаны для production; срок берётся из конфигурации, Domain отсутствует (host-only). Каждый пример ниже — отдельное значение заголовка.",
 				"schema":      object{"type": "string"},
 				"examples": object{
-					"access":  object{"value": "access_token=ACCESS_JWT; Path=/api/v1; Max-Age=900; HttpOnly; Secure; SameSite=Lax"},
+					"access":  object{"value": authhttp.AccessCookieName + "=ACCESS_JWT; Path=/api/v1; Max-Age=900; HttpOnly; Secure; SameSite=Lax"},
 					"refresh": object{"value": "refresh_token=REFRESH_JWT; Path=/api/v1/auth; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax"},
 				},
 			},
@@ -99,7 +101,7 @@ func authAccountsComponents() object {
 				"description": "Два отдельных Set-Cookie с пустыми значениями и Max-Age=0, теми же Path/Domain и атрибутами. Примеры для production.",
 				"schema":      object{"type": "string"},
 				"examples": object{
-					"access":  object{"value": "access_token=; Path=/api/v1; Max-Age=0; HttpOnly; Secure; SameSite=Lax"},
+					"access":  object{"value": authhttp.AccessCookieName + "=; Path=/api/v1; Max-Age=0; HttpOnly; Secure; SameSite=Lax"},
 					"refresh": object{"value": "refresh_token=; Path=/api/v1/auth; Max-Age=0; HttpOnly; Secure; SameSite=Lax"},
 				},
 			},

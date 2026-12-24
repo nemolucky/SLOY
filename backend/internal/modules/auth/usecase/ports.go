@@ -55,5 +55,6 @@ type TransactionManager interface {
 
 type TokenManager interface {
 	IssueTokenPair(uuid.UUID, uuid.UUID, accounts.Role, time.Time) (*domain.TokenPair, error)
+	ValidateAccessToken(domain.Secret, time.Time) (*domain.TokenClaims, error)
 	ValidateRefreshToken(domain.Secret, time.Time) (*domain.TokenClaims, error)
 }

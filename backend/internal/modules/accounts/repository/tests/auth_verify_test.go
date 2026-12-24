@@ -308,6 +308,68 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			}
 		}
 	})
+	t.Run("authenticate current account and session state", func(t *testing.T) {
+		for _, scenario := range []string{"role changed", "blocked", "soft deleted", "revoke all", "logout", "refresh reuse"} {
+			t.Run(scenario, func(t *testing.T) {
+				email := strings.ReplaceAll(scenario, " ", "-") + "-auth@example.test"
+				output, err := r.Verify(ctx, seedChallenge(t, email, domain.OTPPurposeRegister))
+				must(t, err)
+				principal, err := r.Authenticate(ctx, output.AccessToken)
+				must(t, err)
+				if principal.AccountID != output.Account.ID || principal.Role != accountdomain.RoleCustomer {
+					t.Fatal("incorrect principal after Verify")
+				}
+				raw := output.AccessToken
+				var want error
+				switch scenario {
+				case "role changed":
+					_, err = pool.Exec(ctx, "UPDATE auth.accounts SET role='admin' WHERE id=$1", principal.AccountID)
+					must(t, err)
+					current, err := r.Authenticate(ctx, raw)
+					must(t, err)
+					if current.Role != accountdomain.RoleAdmin {
+						t.Fatal("stale role from JWT")
+					}
+					return
+				case "blocked":
+					_, err = pool.Exec(ctx, "UPDATE auth.accounts SET status='blocked' WHERE id=$1", principal.AccountID)
+					must(t, err)
+					want = accountdomain.ErrAccountBlocked
+				case "soft deleted":
+					_, err = accountsrepo.NewPostgres(pool).SoftDelete(ctx, principal.AccountID, time.Now())
+					must(t, err)
+					want = auth.ErrAccountUnavailable
+				case "revoke all":
+					must(t, sessions.RevokeAll(ctx, principal.AccountID))
+					want = domain.ErrSessionNotFound
+				case "logout":
+					must(t, r.Logout(ctx, auth.LogoutInput{RefreshToken: output.RefreshToken, CSRFToken: output.CSRFToken}))
+					want = domain.ErrSessionNotFound
+				case "refresh reuse":
+					input := auth.RefreshInput{RefreshToken: output.RefreshToken, CSRFToken: output.CSRFToken}
+					pair, err := r.Refresh(ctx, input)
+					must(t, err)
+					current, err := r.Authenticate(ctx, pair.AccessToken)
+					must(t, err)
+					if current.SessionID != principal.SessionID {
+						t.Fatal("refresh changed session ID")
+					}
+					_, err = r.Refresh(ctx, input)
+					if !errors.Is(err, domain.ErrRefreshTokenReused) {
+						t.Fatalf("expected refresh reuse: %v", err)
+					}
+					raw = pair.AccessToken
+					want = domain.ErrSessionNotFound
+				}
+				_, err = manager.ValidateAccessToken(raw, time.Now())
+				must(t, err)
+				got, err := r.Authenticate(ctx, raw)
+				if got != nil || !errors.Is(err, want) {
+					t.Fatalf("expected %v, got %v", want, err)
+				}
+			})
+		}
+	})
 	t.Run("Redis closed after commit", func(t *testing.T) {
 		email := "committed@example.test"
 		output, err := newUseCase(profiles, afterCommit{TransactionManager: tx, closeRedis: client.Close}).Verify(ctx,

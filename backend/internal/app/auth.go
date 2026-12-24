@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/base64"
 	"fmt"
+	"net/http"
 
 	"github.com/nemolucky/SLOY/backend/internal/config"
 	accountsrepo "github.com/nemolucky/SLOY/backend/internal/modules/accounts/repository"
@@ -11,6 +12,7 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/otp"
 	authredis "github.com/nemolucky/SLOY/backend/internal/modules/auth/repository/redis"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/token"
+	authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
 	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
@@ -19,7 +21,7 @@ import (
 	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 )
 
-func newAuth(cfg config.AuthConfig, deps *shared.Shared, provider *mail.LogProvider) (*usecase.UseCase, error) {
+func newAuth(cfg config.AuthConfig, deps *shared.Shared, provider *mail.LogProvider) (func(http.Handler) http.Handler, error) {
 	hasher, err := otp.NewHasher(cfg.OTPSecret)
 	if err != nil {
 		return nil, err
@@ -37,7 +39,7 @@ func newAuth(cfg config.AuthConfig, deps *shared.Shared, provider *mail.LogProvi
 		return nil, err
 	}
 	accountService := accounts.New(accountsrepo.NewPostgres(deps.Postgres))
-	return usecase.New(accountService, limiter, authredis.NewRedisOTP(deps.Redis), authmail.NewOTPMailer(provider),
+	authUseCase := usecase.New(accountService, limiter, authredis.NewRedisOTP(deps.Redis), authmail.NewOTPMailer(provider),
 		otp.Generate, hasher.Hash, usecase.RegisterConfig{
 			OTPLength: cfg.OTPLength, OTPTTL: cfg.OTPTTL,
 			Limits: usecase.OTPRateLimits{Cooldown: cfg.OTPResendInterval, EmailPerHour: cfg.OTPMaxSendsPerHour,
@@ -46,5 +48,6 @@ func newAuth(cfg config.AuthConfig, deps *shared.Shared, provider *mail.LogProvi
 			Accounts: accountService, Transactions: postgres.NewTxManager(deps.Postgres), Tokens: manager,
 			Sessions: authredis.NewRedisSessions(deps.Redis), MaxAttempts: cfg.OTPMaxAttempts,
 			Profiles: users.NewProfiles(usersrepo.NewPostgres(deps.Postgres)),
-		}), nil
+		})
+	return authhttp.Authenticate(authUseCase), nil
 }
