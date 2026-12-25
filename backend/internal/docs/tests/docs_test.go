@@ -109,7 +109,11 @@ func TestOperationsSecurityAndResponses(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.id, func(t *testing.T) {
 			op := paths[tc.path].(map[string]any)[tc.method].(map[string]any)
-			if op["operationId"] != tc.id || ids[tc.id] || op["x-implementation-status"] != "planned" {
+			status := "planned"
+			if tc.id == "accountsRestore" {
+				status = "implemented"
+			}
+			if op["operationId"] != tc.id || ids[tc.id] || op["x-implementation-status"] != status {
 				t.Fatal("missing/duplicate operationId or planned marker")
 			}
 			ids[tc.id] = true

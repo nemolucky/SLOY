@@ -56,7 +56,7 @@ func (r *UseCase) ConfirmDelete(ctx context.Context, input ConfirmDeleteInput) e
 
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := v.Sessions.RevokeAll(cleanup, input.AccountID); err != nil {
+	if err := v.Sessions.RevokeAll(cleanup, input.AccountID, account.AuthVersion); err != nil {
 		slog.ErrorContext(cleanup, "revoke sessions after account deletion", "account_id", input.AccountID, "error", err)
 	}
 	return nil

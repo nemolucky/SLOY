@@ -22,6 +22,7 @@ type RegisterOutput struct {
 
 type LoginInput = RegisterInput
 type LoginOutput = RegisterOutput
+type RequestRestoreInput = RegisterInput
 
 type RequestDeleteInput struct {
 	AccountID uuid.UUID

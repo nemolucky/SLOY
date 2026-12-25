@@ -14,13 +14,15 @@ type RegisterConfig struct {
 }
 
 type Verification struct {
-	Deletion     AccountSoftDeleter
-	Accounts     VerificationAccounts
-	Profiles     ProfileCreator
-	Transactions TransactionManager
-	Tokens       TokenManager
-	Sessions     SessionsRepository
-	MaxAttempts  int
+	Restoration         AccountRestorer
+	DeletionGracePeriod time.Duration
+	Deletion            AccountSoftDeleter
+	Accounts            VerificationAccounts
+	Profiles            ProfileCreator
+	Transactions        TransactionManager
+	Tokens              TokenManager
+	Sessions            SessionsRepository
+	MaxAttempts         int
 }
 
 type UseCase struct {

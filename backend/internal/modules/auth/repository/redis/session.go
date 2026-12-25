@@ -27,7 +27,7 @@ func NewRedisSessions(client *redis.Client) *RedisSessions {
 		create:              redis.NewScript(sessionIndexLua + "\n" + createSessionLua),
 		rotate:              redis.NewScript(sessionIndexLua + "\n" + rotateSessionLua),
 		revoke:              redis.NewScript(sessionIndexLua + "\n" + revokeSessionLua),
-		revokeAll:           redis.NewScript(revokeAllSessionsLua),
+		revokeAll:           redis.NewScript(sessionIndexLua + "\n" + revokeAllSessionsLua),
 		revokeAuthenticated: redis.NewScript(sessionIndexLua + "\n" + revokeAuthenticatedSessionLua),
 	}
 }
@@ -103,11 +103,11 @@ func (r *RedisSessions) RevokeAuthenticated(ctx context.Context, sessionID, acco
 		accountID.String(), sessionID.String(), string(refreshHash), string(csrfToken))
 }
 
-func (r *RedisSessions) RevokeAll(ctx context.Context, accountID uuid.UUID) error {
-	if accountID == uuid.Nil {
+func (r *RedisSessions) RevokeAll(ctx context.Context, accountID uuid.UUID, throughVersion int64) error {
+	if accountID == uuid.Nil || throughVersion <= 0 {
 		return fmt.Errorf("auth: invalid session account ID")
 	}
-	return r.run(ctx, "revoke all", r.revokeAll, []string{sessionIndexKey(accountID)}, accountID.String(), sessionPrefix)
+	return r.run(ctx, "revoke all", r.revokeAll, []string{sessionIndexKey(accountID)}, accountID.String(), sessionPrefix, strconv.FormatInt(throughVersion, 10))
 }
 
 func (r *RedisSessions) run(ctx context.Context, op string, script *redis.Script, keys []string, args ...any) error {

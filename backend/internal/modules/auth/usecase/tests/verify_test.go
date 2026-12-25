@@ -147,7 +147,7 @@ func TestVerify(t *testing.T) {
 				f.otpErr = domain.ErrOTPAttemptsExceeded
 				want = domain.ErrInvalidOTP
 			case "rejected purpose":
-				f.challenge.Purpose = domain.OTPPurposeRestore
+				f.challenge.Purpose = domain.OTPPurposeDelete
 				want = domain.ErrInvalidOTP
 			case "redis failure":
 				f.otpErr = failure

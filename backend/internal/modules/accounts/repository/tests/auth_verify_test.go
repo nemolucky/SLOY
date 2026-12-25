@@ -78,8 +78,25 @@ type closedRevocation struct {
 	closed *authredis.RedisSessions
 }
 
-func (s closedRevocation) RevokeAll(ctx context.Context, id uuid.UUID) error {
-	return s.closed.RevokeAll(ctx, id)
+func (s closedRevocation) RevokeAll(ctx context.Context, id uuid.UUID, throughVersion int64) error {
+	return s.closed.RevokeAll(ctx, id, throughVersion)
+}
+
+type restoreRaceSessions struct {
+	auth.SessionsRepository
+	late        domain.Session
+	afterCreate func()
+}
+
+func (s restoreRaceSessions) RevokeAll(ctx context.Context, id uuid.UUID, throughVersion int64) error {
+	if err := s.SessionsRepository.RevokeAll(ctx, id, throughVersion); err != nil {
+		return err
+	}
+	if err := s.SessionsRepository.Create(ctx, s.late); err != nil {
+		return err
+	}
+	s.afterCreate()
+	return nil
 }
 
 func TestAuthVerifyIntegration(t *testing.T) {
@@ -110,7 +127,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 	newWithSessions := func(profiles auth.ProfileCreator, trans auth.TransactionManager, sessionRepo auth.SessionsRepository) *auth.UseCase {
 		return auth.New(accountsService, limiter, otpRepo, suppressOTPLog{}, func(int) (string, error) { return "012345", nil }, hasher.Hash,
 			auth.RegisterConfig{OTPLength: 6, OTPTTL: 5 * time.Minute, Limits: auth.OTPRateLimits{Cooldown: time.Minute, EmailPerHour: 5, IPMax: 50, IPWindow: time.Minute}},
-			auth.Verification{Accounts: accountsService, Deletion: accountsService, Profiles: profiles, Transactions: trans, Tokens: manager, Sessions: sessionRepo, MaxAttempts: 5})
+			auth.Verification{Accounts: accountsService, Deletion: accountsService, Restoration: accountsService, DeletionGracePeriod: 7 * 24 * time.Hour, Profiles: profiles, Transactions: trans, Tokens: manager, Sessions: sessionRepo, MaxAttempts: 5})
 	}
 	newUseCase := func(profiles auth.ProfileCreator, trans auth.TransactionManager) *auth.UseCase {
 		return newWithSessions(profiles, trans, sessions)
@@ -403,7 +420,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 					must(t, err)
 					want = auth.ErrAccountUnavailable
 				case "revoke all":
-					must(t, sessions.RevokeAll(ctx, principal.AccountID))
+					must(t, sessions.RevokeAll(ctx, principal.AccountID, 1))
 					want = domain.ErrSessionNotFound
 				case "logout":
 					must(t, r.Logout(ctx, auth.LogoutInput{RefreshToken: output.RefreshToken, CSRFToken: output.CSRFToken}))
@@ -799,6 +816,124 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			t.Fatalf("legacy session authenticated: %v", err)
 		}
 	})
+	t.Run("restore confirms by OTP and invalidates late old sessions", func(t *testing.T) {
+		const email = "restore-flow@example.test"
+		ip := netip.MustParseAddr("192.0.2.99")
+		input := auth.RegisterInput{Email: email, IP: ip}
+		clearCooldown := func() {
+			mac := hmac.New(sha256.New, bytes.Repeat([]byte{4}, 32))
+			_, _ = mac.Write([]byte("auth:otp-rate-email\x00" + email))
+			must(t, client.Del(ctx, "auth:cooldown:"+hex.EncodeToString(mac.Sum(nil))).Err())
+		}
+		register, err := r.Register(ctx, input)
+		must(t, err)
+		original, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: register.ChallengeID, Code: "012345"})
+		must(t, err)
+		claims, err := manager.ValidateRefreshToken(original.RefreshToken, time.Now())
+		must(t, err)
+		late, err := sessions.GetByID(ctx, claims.SessionID)
+		must(t, err)
+		_, err = pool.Exec(ctx, "UPDATE users.users SET first_name = 'Restore' WHERE id = $1", original.Account.ID)
+		must(t, err)
+
+		clearCooldown()
+		login, err := r.Login(ctx, input)
+		must(t, err)
+		clearCooldown()
+		remove, err := r.RequestDelete(ctx, auth.RequestDeleteInput{AccountID: claims.AccountID, SessionID: claims.SessionID, IP: ip})
+		must(t, err)
+		must(t, r.ConfirmDelete(ctx, auth.ConfirmDeleteInput{AccountID: claims.AccountID, SessionID: claims.SessionID, ChallengeID: remove.ChallengeID, Code: "012345"}))
+		clearCooldown()
+
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/accounts/restore", strings.NewReader(`{"email":"restore-flow@example.test"}`)).WithContext(ctx)
+		req.RemoteAddr = "192.0.2.99:1234"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "https://app.example.test")
+		res := httptest.NewRecorder()
+		authhttp.RequireOrigin([]string{"https://app.example.test"})(authhttp.RequireJSON(accountshttp.RequestRestore(r))).ServeHTTP(res, req)
+		if res.Code != http.StatusAccepted || res.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("restore request: HTTP %d", res.Code)
+		}
+		var response accountshttp.ChallengeResponse
+		must(t, json.Unmarshal(res.Body.Bytes(), &response))
+		restoreInput := auth.VerifyInput{ChallengeID: response.ChallengeID, Code: "012345"}
+		challenge, err := otpRepo.GetByID(ctx, restoreInput.ChallengeID)
+		must(t, err)
+		if challenge.AuthVersion != 2 || challenge.Purpose != domain.OTPPurposeRestore {
+			t.Fatal("challenge is not bound to the deleted version")
+		}
+
+		// Two independent confirmations can race after consumption. Only one UPDATE can win.
+		other := *challenge
+		other.ID = uuid.New()
+		other.CodeHash = hasher.Hash(other.ID, "012345")
+		must(t, otpRepo.Create(ctx, other, time.Minute))
+		type result struct {
+			out *auth.VerifyOutput
+			err error
+		}
+		results := make(chan result, 2)
+		lateCreated, racingDone := make(chan struct{}), make(chan struct{})
+		racing := newWithSessions(profiles, tx, restoreRaceSessions{
+			SessionsRepository: sessions, late: *late, afterCreate: func() { close(lateCreated) },
+		})
+		go func() {
+			defer close(racingDone)
+			out, err := racing.Verify(ctx, restoreInput)
+			results <- result{out, err}
+		}()
+		go func() {
+			select {
+			case <-lateCreated:
+			case <-racingDone:
+			}
+			out, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: other.ID, Code: "012345"})
+			results <- result{out, err}
+		}()
+		first, second := <-results, <-results
+		select {
+		case <-lateCreated:
+		default:
+			t.Fatal("late old session was not written after revocation")
+		}
+		if first.err != nil {
+			first, second = second, first
+		}
+		must(t, first.err)
+		if second.out != nil || (!errors.Is(second.err, accountdomain.ErrAccountStateConflict) && !errors.Is(second.err, accountdomain.ErrRestorePeriodExpired)) {
+			t.Fatalf("concurrent restore should fail: %v", second.err)
+		}
+		restored := first.out
+		if restored.Account.ID != original.Account.ID || restored.Account.AuthVersion != 3 || restored.Account.IsDeleted() || !restored.Account.CreatedAt.Equal(original.Account.CreatedAt) {
+			t.Fatal("restore changed account identity or returned incorrect state")
+		}
+		var firstName string
+		must(t, pool.QueryRow(ctx, "SELECT first_name FROM users.users WHERE id = $1", restored.Account.ID).Scan(&firstName))
+		if firstName != "Restore" {
+			t.Fatal("profile was modified")
+		}
+		principal, err := r.Authenticate(ctx, restored.AccessToken)
+		must(t, err)
+		if principal.SessionID == claims.SessionID {
+			t.Fatal("restore reused the old session")
+		}
+		// Reinsert if the competing cleanup removed the late write.
+		if err := sessions.Create(ctx, *late); err != nil && !errors.Is(err, domain.ErrSessionAlreadyExists) {
+			t.Fatal(err)
+		}
+		if _, err := r.Authenticate(ctx, original.AccessToken); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Fatalf("late old session authenticated: %v", err)
+		}
+		if _, err := r.Refresh(ctx, auth.RefreshInput{RefreshToken: original.RefreshToken, CSRFToken: original.CSRFToken}); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Fatalf("late old session refreshed: %v", err)
+		}
+		for _, id := range []uuid.UUID{restoreInput.ChallengeID, other.ID, login.ChallengeID} {
+			if _, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: id, Code: "012345"}); !errors.Is(err, domain.ErrInvalidOTP) {
+				t.Fatalf("old OTP accepted: %v", err)
+			}
+		}
+	})
+
 	t.Run("Redis closed after commit", func(t *testing.T) {
 		email := "committed@example.test"
 		output, err := newUseCase(profiles, afterCommit{TransactionManager: tx, closeRedis: client.Close}).Verify(ctx,

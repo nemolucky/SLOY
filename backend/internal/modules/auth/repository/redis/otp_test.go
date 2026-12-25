@@ -145,15 +145,15 @@ func TestRedisOTPIntegration(t *testing.T) {
 		_, err = repo.GetByID(ctx, c.ID)
 		requireError(t, err, domain.ErrOTPChallengeNotFound)
 	})
-	t.Run("public verify rejects restore without consuming it", func(t *testing.T) {
+	t.Run("public verify consumes versioned restore OTP", func(t *testing.T) {
 		c := create(t, domain.OTPPurposeRestore, time.Minute)
-		_, err := repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, nil)
-		requireError(t, err, domain.ErrOTPPurposeMismatch)
-		stored, err := repo.GetByID(ctx, c.ID)
+		stored, err := repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, nil)
 		requireError(t, err, nil)
-		if stored.Attempts != 0 {
-			t.Fatal("rejected purpose changed attempts")
+		if stored.AuthVersion != c.AuthVersion || stored.Purpose != c.Purpose || *stored.AccountID != *c.AccountID {
+			t.Fatal("wrong restore OTP binding")
 		}
+		_, err = repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, nil)
+		requireError(t, err, domain.ErrOTPChallengeNotFound)
 	})
 	t.Run("concurrent attempts and consumption", func(t *testing.T) {
 		for _, correct := range []bool{false, true} {

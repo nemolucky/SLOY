@@ -29,11 +29,13 @@ func (m *OTPMailer) SendOTP(ctx context.Context, email string, purpose domain.OT
 		subject, body = "SLOY — код регистрации", "Ваш код подтверждения регистрации: "
 	case domain.OTPPurposeLogin:
 		subject, body = "SLOY — код входа", "Ваш код входа: "
+	case domain.OTPPurposeRestore:
+		subject, body = "SLOY — код восстановления аккаунта", "Ваш код подтверждения восстановления аккаунта: "
 	case domain.OTPPurposeDelete:
 		subject, body = "SLOY — код удаления аккаунта", "Ваш код подтверждения удаления аккаунта: "
 	}
 	body += code
-	if purpose == domain.OTPPurposeDelete {
+	if purpose == domain.OTPPurposeDelete || purpose == domain.OTPPurposeRestore {
 		body += fmt.Sprintf("\nСрок действия кода: %s. Никому не передавайте этот код.", m.ttl)
 	}
 	return m.sender.Send(ctx, mailpkg.Message{To: email, Subject: subject, Body: body})

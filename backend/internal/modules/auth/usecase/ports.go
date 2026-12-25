@@ -36,7 +36,7 @@ type SessionsRepository interface {
 	Rotate(context.Context, SessionRotation) error
 	Revoke(context.Context, uuid.UUID, uuid.UUID) error // session ID, account ID
 	RevokeAuthenticated(ctx context.Context, sessionID, accountID uuid.UUID, refreshHash, csrfToken domain.Secret) error
-	RevokeAll(context.Context, uuid.UUID) error // account ID
+	RevokeAll(ctx context.Context, accountID uuid.UUID, throughVersion int64) error
 }
 
 type VerificationAccounts interface {
@@ -47,6 +47,10 @@ type VerificationAccounts interface {
 
 type AccountSoftDeleter interface {
 	SoftDelete(context.Context, uuid.UUID, time.Time, int64) error
+}
+
+type AccountRestorer interface {
+	Restore(ctx context.Context, id uuid.UUID, now, cutoff time.Time, authVersion int64) (*accounts.Account, error)
 }
 
 type ProfileCreator interface {

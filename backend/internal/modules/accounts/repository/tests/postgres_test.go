@@ -162,8 +162,7 @@ func TestPostgresRepository(t *testing.T) {
 		if stored.AuthVersion != 2 || stored.DeletedAt == nil || !stored.DeletedAt.Equal(now) || !stored.UpdatedAt.Equal(now) {
 			t.Fatal("repeated delete modified timestamps")
 		}
-		_, err = pool.Exec(ctx, "UPDATE auth.accounts SET status = 'blocked' WHERE id = $1", a.ID)
-		must(t, err)
+
 		for _, at := range []time.Time{now.Add(grace), now.Add(grace + time.Second)} {
 			_, err = repo.Restore(ctx, a.ID, at, at.Add(-grace), 2)
 			wantError(t, err, domain.ErrRestorePeriodExpired)
@@ -171,7 +170,7 @@ func TestPostgresRepository(t *testing.T) {
 		before := now.Add(grace - time.Second)
 		restored, err := repo.Restore(ctx, a.ID, before, before.Add(-grace), 2)
 		must(t, err)
-		if restored.AuthVersion != 3 || restored.IsDeleted() || !restored.IsBlocked() || restored.Role != domain.RoleAdmin || !restored.UpdatedAt.Equal(before) {
+		if restored.AuthVersion != 3 || restored.IsDeleted() || !restored.IsActive() || restored.Role != domain.RoleAdmin || !restored.UpdatedAt.Equal(before) {
 			t.Fatal("restore changed role/status or failed to update timestamps")
 		}
 	})

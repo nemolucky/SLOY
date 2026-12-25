@@ -36,7 +36,7 @@ func RequestDelete(requester DeleteOTPRequester) http.HandlerFunc {
 			AccountID: principal.AccountID, SessionID: principal.SessionID, IP: peer.Addr().Unmap().WithZone(""),
 		})
 		if err != nil {
-			writeDeleteOTPError(w, err)
+			writeAccountOTPError(w, err)
 			return
 		}
 		httpresponse.JSON(w, http.StatusAccepted, ChallengeResponse{
@@ -45,7 +45,7 @@ func RequestDelete(requester DeleteOTPRequester) http.HandlerFunc {
 	}
 }
 
-func writeDeleteOTPError(w http.ResponseWriter, err error) {
+func writeAccountOTPError(w http.ResponseWriter, err error) {
 	var limited *auth.RateLimitError
 	switch {
 	case errors.As(err, &limited):

@@ -49,9 +49,9 @@ func (s *confirmStore) SoftDelete(_ context.Context, id uuid.UUID, at time.Time,
 	return s.deleteErr
 }
 
-func (s *confirmStore) RevokeAll(ctx context.Context, owner uuid.UUID) error {
+func (s *confirmStore) RevokeAll(ctx context.Context, owner uuid.UUID, throughVersion int64) error {
 	s.calls = append(s.calls, "revoke")
-	if !s.deleted || owner != s.binding.AccountID {
+	if !s.deleted || owner != s.binding.AccountID || throughVersion != s.binding.AuthVersion {
 		return errors.New("revoked before deletion")
 	}
 	return s.revokeErr

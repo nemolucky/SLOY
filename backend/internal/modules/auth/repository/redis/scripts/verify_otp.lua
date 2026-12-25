@@ -6,7 +6,7 @@ local purpose = fields[2]
 if ARGV[3] == 'delete' then
     if purpose ~= 'delete' then return {'purpose'} end
     if fields[3] ~= ARGV[4] or fields[4] ~= ARGV[5] or fields[9] ~= ARGV[6] then return {'binding'} end
-elseif purpose ~= 'register' and purpose ~= 'login' then
+elseif purpose ~= 'register' and purpose ~= 'login' and purpose ~= 'restore' then
     return {'purpose'}
 end
 

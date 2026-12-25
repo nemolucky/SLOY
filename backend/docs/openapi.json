@@ -703,7 +703,7 @@
     },
     "/api/v1/accounts/restore": {
       "post": {
-        "description": "Планируемый контракт. Канонизация email, Origin, общие лимиты и cooldown. Наличие аккаунта не меняет статус, форму ответа или TTL. Для неподходящего сценария возвращается неотличимый challenge без отправки OTP. 409 здесь не возвращается.",
+        "description": "Канонизация email, Origin, общие лимиты и cooldown. Для неподходящего аккаунта возвращается нейтральный challenge без отправки OTP.",
         "operationId": "accountsRestore",
         "parameters": [
           {
@@ -757,7 +757,7 @@
         "tags": [
           "Accounts"
         ],
-        "x-implementation-status": "planned"
+        "x-implementation-status": "implemented"
       }
     },
     "/api/v1/auth/csrf": {

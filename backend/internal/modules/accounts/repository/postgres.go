@@ -92,10 +92,11 @@ func (r *Postgres) acquireExecutor(ctx context.Context) (postgres.DBTX, func(), 
 }
 
 func (r *Postgres) GetByEmail(ctx context.Context, email string) (*domain.Account, error) {
-	db, err := postgres.Executor(ctx, r.pool)
+	db, release, err := r.acquireExecutor(ctx)
 	if err != nil {
-		return nil, err
+		return accountResult("get by email", nil, err)
 	}
+	defer release()
 	account, err := scanAccount(db.QueryRow(ctx, getAccountByEmailSQL, email))
 	return accountResult("get by email", account, err)
 }
@@ -106,7 +107,7 @@ func (r *Postgres) SoftDelete(ctx context.Context, id uuid.UUID, now time.Time, 
 }
 
 func (r *Postgres) Restore(ctx context.Context, id uuid.UUID, now, cutoff time.Time, authVersion int64) (*domain.Account, error) {
-	return r.update(ctx, "restore", id, domain.ErrRestorePeriodExpired, nil,
+	return r.update(ctx, "restore", id, domain.ErrRestorePeriodExpired, domain.ErrAccountBlocked,
 		restoreAccountSQL, now, cutoff, authVersion)
 }
 

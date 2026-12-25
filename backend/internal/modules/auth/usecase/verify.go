@@ -42,6 +42,8 @@ func (r *UseCase) Verify(ctx context.Context, input VerifyInput) (*VerifyOutput,
 		if err == nil && account.AuthVersion != challenge.AuthVersion {
 			return nil, domain.ErrInvalidOTP
 		}
+	case domain.OTPPurposeRestore:
+		account, err = r.verifyRestore(ctx, challenge)
 	default:
 		return nil, domain.ErrInvalidOTP
 	}

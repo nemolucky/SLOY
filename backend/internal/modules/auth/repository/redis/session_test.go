@@ -171,6 +171,20 @@ func TestRedisSessionsIntegration(t *testing.T) {
 		_, err := repo.GetByID(ctx, s.ID)
 		requireError(t, err, domain.ErrSessionNotFound)
 	})
+	t.Run("revoke all preserves newer generations", func(t *testing.T) {
+		old := newSession(uuid.New(), now.Add(time.Minute))
+		newer := newSession(old.AccountID, now.Add(2*time.Minute))
+		newer.AuthVersion++
+		requireError(t, repo.Create(ctx, old), nil)
+		requireError(t, repo.Create(ctx, newer), nil)
+		requireError(t, repo.RevokeAll(ctx, old.AccountID, old.AuthVersion), nil)
+		_, err := repo.GetByID(ctx, old.ID)
+		requireError(t, err, domain.ErrSessionNotFound)
+		_, err = repo.GetByID(ctx, newer.ID)
+		requireError(t, err, nil)
+		expectExpiry(t, sessionIndexKey(old.AccountID), newer.ExpiresAt)
+	})
+
 	t.Run("revoke all races with rotation", func(t *testing.T) {
 		account := uuid.New()
 		a, b := newSession(account, now.Add(time.Minute)), newSession(account, now.Add(time.Minute))
@@ -180,14 +194,14 @@ func TestRedisSessionsIntegration(t *testing.T) {
 		}
 		start := make(chan struct{})
 		revoked, rotated := make(chan error, 1), make(chan error, 1)
-		go func() { <-start; revoked <- repo.RevokeAll(ctx, account) }()
+		go func() { <-start; revoked <- repo.RevokeAll(ctx, account, a.AuthVersion) }()
 		go func() { <-start; rotated <- repo.Rotate(ctx, rotation(a)) }()
 		close(start)
 		requireError(t, <-revoked, nil)
 		if err := <-rotated; err != nil {
 			requireError(t, err, domain.ErrSessionNotFound)
 		}
-		requireError(t, repo.RevokeAll(ctx, account), nil)
+		requireError(t, repo.RevokeAll(ctx, account, a.AuthVersion), nil)
 		for _, s := range []domain.Session{a, b} {
 			_, err := repo.GetByID(ctx, s.ID)
 			requireError(t, err, domain.ErrSessionNotFound)

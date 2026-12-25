@@ -1,6 +1,6 @@
 package docs
 
-// Auth/Accounts operations are contracts only; no handlers are registered.
+// Auth/Accounts operations describe the public API contracts.
 func authAccountsPaths() object {
 	public := []object{}
 	access := []object{{"AccessCookie": []string{}}}
@@ -15,6 +15,8 @@ func authAccountsPaths() object {
 	register := challengeOperation("Auth", "authRegister", "Запросить OTP регистрации")
 	login := challengeOperation("Auth", "authLogin", "Запросить OTP входа")
 	restore := challengeOperation("Accounts", "accountsRestore", "Запросить OTP восстановления")
+	restore["x-implementation-status"] = "implemented"
+	restore["description"] = "Канонизация email, Origin, общие лимиты и cooldown. Для неподходящего аккаунта возвращается нейтральный challenge без отправки OTP."
 
 	verify := operation("Auth", "authVerify", "Подтвердить OTP и создать сессию", public,
 		responses("200", jsonResponse("Аккаунт, CSRF и две JWT cookies. JWT отсутствуют в JSON.", "VerifyResponse", "TokenCookies"), "400", "403", "409", "429", "500", "503"))

@@ -35,7 +35,7 @@ func (a *authHTTP) register(r chi.Router) {
 	r.Get("/csrf", a.getCSRFToken)
 }
 
-func newAuth(cfg config.AuthConfig, deps *shared.Shared, provider *mail.LogProvider, accountService *accounts.UseCase) (*authHTTP, error) {
+func newAuth(cfg config.AuthConfig, accountsCfg config.AccountsConfig, deps *shared.Shared, provider *mail.LogProvider, accountService *accounts.UseCase) (*authHTTP, error) {
 	hasher, err := otp.NewHasher(cfg.OTPSecret)
 	if err != nil {
 		return nil, err
@@ -58,7 +58,7 @@ func newAuth(cfg config.AuthConfig, deps *shared.Shared, provider *mail.LogProvi
 			Limits: usecase.OTPRateLimits{Cooldown: cfg.OTPResendInterval, EmailPerHour: cfg.OTPMaxSendsPerHour,
 				IPMax: cfg.OTPIPMax, IPWindow: cfg.OTPIPWindow},
 		}, usecase.Verification{
-			Accounts: accountService, Deletion: accountService, Transactions: postgres.NewTxManager(deps.Postgres), Tokens: manager,
+			Accounts: accountService, Deletion: accountService, Restoration: accountService, DeletionGracePeriod: accountsCfg.DeletionGracePeriod, Transactions: postgres.NewTxManager(deps.Postgres), Tokens: manager,
 			Sessions: authredis.NewRedisSessions(deps.Redis), MaxAttempts: cfg.OTPMaxAttempts,
 			Profiles: users.NewProfiles(usersrepo.NewPostgres(deps.Postgres)),
 		})
