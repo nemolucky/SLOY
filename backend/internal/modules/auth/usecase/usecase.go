@@ -1,23 +1,44 @@
 package usecase
 
 import (
-	"context"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 )
 
-var ErrName = domain.ErrName
-
-type UseCase struct{ repo Repository }
-
-func New(repo Repository) UseCase { return UseCase{repo: repo} }
-
-func (u UseCase) Create(ctx context.Context, raw string) (domain.Item, error) {
-	item, err := domain.NewItem(raw)
-	if err != nil {
-		return domain.Item{}, err
-	}
-	return u.repo.Create(ctx, item)
+type RegisterConfig struct {
+	OTPLength int
+	OTPTTL    time.Duration
+	Limits    OTPRateLimits
 }
 
-func (u UseCase) List(ctx context.Context) ([]domain.Item, error) { return u.repo.List(ctx) }
+type Verification struct {
+	Restoration         AccountRestorer
+	DeletionGracePeriod time.Duration
+	Deletion            AccountSoftDeleter
+	Accounts            VerificationAccounts
+	Profiles            ProfileCreator
+	Transactions        TransactionManager
+	Tokens              TokenManager
+	Sessions            SessionsRepository
+	MaxAttempts         int
+}
+
+type UseCase struct {
+	verification Verification
+	accounts     Accounts
+	limiter      OTPRateLimiter
+	challenges   OTPRepository
+	mailer       OTPMailer
+	generate     func(int) (string, error)
+	hash         func(uuid.UUID, string) domain.Secret
+	config       RegisterConfig
+}
+
+func New(accounts Accounts, limiter OTPRateLimiter, challenges OTPRepository,
+	mailer OTPMailer, generate func(int) (string, error), hash func(uuid.UUID, string) domain.Secret,
+	config RegisterConfig, verification Verification) *UseCase {
+	return &UseCase{verification: verification, accounts: accounts, limiter: limiter, challenges: challenges, mailer: mailer,
+		generate: generate, hash: hash, config: config}
+}

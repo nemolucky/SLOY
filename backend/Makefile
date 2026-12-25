@@ -65,3 +65,7 @@ docker-up: docker-build up
 db-shell:
 	$(DC) exec postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
+
+.PHONY: test-e2e
+test-e2e:
+	SLOY_E2E_TEST=1 go test -race -count=1 -run '^TestAuthAccountsE2E$$' ./internal/app

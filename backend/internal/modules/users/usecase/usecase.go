@@ -8,7 +8,10 @@ import (
 
 var ErrName = domain.ErrName
 
-type UseCase struct{ repo Repository }
+type UseCase struct {
+	repo     Repository
+	profiles ProfileRepository
+}
 
 func New(repo Repository) UseCase { return UseCase{repo: repo} }
 

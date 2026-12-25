@@ -51,9 +51,8 @@ pkg                — конструкторы postgres, redis, minio и logger
 
 В `shared.Shared` доступны `Postgres`, `Redis` и `Minio`.
 Модули должны получать эти экземпляры извне и использовать один общий пул PostgreSQL.
-В `module.go` собирается цепочка `repository → usecase → transport/http`.
-В `app/delivery.go` структура `moduleRoutes` задаёт префикс и функцию регистрации маршрутов.
-Репозитории и `module.go` сейчас оставлены заготовками; в domain, usecase и transport ещё есть демонстрационный код.
+В `internal/app/router.go` подключаются health-маршруты и группы API под `/api/v1`.
+Модули регистрируют методы handlers в своём `transport/http/routes.go`. Общие cookies и middleware находятся в `internal/transport/http`.
 
 ## Конфигурация
 
@@ -91,6 +90,81 @@ PostgreSQL использует нативный `pgxpool`. `POSTGRES_DSN` им�
 Бакеты автоматически не создаются. Логгер пишет в stderr, настраивается до создания общих зависимостей
 и устанавливается как стандартный `slog.Logger`.
 
+## Настройки Auth и Accounts
+
+[Архитектура Auth и Accounts](docs/auth-accounts.md): границы модулей, OTP, сессии, CSRF и жизненный цикл аккаунта.
+[REST-контракты](docs/auth-accounts-api.md): DTO, HTTP errors, cookies и security requirements.
+
+Инфраструктура JWT, OTP и локальной почты готова. Бизнес-маршруты Auth и Accounts ещё не подключены.
+`APP_ENV` задаёт окружение: `development` (по умолчанию), `test`, `staging` или `production`.
+В production `AUTH_COOKIE_SECURE` должен быть `true`, а `MAIL_PROVIDER` не может быть `log`.
+Compose передаёт эти настройки через существующий `env_file: .env`; дублировать их в `environment` не нужно.
+
+| Переменная | По умолчанию | Назначение |
+| --- | --- | --- |
+| AUTH_ACCESS_SECRET | нет | Отдельный секрет access-токенов |
+| AUTH_REFRESH_SECRET | нет | Отдельный секрет refresh-токенов |
+| AUTH_OTP_SECRET | нет | Отдельный секрет OTP |
+| AUTH_JWT_ISSUER | sloy | Ожидаемый издатель обоих JWT |
+| AUTH_JWT_AUDIENCE | sloy-api | Ожидаемая аудитория обоих JWT |
+| AUTH_ACCESS_TTL | 15m | Срок жизни access-токена |
+| AUTH_REFRESH_TTL | 720h | Срок жизни refresh-токена |
+| AUTH_OTP_TTL | 5m | Срок жизни OTP |
+| AUTH_OTP_LENGTH | 6 | Длина OTP, допускается только 6 |
+| AUTH_OTP_MAX_ATTEMPTS | 5 | Положительное число попыток |
+| AUTH_OTP_RESEND_INTERVAL | 60s | Положительный интервал повторной отправки |
+| AUTH_OTP_MAX_SENDS_PER_HOUR | 5 | Положительный лимит отправок за час |
+| AUTH_OTP_IP_MAX / AUTH_OTP_IP_WINDOW | 20 / 1h | Бюджет выдачи OTP по IP |
+| AUTH_OTP_GLOBAL_MAX / AUTH_OTP_GLOBAL_WINDOW | 300 / 1h | Общий бюджет выдачи OTP |
+| AUTH_VERIFY_EMAIL_MAX / AUTH_VERIFY_EMAIL_WINDOW | 15 / 15m | Бюджет проверки OTP по email |
+| AUTH_VERIFY_IP_MAX / AUTH_VERIFY_IP_WINDOW | 60 / 15m | Бюджет проверки OTP по IP |
+| AUTH_VERIFY_GLOBAL_MAX / AUTH_VERIFY_GLOBAL_WINDOW | 3000 / 15m | Общий бюджет проверки OTP |
+| AUTH_COOKIE_SECURE | false | Cookie только по HTTPS |
+| AUTH_COOKIE_SAME_SITE | lax | lax, strict или none |
+| AUTH_ALLOWED_ORIGINS | пусто | Точные HTTP(S) origins через запятую, например `http://localhost:5173`. Пустой список запрещает изменяющие запросы с проверкой Origin. |
+| ACCOUNTS_DELETION_GRACE_PERIOD | 168h | Положительный срок отсрочки удаления |
+| ACCOUNTS_ANONYMIZATION_ENABLED | true | Запускает фоновую анонимизацию |
+| ACCOUNTS_ANONYMIZATION_INTERVAL | 1h | Интервал обработки пакетов |
+| ACCOUNTS_ANONYMIZATION_BATCH_SIZE | 100 | Максимум кандидатов за итерацию |
+| MAIL_PROVIDER | log | Имя будущего почтового провайдера |
+
+Для Register настройте оба параметра IP-лимита. Пустая пара сохраняет запуск сервера,
+но лимитер отклоняет попытку регистрации до отправки письма. IP передаёт вызывающий слой
+из доверенного источника. HTTP-маршрут регистрации пока не подключён.
+
+TTL JWT должен быть не меньше секунды, TTL OTP — строго положительным. SameSite `none` требует Secure даже вне production.
+`MAIL_PROVIDER=log` доступен в development и test. При запуске сервер отклоняет неизвестные провайдеры. Для запуска в staging и production требуется добавить почтовый адаптер.
+
+Перед запуском заполните три секрета в локальном `.env`: каждый — независимое значение в стандартном Base64
+из минимум 32 криптографически случайных байт. Для каждого секрета отдельно выполните:
+
+```bash
+openssl rand -base64 32
+```
+
+Скопируйте результаты в `AUTH_ACCESS_SECRET`, `AUTH_REFRESH_SECRET` и `AUTH_OTP_SECRET` локального `.env`.
+Не переиспользуйте результаты и не сохраняйте их в `.env.example`, Git или логах.
+При пустом, слишком коротком, некорректном, состоящем из одинаковых байт или повторяющемся секрете запуск отклоняется.
+Валидация проверяет формат и минимальную длину, но не может доказать случайность: используйте криптографический генератор.
+Сообщения валидации содержат имена параметров без значений секретов.
+
+## Транзакции PostgreSQL
+
+`pkg/postgres.TxManager` задаёт границы транзакции. При подключении первого
+usecase, которому нужна транзакция, `internal/app` создаёт менеджер из общего
+`deps.Postgres` и передаёт его в конструктор usecase. Порт `TransactionManager`
+с методом `WithTx(context.Context, func(context.Context) error) error` объявляется
+в `usecase/ports.go` потребителя. Usecase зависит от порта и стандартного `context`.
+
+Вызывайте repository с контекстом, полученным в callback `WithTx`.
+Репозиторий Accounts вызывает `postgres.Executor(ctx, pool)`, который выбирает
+транзакцию того же пула либо пул при отсутствии транзакции. Транзакция другого
+пула приводит к ошибке.
+
+Вложенный `WithTx` переиспользует транзакцию без savepoint и retry.
+Границы принадлежат внешнему вызову. Пробрасывайте ошибки callback наружу,
+чтобы внешний вызов выполнил rollback. Транзакция PostgreSQL не включает Redis.
+
 ## Миграции
 
 ```bash
@@ -107,7 +181,7 @@ make migrate-version
 Изолированная проверка миграций создаёт собственный временный PostgreSQL 18 в Docker:
 
 ```bash
-SLOY_MIGRATION_TEST=1 go test -v ./migrations
+SLOY_MIGRATION_TEST=1 go test -v ./migrations/tests
 ```
 
 Без этой переменной интеграционный тест миграций пропускается.
@@ -119,7 +193,7 @@ make docs
 ```
 
 Экспорт сохраняет `docs/openapi.json` без подключения к сервисам.
-Генератор находится в `internal/docs/docs.go`; спецификация описывает health-маршруты.
+Генератор находится в `internal/docs/docs.go`; спецификация описывает health-маршруты и десять подключённых операций Auth/Accounts. Тесты сверяют пути и HTTP-методы с роутером.
 HTML-шаблон сохранён в `internal/docs/docs.html`. HTTP-маршруты `/docs` и `/openapi.json` пока не подключены.
 
 ## Проверки
@@ -158,3 +232,17 @@ S3 — 9000, консоль MinIO — 9001. Локальный Redis работ�
 
 После инициализации PostgreSQL меняйте пароль в самой БД и `.env` согласованно.
 `make db-shell` открывает psql в контейнере.
+
+### Интеграционные тесты и Auth/Accounts E2E
+
+Тесты с реальными PostgreSQL и Redis запускаются в одноразовых Docker-контейнерах
+и применяют миграции из `migrations`. HTTP E2E поднимает TLS-сервер через `httptest`,
+использует реальный роутер и сохраняет локальные OTP-письма в памяти теста.
+
+```bash
+SLOY_MIGRATION_TEST=1 SLOY_REDIS_TEST=1 go test -race -count=1 ./...
+make test-e2e
+SLOY_MIGRATION_TEST=1 SLOY_REDIS_TEST=1 SLOY_E2E_TEST=1 go test -race -count=1 \
+  -coverpkg=./internal/modules/auth/...,./internal/modules/accounts/... -coverprofile=coverage.out ./...
+go tool cover -func=coverage.out
+```
