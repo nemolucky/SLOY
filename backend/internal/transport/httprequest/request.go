@@ -6,7 +6,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"net/netip"
 )
 
 func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -25,13 +24,4 @@ func IsJSON(r *http.Request) bool {
 	}
 	mediaType, _, err := mime.ParseMediaType(values[0])
 	return err == nil && mediaType == "application/json"
-}
-
-// ClientIP uses the direct peer address from net/http.
-func ClientIP(r *http.Request) (netip.Addr, error) {
-	peer, err := netip.ParseAddrPort(r.RemoteAddr)
-	if err != nil {
-		return netip.Addr{}, err
-	}
-	return peer.Addr().Unmap().WithZone(""), nil
 }

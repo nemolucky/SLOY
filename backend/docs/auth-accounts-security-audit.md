@@ -7,7 +7,7 @@
 Исторические выводы и счётчики аудита ниже сохраняются как снимок до исправления. В текущем коде
 **SA-01 исправлен** в части бюджетов приложения: Redis атомарно резервирует выдачу по global, IP,
 нормализованному email и cooldown для всех purposes. Production отклоняет отключённые IP и global бюджеты.
-Маршрутизация доверенного клиентского IP за reverse proxy и ограничение нагрузки на входном прокси остаются задачами развёртывания.
+Backend поддерживает явный список доверенных прокси. E2E с реальным Redis подтвердил независимые IP-бюджеты для выдачи и проверки, включая отказ при подмене левой части X-Forwarded-For. Настройка реального proxy и входных лимитов остаётся задачей развёртывания.
 
 **SA-02 исправлен** в части общего бюджета Verify и ConfirmDelete. Global и IP ограничивают также запросы с неизвестным и
 истёкшим challenge. Общий email-бюджет применяется к живым challenges в Lua до сравнения кода.
@@ -77,6 +77,8 @@
 - **Impact и evidence** Фрагмент ошибочного значения или строки может быть виден оператору логов и системе их сбора. Реальные credentials не использовались и не выводились. Ошибки конфигурации не попадают в HTTP-ответы.
 - **Recommended Fix и Regression Test** Возвращать безопасные сообщения по этапу и полю без исходного значения и необработанного DSN. Запустить стартер с синтетическим маркером в ошибочной конфигурации и проверить, что маркера нет в логах.
 
+**Ремедиация SA-16.** Ошибки разбора ENV и `.env` больше не передают исходное значение в ошибку запуска. Регрессионные тесты и запуск собранного сервера с ошибочными ENV и `.env` подтвердили отсутствие синтетического маркера в диагностике. Ошибка разбора PostgreSQL DSN уже возвращается без исходной строки.
+
 ## Потенциальные риски и зависимости
 
 ### SA-03 — Различимый путь выдачи OTP при ошибке доставки и потенциальный timing signal
@@ -95,7 +97,32 @@
 - **Impact и evidence** Для локальных процессов и компонентов с доступом к сети Redis граница доступа определяется сетью. Состояние OTP, CSRF, счётчиков и сессий чувствительно к чтению и изменению. Этот снимок не доказывает публичную доступность портов или компрометацию хранилища. Значения credentials не выводились.
 - **Recommended Fix и Regression Test** Отдельный production-профиль с TLS, ACL, сетевой изоляцией, least privilege для PostgreSQL/MinIO и отдельными миграционными полномочиями. В тесте развёртывания проверить отказ подключения без выданных credentials и проверку сертификатов по внутренним каналам.
 
-### SA-13 — Уязвимая версия pgx
+### Ремедиация SA-13 и SA-14
+
+Оба finding закрыты. `govulncheck` v1.8.0 проверил исходники на Go 1.27.4 и бинарники из текущего Dockerfile на Go 1.25.14. Строка `go 1.25.5` в `go.mod`, настройки CI и Dockerfile сохранены. Docker собрал `server` и `migrate` для `linux/amd64` с `CGO_ENABLED=0`, `-trimpath` и без дополнительных build tags.
+
+| Finding | Зависимость до → после | Затронутый пакет и первая исправленная версия | Символы из baseline проекта |
+| --- | --- | --- | --- |
+| SA-13 | `github.com/jackc/pgx/v5` v5.7.6 → v5.9.2 | `pgx/v5/internal/sanitize` до v5.9.2, исправление в v5.9.2 | `sanitize.SanitizeSQL` на пути из `Accounts.GetByEmail`. Advisory также перечисляет `Query.Sanitize`. [GO-2026-5004](https://pkg.go.dev/vuln/GO-2026-5004) |
+| SA-14 | `golang.org/x/text` v0.27.0 → v0.41.0 | `x/text/secure/precis` до v0.41.0, исправление в v0.41.0 | `precis.Profile.Bytes` на пути создания PostgreSQL pool. [GO-2026-6629](https://pkg.go.dev/vuln/GO-2026-6629) |
+| SA-14 | `golang.org/x/text` v0.27.0 → v0.41.0 | `x/text/unicode/norm` до v0.39.0, исправление в v0.39.0 | `norm.Form.Properties`, `norm.Form.Span`, `norm.Form.Transform` на пути создания PostgreSQL pool. [GO-2026-5970](https://pkg.go.dev/vuln/GO-2026-5970) |
+
+`x/text` требует `x/sync` v0.22.0 вместо v0.16.0. Модуль pgx требует `testify` v1.11.1 вместо v1.11.0, изменение отражено в `go.sum`. Других изменений версий в `go.mod` и `go.sum` нет. Нормализация email использует `net/mail` и `strings`.
+
+| Сканирование | Символы | Импортируемые пакеты | Модули |
+| --- | ---: | ---: | ---: |
+| Исходники до обновления | 3 | 10 | 38 |
+| Исходники после обновления | 0 | 8 | 38 |
+| Docker `server` после обновления | 12 | 12 | 33 |
+| Docker `migrate` после обновления | 2 | 0 | 17 |
+
+После обновления три целевых advisory отсутствуют во всех результатах. Сравнение сканов исходников не выявило новых advisory. По импортируемым пакетам остались GO-2026-7051, GO-2026-6824, GO-2026-5841, GO-2026-5777, GO-2026-5775, GO-2026-5774, GO-2026-5026 и GO-2026-4316 без найденного вызывающего пути.
+
+Отдельный блокер production-релиза — advisory стандартной библиотеки Go 1.25.14. Для `server` сканер нашёл символы по GO-2026-7052, GO-2026-7039, GO-2026-7037, GO-2026-6859, GO-2026-6809, GO-2026-6617, GO-2026-6613, GO-2026-6612, GO-2026-6611, GO-2026-6608, GO-2026-6607 и GO-2026-6603. Для `migrate` найдены GO-2026-6809 и GO-2026-6607. Binary scan проверяет наличие символов и не восстанавливает вызывающие пути. Для закрытия блокера требуется отдельное обновление production toolchain и повторное сканирование.
+
+`go mod tidy`, `go mod verify`, `git diff --check`, `make fmt-check`, `go vet ./...`, race suite и `make test-e2e` прошли. Полный race-прогон с PostgreSQL и Redis — 679 прошли, 0 упали, 0 пропущены. Прогон покрыл пул, транзакции, Accounts и Users repositories, обработку PostgreSQL-ошибок, UUID и nullable-поля.
+
+### SA-13 — Уязвимая версия pgx (закрыт)
 
 - **Severity** High. **Confidence** High для зависимости и достижимого символа, Low для HTTP-эксплуатации в SLOY. **Category** dependency security. **Release Blocker** Yes.
 - **File** [go.mod](../go.mod#L10), [Accounts repository](../internal/modules/accounts/repository/postgres.go#L96-L104), [get_by_email.sql](../internal/modules/accounts/repository/sql/get_by_email.sql#L1-L3).
@@ -103,7 +130,7 @@
 - **Impact и evidence** Reachable trace до санитайзера pgx подтверждён инструментом. SQL injection через HTTP SLOY не подтверждён. [GO-2026-5004](https://pkg.go.dev/vuln/GO-2026-5004)
 - **Recommended Fix и Regression Test** Обновить pgx до v5.9.2 или выше после согласования. Зафиксировать разрешённый режим соединения в production. Перепроверить параметры в запросах Accounts, PostgreSQL integration и govulncheck.
 
-### SA-14 — Два advisory в golang.org/x/text
+### SA-14 — Два advisory в golang.org/x/text (закрыт)
 
 - **Severity** Medium. **Confidence** High для версии и symbol reachability, Low для управляемости входа клиентом HTTP. **Category** dependency security и availability. **Release Blocker** Yes.
 - **File** [go.mod](../go.mod#L41), [pkg/postgres/postgres.go](../pkg/postgres/postgres.go#L28-L36).

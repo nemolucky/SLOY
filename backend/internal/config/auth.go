@@ -103,15 +103,22 @@ func (c AuthConfig) validate(production bool) error {
 	if c.CookieSameSite == "none" && !c.CookieSecure {
 		return fmt.Errorf("AUTH_COOKIE_SECURE must be true when AUTH_COOKIE_SAME_SITE is none")
 	}
+	if production && len(c.AllowedOrigins) == 0 {
+		return fmt.Errorf("AUTH_ALLOWED_ORIGINS must explicitly list HTTPS origins in production")
+	}
 	for _, origin := range c.AllowedOrigins {
-		if _, ok := httporigin.Parse(origin, false); !ok {
+		parsed, ok := httporigin.Parse(origin, false)
+		if !ok {
 			return fmt.Errorf("AUTH_ALLOWED_ORIGINS must contain comma-separated HTTP(S) origins without paths")
 		}
+		if production && !strings.HasPrefix(parsed, "https://") {
+			return fmt.Errorf("AUTH_ALLOWED_ORIGINS must use HTTPS in production")
+		}
 	}
-	return c.validateSecrets()
+	return c.validateSecrets(production)
 }
 
-func (c AuthConfig) validateSecrets() error {
+func (c AuthConfig) validateSecrets(production bool) error {
 	secrets := []struct{ name, value string }{
 		{"AUTH_ACCESS_SECRET", c.AccessSecret},
 		{"AUTH_REFRESH_SECRET", c.RefreshSecret},
@@ -126,10 +133,36 @@ func (c AuthConfig) validateSecrets() error {
 		if bytes.Equal(decoded, bytes.Repeat(decoded[:1], len(decoded))) {
 			return fmt.Errorf("%s must not consist of a repeated byte", secret.name)
 		}
+		if production && isPlaceholderSecret(decoded) {
+			return fmt.Errorf("%s must not use a predictable or placeholder value", secret.name)
+		}
 		if previous, exists := seen[string(decoded)]; exists {
 			return fmt.Errorf("%s must differ from %s", secret.name, previous)
 		}
 		seen[string(decoded)] = secret.name
 	}
 	return nil
+}
+
+func isPlaceholderSecret(value []byte) bool {
+	lower := strings.ToLower(string(value))
+	for _, prefix := range []string{"change-me", "change_me", "changeme", "replace-me", "replace_me", "example-", "example_", "placeholder", "your-secret", "your_secret"} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	ascending, descending := true, true
+	for i := 1; i < len(value); i++ {
+		ascending = ascending && value[i] == value[i-1]+1
+		descending = descending && value[i] == value[i-1]-1
+	}
+	if ascending || descending {
+		return true
+	}
+	for period := 2; period <= 8; period++ {
+		if bytes.Equal(value[:len(value)-period], value[period:]) {
+			return true
+		}
+	}
+	return false
 }

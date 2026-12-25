@@ -43,7 +43,7 @@ func testRouter(t *testing.T, auth routeAuth, accounts accountshttp.UseCase, rea
 	return newRouter(readiness, &authHTTP{
 		handler: authhttp.NewHandler(auth, cookies), requireOrigin: middleware.RequireOrigin([]string{allowedOrigin}),
 		authenticate: middleware.Authenticate(auth, cookies), requireCSRF: middleware.RequireCSRF(auth),
-	}, accountshttp.NewHandler(accounts, auth, cookies))
+	}, accountshttp.NewHandler(accounts, auth, cookies), nil)
 }
 
 type routeFixture struct {

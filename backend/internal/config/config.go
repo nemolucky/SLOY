@@ -15,7 +15,10 @@ func Load() error {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	return err
+	if err != nil {
+		return errors.New("could not load .env")
+	}
+	return nil
 }
 
 type Config struct {
@@ -37,7 +40,7 @@ func Read() (*Config, error) {
 	}
 
 	var c Config
-	if err := env.Parse(&c); err != nil {
+	if err := parseEnv(&c); err != nil {
 		return nil, err
 	}
 	if err := c.validate(); err != nil {
@@ -71,4 +74,16 @@ func (c Config) validate() error {
 		return err
 	}
 	return nil
+}
+
+func parseEnv(dst any) error {
+	err := env.Parse(dst)
+	if err == nil {
+		return nil
+	}
+	var parseErr env.ParseError
+	if errors.As(err, &parseErr) {
+		return fmt.Errorf("invalid environment configuration for field %s", parseErr.Name)
+	}
+	return errors.New("invalid environment configuration")
 }

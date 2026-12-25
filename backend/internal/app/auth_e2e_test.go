@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -324,7 +325,7 @@ func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
 	profiles := users.NewProfiles(usersrepo.NewPostgres(pool))
 	auth, err := newAuth(cfg.Auth, cfg.Accounts, deps, provider, accountService, profiles)
 	mustE2E(t, err)
-	e.server = httptest.NewTLSServer(newRouter(pool.Ping, auth, newAccountsHandler(accountService, auth)))
+	e.server = httptest.NewTLSServer(newRouter(pool.Ping, auth, newAccountsHandler(accountService, auth), []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}))
 	t.Cleanup(e.server.Close)
 	e.jwt, err = token.NewManager(cfg.Auth.AccessSecret, cfg.Auth.RefreshSecret, cfg.Auth.JWTIssuer, cfg.Auth.JWTAudience, cfg.Auth.AccessTTL, cfg.Auth.RefreshTTL)
 	mustE2E(t, err)
@@ -336,6 +337,47 @@ func TestAuthAccountsE2E(t *testing.T) {
 		t.Skip("set SLOY_E2E_TEST=1 for disposable PostgreSQL and Redis and the TLS HTTP router")
 	}
 	e, anonymizer := newE2EAPI(t)
+
+	t.Run("proxy preserves independent issuance and verification IP budgets", func(t *testing.T) {
+		const limitedIP = "198.51.100.10"
+		const otherIP = "198.51.100.11"
+		client := e.client(t, false)
+		for _, tc := range []struct {
+			path, key, body string
+			otherStatus     int
+		}{
+			{"/auth/login", "auth:rate:ip:", `{"email":"proxy-budget@example.test"}`, 200},
+			{"/auth/verify", "auth:verify:ip:", fmt.Sprintf(`{"challenge_id":%q,"code":"012345"}`, uuid.New()), 400},
+		} {
+			mustE2E(t, e.redis.Set(e.ctx, tc.key+limitedIP, 200, time.Minute).Err())
+			for _, reqCase := range []struct {
+				forwarded string
+				status    int
+			}{
+				{limitedIP, 429},
+				{"203.0.113.1, " + limitedIP, 429},
+				{"invalid, 203.0.113.2, " + limitedIP, 429},
+				{otherIP, tc.otherStatus},
+			} {
+				req, err := http.NewRequestWithContext(e.ctx, http.MethodPost, e.server.URL+"/api/v1"+tc.path, strings.NewReader(tc.body))
+				mustE2E(t, err)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Origin", allowedOrigin)
+				req.Header.Set("X-Forwarded-For", reqCase.forwarded)
+				res, err := client.Do(req)
+				mustE2E(t, err)
+				mustE2E(t, res.Body.Close())
+				if res.StatusCode != reqCase.status || (reqCase.status == 429 && res.Header.Get("Retry-After") == "") {
+					t.Fatalf("%s: got %d, want %d with Retry-After on 429", tc.path, res.StatusCode, reqCase.status)
+				}
+			}
+			count, err := e.redis.Get(e.ctx, tc.key+otherIP).Int()
+			mustE2E(t, err)
+			if count != 1 {
+				t.Fatalf("%s: other client counter = %d, want 1", tc.path, count)
+			}
+		}
+	})
 
 	t.Run("register, verify once and read account", func(t *testing.T) {
 		const email = "register@example.test"

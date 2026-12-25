@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"os"
@@ -15,11 +16,8 @@ import (
 
 // Deterministic fixtures are not credentials and must never be used by a service.
 func fixtureSecret(seed byte) string {
-	value := make([]byte, 32)
-	for i := range value {
-		value[i] = seed + byte(i)
-	}
-	return base64.StdEncoding.EncodeToString(value)
+	value := sha256.Sum256([]byte{seed})
+	return base64.StdEncoding.EncodeToString(value[:])
 }
 
 func authTestEnv() map[string]string {
@@ -56,8 +54,9 @@ func TestAuthAccountsMailDefaults(t *testing.T) {
 
 func TestAuthAccountsMailOverrides(t *testing.T) {
 	c, err := parseAuthTestConfig(map[string]string{
-		"APP_ENV":         "production",
-		"AUTH_ACCESS_TTL": "20m", "AUTH_REFRESH_TTL": "240h",
+		"APP_ENV":              "production",
+		"AUTH_ALLOWED_ORIGINS": "https://app.example.test",
+		"AUTH_ACCESS_TTL":      "20m", "AUTH_REFRESH_TTL": "240h",
 		"AUTH_OTP_TTL": "10m", "AUTH_OTP_LENGTH": "6",
 		"AUTH_OTP_MAX_ATTEMPTS": "3", "AUTH_OTP_RESEND_INTERVAL": "90s",
 		"AUTH_OTP_MAX_SENDS_PER_HOUR": "4",
@@ -219,7 +218,7 @@ func TestEnvironmentCookieMailRules(t *testing.T) {
 	} {
 		t.Run(strings.Join([]string{tc.env, tc.secure, tc.sameSite, tc.provider}, "/"), func(t *testing.T) {
 			c, err := parseAuthTestConfig(map[string]string{
-				"APP_ENV": tc.env, "AUTH_COOKIE_SECURE": tc.secure,
+				"AUTH_ALLOWED_ORIGINS": "https://app.example.test", "APP_ENV": tc.env, "AUTH_COOKIE_SECURE": tc.secure,
 				"AUTH_COOKIE_SAME_SITE": tc.sameSite, "MAIL_PROVIDER": tc.provider,
 			})
 			if err != nil {
@@ -285,6 +284,7 @@ func TestReadProductionGuards(t *testing.T) {
 				t.Setenv(key, value)
 			}
 			t.Setenv("APP_ENV", "production")
+			t.Setenv("AUTH_ALLOWED_ORIGINS", "https://app.example.test")
 			t.Setenv("AUTH_COOKIE_SECURE", tc.secure)
 			t.Setenv("MAIL_PROVIDER", tc.provider)
 			c, err := Read()
@@ -313,6 +313,7 @@ func TestOTPBudgetConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Auth.CookieSecure = true
+	cfg.Auth.AllowedOrigins = []string{"https://app.example.test"}
 	if err := cfg.Auth.validate(true); err != nil {
 		t.Fatal(err)
 	}
