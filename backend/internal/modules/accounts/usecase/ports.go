@@ -2,11 +2,14 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 )
+
+var ErrRepositoryUnavailable = errors.New("accounts repository unavailable")
 
 // Repository persists accounts. cutoff is the latest deletion timestamp
 // eligible for anonymization: restore requires deleted_at > cutoff.

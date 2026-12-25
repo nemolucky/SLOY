@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/nemolucky/SLOY/backend/internal/transport/httpresponse"
 	"github.com/nemolucky/SLOY/backend/pkg/httporigin"
 )
 
@@ -21,7 +22,7 @@ func RequireOrigin(origins []string) func(http.Handler) http.Handler {
 			}
 			origin, ok := requestOrigin(r)
 			if _, trusted := allowed[origin]; !ok || !trusted {
-				writeAPIError(w, http.StatusForbidden, "origin_not_allowed", "Origin not allowed")
+				httpresponse.Error(w, http.StatusForbidden, "origin_not_allowed", "Origin not allowed")
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -39,7 +40,7 @@ func RequireJSON(next http.Handler) http.Handler {
 				return
 			}
 		}
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "Expected application/json")
+		httpresponse.Error(w, http.StatusBadRequest, "invalid_request", "Expected application/json")
 	})
 }
 

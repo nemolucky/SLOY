@@ -2,13 +2,13 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/utils"
+	"github.com/nemolucky/SLOY/backend/internal/transport/httpresponse"
 )
 
 const (
@@ -34,7 +34,7 @@ func RequireCSRF(validator CSRFValidator) func(http.Handler) http.Handler {
 			}
 			values := r.Header.Values(CSRFHeader)
 			if len(values) != 1 || values[0] == "" {
-				writeAPIError(w, http.StatusForbidden, "csrf_invalid", "Invalid CSRF token")
+				httpresponse.Error(w, http.StatusForbidden, "csrf_invalid", "Invalid CSRF token")
 				return
 			}
 			err := validator.ValidateCSRF(r.Context(), principal.AccountID, principal.SessionID, domain.Secret(values[0]))
@@ -42,7 +42,7 @@ func RequireCSRF(validator CSRFValidator) func(http.Handler) http.Handler {
 			case err == nil:
 				next.ServeHTTP(w, r)
 			case errors.Is(err, domain.ErrInvalidCSRFToken):
-				writeAPIError(w, http.StatusForbidden, "csrf_invalid", "Invalid CSRF token")
+				httpresponse.Error(w, http.StatusForbidden, "csrf_invalid", "Invalid CSRF token")
 			default:
 				writeAuthError(w, authenticationStatus(err))
 			}
@@ -61,9 +61,7 @@ func GetCSRFToken(getter CSRFTokenGetter) http.HandlerFunc {
 			writeAuthError(w, authenticationStatus(err))
 			return
 		}
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(struct {
+		httpresponse.JSON(w, http.StatusOK, struct {
 			CSRFToken string `json:"csrf_token"`
 		}{CSRFToken: string(csrfToken)})
 	}

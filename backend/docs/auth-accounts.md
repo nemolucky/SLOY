@@ -11,7 +11,7 @@
 HTTP-сборка в `internal/app/delivery.go`, health-маршруты и SQL-схема.
 Accounts управляет учётной записью, Users — профилем. Verify использует публичные контракты обоих модулей.
 Auth реализует Register, Login, Verify, Refresh, Logout и Authenticate на уровне usecase.
-Из HTTP-маршрутов Auth подключён `GET /api/v1/auth/csrf`. Middleware для аутентификации, ролей, Origin и CSRF
+Подключены `GET /api/v1/auth/csrf` и `GET /api/v1/accounts/me`. Accounts Me доступен customer и admin после проверки access cookie и текущей сессии. Middleware для аутентификации, ролей, Origin и CSRF
 готовы для подключения к остальным маршрутам при их реализации. Фоновые задачи жизненного цикла запланированы.
 
 **План:** модульный монолит на Go, с существующим разделением `domain → usecase → repository/transport`.

@@ -5,6 +5,9 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -65,7 +68,21 @@ func (r *Postgres) GetByID(ctx context.Context, id uuid.UUID) (*domain.Account, 
 	if err != nil {
 		return nil, err
 	}
+	if db == r.pool {
+		conn, err := r.pool.Acquire(ctx)
+		if err != nil {
+			if !errors.Is(err, context.Canceled) {
+				err = fmt.Errorf("%w: %w", usecase.ErrRepositoryUnavailable, err)
+			}
+			return accountResult("get by ID", nil, err)
+		}
+		defer conn.Release()
+		db = conn
+	}
 	account, err := scanAccount(db.QueryRow(ctx, getAccountByIDSQL, id))
+	if connectionUnavailable(err) {
+		err = fmt.Errorf("%w: %w", usecase.ErrRepositoryUnavailable, err)
+	}
 	return accountResult("get by ID", account, err)
 }
 
@@ -162,4 +179,13 @@ func accountResult(operation string, account *domain.Account, err error) (*domai
 		return nil, fmt.Errorf("accounts: %s: %w", operation, err)
 	}
 	return account, nil
+}
+
+func connectionUnavailable(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return strings.HasPrefix(pgErr.Code, "08") || pgErr.Code == "57P01" || pgErr.Code == "57P02" || pgErr.Code == "57P03"
+	}
+	var networkErr *net.OpError
+	return errors.As(err, &networkErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }

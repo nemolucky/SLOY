@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -11,6 +10,7 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/utils"
+	"github.com/nemolucky/SLOY/backend/internal/transport/httpresponse"
 )
 
 const AccessCookieName = "access_token"
@@ -84,16 +84,5 @@ func writeAuthError(w http.ResponseWriter, status int) {
 	default:
 		code, message = "service_unavailable", "Service temporarily unavailable"
 	}
-	writeAPIError(w, status, code, message)
-}
-
-func writeAPIError(w http.ResponseWriter, status int, code, message string) {
-	response := struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	}{Code: code, Message: message}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(response)
+	httpresponse.Error(w, status, code, message)
 }

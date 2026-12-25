@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
+	"github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	"github.com/pressly/goose/v3"
 )
 
@@ -95,6 +96,14 @@ func TestPostgresRepository(t *testing.T) {
 		must(t, err)
 		return a
 	}
+
+	t.Run("closed PostgreSQL pool is unavailable", func(t *testing.T) {
+		closed, err := pgxpool.NewWithConfig(ctx, pool.Config())
+		must(t, err)
+		closed.Close()
+		_, err = usecase.New(repository.NewPostgres(closed)).Me(ctx, uuid.New())
+		wantError(t, err, usecase.ErrRepositoryUnavailable)
+	})
 
 	t.Run("create and lookups", func(t *testing.T) {
 		a := create(t, "lookup@example.test")

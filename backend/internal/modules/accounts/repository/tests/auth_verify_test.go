@@ -7,7 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -19,11 +22,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	accountdomain "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 	accountsrepo "github.com/nemolucky/SLOY/backend/internal/modules/accounts/repository"
+	accountshttp "github.com/nemolucky/SLOY/backend/internal/modules/accounts/transport/http"
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/otp"
 	authredis "github.com/nemolucky/SLOY/backend/internal/modules/auth/repository/redis"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/token"
+	authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
 	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
@@ -257,9 +262,29 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		must(t, err)
 		loggedClaims, err := manager.ValidateRefreshToken(logged.RefreshToken, time.Now())
 		must(t, err)
+		me := authhttp.Authenticate(r)(authhttp.RequireRole(accountdomain.RoleCustomer, accountdomain.RoleAdmin)(accountshttp.Me(accountsService)))
+		getMe := func(access domain.Secret) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/accounts/me", nil).WithContext(ctx)
+			req.AddCookie(&http.Cookie{Name: authhttp.AccessCookieName, Value: string(access)})
+			res := httptest.NewRecorder()
+			me.ServeHTTP(res, req)
+			return res
+		}
+		res := getMe(logged.AccessToken)
+		if res.Code != http.StatusOK || res.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("Accounts Me after login: HTTP %d", res.Code)
+		}
+		var response accountshttp.AccountResponse
+		must(t, json.Unmarshal(res.Body.Bytes(), &response))
+		if response.ID != logged.Account.ID || response.Email != input.Email {
+			t.Fatal("Accounts Me returned the wrong account")
+		}
 		regInput := auth.LogoutInput{RefreshToken: registered.RefreshToken, CSRFToken: registered.CSRFToken}
 		must(t, r.Logout(ctx, regInput))
 		must(t, r.Logout(ctx, regInput))
+		if res := getMe(registered.AccessToken); res.Code != http.StatusUnauthorized {
+			t.Fatalf("Accounts Me after logout: HTTP %d", res.Code)
+		}
 		_, err = sessions.GetByID(ctx, loggedClaims.SessionID)
 		must(t, err)
 		pair, err := r.Refresh(ctx, auth.RefreshInput(regInput))
@@ -282,6 +307,11 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		_, err = sessions.GetByID(ctx, loggedClaims.SessionID)
 		if !errors.Is(err, domain.ErrSessionNotFound) {
 			t.Fatalf("login session survived: %v", err)
+		}
+		_, err = pool.Exec(ctx, "UPDATE auth.accounts SET status='active' WHERE id=$1", logged.Account.ID)
+		must(t, err)
+		if res := getMe(current.AccessToken); res.Code != http.StatusUnauthorized {
+			t.Fatalf("Accounts Me after login session logout: HTTP %d", res.Code)
 		}
 	})
 	t.Run("concurrent logout and refresh", func(t *testing.T) {

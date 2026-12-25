@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/nemolucky/SLOY/backend/internal/config"
+	authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 )
 
 func TestDeliveryProbes(t *testing.T) {
@@ -55,5 +56,14 @@ func TestDeliveryRegistersModule(t *testing.T) {
 	server.Handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/example/", nil))
 	if response.Code != http.StatusNoContent {
 		t.Fatalf("module route: %d", response.Code)
+	}
+}
+
+func TestAccountsMeRouteRequiresAuthentication(t *testing.T) {
+	server := newDelivery(config.HTTPServerConfig{}, nil, accountsRoutes(nil, authhttp.Authenticate(nil)))
+	res := httptest.NewRecorder()
+	server.Handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/api/v1/accounts/me", nil))
+	if res.Code != http.StatusUnauthorized || res.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unauthenticated Accounts Me: HTTP %d", res.Code)
 	}
 }

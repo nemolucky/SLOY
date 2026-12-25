@@ -7,6 +7,8 @@ import (
 	"net/http"
 
 	"github.com/nemolucky/SLOY/backend/internal/config"
+	accountsrepo "github.com/nemolucky/SLOY/backend/internal/modules/accounts/repository"
+	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/shared"
 	"github.com/nemolucky/SLOY/backend/pkg/logger"
 )
@@ -42,12 +44,16 @@ func Run(ctx context.Context) error {
 		}
 	}()
 
-	auth, err := newAuth(cfg.Auth, deps, provider)
+	accountService := accounts.New(accountsrepo.NewPostgres(deps.Postgres))
+	auth, err := newAuth(cfg.Auth, deps, provider, accountService)
 	if err != nil {
 		return err
 	}
 
-	server := newDelivery(cfg.Server, deps.Postgres.Ping, moduleRoutes{path: "/api/v1/auth", register: auth.register})
+	server := newDelivery(cfg.Server, deps.Postgres.Ping,
+		moduleRoutes{path: "/api/v1/auth", register: auth.register},
+		accountsRoutes(accountService, auth.authenticate),
+	)
 
 	done := make(chan error, 1)
 	go func() { done <- server.ListenAndServe() }()

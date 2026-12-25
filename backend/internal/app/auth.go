@@ -8,7 +8,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/nemolucky/SLOY/backend/internal/config"
-	accountsrepo "github.com/nemolucky/SLOY/backend/internal/modules/accounts/repository"
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	authmail "github.com/nemolucky/SLOY/backend/internal/modules/auth/mail"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/otp"
@@ -35,7 +34,7 @@ func (a *authHTTP) register(r chi.Router) {
 	r.Get("/csrf", a.getCSRFToken)
 }
 
-func newAuth(cfg config.AuthConfig, deps *shared.Shared, provider *mail.LogProvider) (*authHTTP, error) {
+func newAuth(cfg config.AuthConfig, deps *shared.Shared, provider *mail.LogProvider, accountService *accounts.UseCase) (*authHTTP, error) {
 	hasher, err := otp.NewHasher(cfg.OTPSecret)
 	if err != nil {
 		return nil, err
@@ -52,7 +51,6 @@ func newAuth(cfg config.AuthConfig, deps *shared.Shared, provider *mail.LogProvi
 	if err != nil {
 		return nil, err
 	}
-	accountService := accounts.New(accountsrepo.NewPostgres(deps.Postgres))
 	authUseCase := usecase.New(accountService, limiter, authredis.NewRedisOTP(deps.Redis), authmail.NewOTPMailer(provider),
 		otp.Generate, hasher.Hash, usecase.RegisterConfig{
 			OTPLength: cfg.OTPLength, OTPTTL: cfg.OTPTTL,
