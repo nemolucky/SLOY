@@ -26,7 +26,7 @@ func (r *UseCase) reserveOTP(ctx context.Context, rawEmail string, ip netip.Addr
 		return "", &RateLimitError{RetryAfter: wait}
 	}
 	if err != nil {
-		return "", fmt.Errorf("auth: reserve OTP delivery: %w", err)
+		return "", fmt.Errorf("%w: reserve OTP delivery: %w", ErrOTPDeliveryUnavailable, err)
 	}
 	return email, nil
 }
@@ -59,10 +59,10 @@ func (r *UseCase) issueOTP(ctx context.Context, email string, purpose domain.OTP
 		CreatedAt: now, ExpiresAt: now.Add(r.config.OTPTTL),
 	}
 	if err := r.challenges.Create(ctx, challenge, r.config.OTPTTL); err != nil {
-		return nil, fmt.Errorf("auth: save OTP challenge: %w", err)
+		return nil, fmt.Errorf("%w: save OTP challenge: %w", ErrOTPDeliveryUnavailable, err)
 	}
 	if err := r.mailer.SendOTP(ctx, email, purpose, code); err != nil {
-		sendErr := fmt.Errorf("auth: send OTP: %w", err)
+		sendErr := fmt.Errorf("%w: send OTP: %w", ErrOTPDeliveryUnavailable, err)
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if cleanupErr := r.challenges.Delete(cleanup, id); cleanupErr != nil {

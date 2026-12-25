@@ -8,8 +8,9 @@ import (
 )
 
 var (
-	ErrInvalidEmail    = errors.New("auth: invalid email")
-	ErrInvalidClientIP = errors.New("auth: invalid client IP")
+	ErrInvalidEmail           = errors.New("auth: invalid email")
+	ErrOTPDeliveryUnavailable = errors.New("auth: OTP delivery unavailable")
+	ErrInvalidClientIP        = errors.New("auth: invalid client IP")
 )
 
 type RateLimitError struct {

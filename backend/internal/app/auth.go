@@ -23,6 +23,7 @@ import (
 )
 
 type authHTTP struct {
+	usecase       *usecase.UseCase
 	authenticate  func(http.Handler) http.Handler
 	requireCSRF   func(http.Handler) http.Handler
 	requireOrigin func(http.Handler) http.Handler
@@ -51,7 +52,7 @@ func newAuth(cfg config.AuthConfig, deps *shared.Shared, provider *mail.LogProvi
 	if err != nil {
 		return nil, err
 	}
-	authUseCase := usecase.New(accountService, limiter, authredis.NewRedisOTP(deps.Redis), authmail.NewOTPMailer(provider),
+	authUseCase := usecase.New(accountService, limiter, authredis.NewRedisOTP(deps.Redis), authmail.NewOTPMailer(provider, cfg.OTPTTL),
 		otp.Generate, hasher.Hash, usecase.RegisterConfig{
 			OTPLength: cfg.OTPLength, OTPTTL: cfg.OTPTTL,
 			Limits: usecase.OTPRateLimits{Cooldown: cfg.OTPResendInterval, EmailPerHour: cfg.OTPMaxSendsPerHour,
@@ -62,6 +63,7 @@ func newAuth(cfg config.AuthConfig, deps *shared.Shared, provider *mail.LogProvi
 			Profiles: users.NewProfiles(usersrepo.NewPostgres(deps.Postgres)),
 		})
 	return &authHTTP{
+		usecase:       authUseCase,
 		authenticate:  authhttp.Authenticate(authUseCase),
 		requireCSRF:   authhttp.RequireCSRF(authUseCase),
 		requireOrigin: authhttp.RequireOrigin(cfg.AllowedOrigins),

@@ -23,6 +23,12 @@ type RegisterOutput struct {
 type LoginInput = RegisterInput
 type LoginOutput = RegisterOutput
 
+type RequestDeleteInput struct {
+	AccountID uuid.UUID
+	SessionID uuid.UUID
+	IP        netip.Addr
+}
+
 type OTPDeletionBinding struct {
 	AccountID uuid.UUID
 	SessionID uuid.UUID

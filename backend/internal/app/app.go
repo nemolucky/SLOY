@@ -52,7 +52,7 @@ func Run(ctx context.Context) error {
 
 	server := newDelivery(cfg.Server, deps.Postgres.Ping,
 		moduleRoutes{path: "/api/v1/auth", register: auth.register},
-		accountsRoutes(accountService, auth.authenticate),
+		accountsRoutes(accountService, auth),
 	)
 
 	done := make(chan error, 1)

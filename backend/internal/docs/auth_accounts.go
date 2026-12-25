@@ -39,7 +39,7 @@ func authAccountsPaths() object {
 
 	requestDelete := operation("Accounts", "accountsRequestDelete", "Запросить OTP удаления", accessCSRF,
 		responses("202", jsonResponse("Challenge удаления для email текущего аккаунта.", "ChallengeResponse", ""), "400", "401", "403", "409", "429", "500", "503"))
-	requestDelete["description"] = "Планируемый контракт. Тело запроса отсутствует; email берётся из аккаунта. Challenge привязан к аккаунту и инициирующей сессии; применяются общие email/IP limits и cooldown."
+	requestDelete["description"] = "Тело запроса отсутствует; email берётся из аккаунта. Challenge привязан к аккаунту и инициирующей сессии; применяются общие email/IP limits и cooldown."
 
 	confirmDelete := operation("Accounts", "accountsConfirmDelete", "Подтвердить soft delete аккаунта", accessCSRF,
 		responses("204", emptyResponse("Аккаунт soft-deleted, все его сессии отозваны, cookies очищены; тела нет.", "ClearedCookies"), "400", "401", "403", "409", "429", "500", "503"))

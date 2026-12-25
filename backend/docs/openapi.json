@@ -646,7 +646,7 @@
     },
     "/api/v1/accounts/me/delete": {
       "post": {
-        "description": "Планируемый контракт. Тело запроса отсутствует; email берётся из аккаунта. Challenge привязан к аккаунту и инициирующей сессии; применяются общие email/IP limits и cooldown.",
+        "description": "Тело запроса отсутствует; email берётся из аккаунта. Challenge привязан к аккаунту и инициирующей сессии; применяются общие email/IP limits и cooldown.",
         "operationId": "accountsRequestDelete",
         "parameters": [
           {

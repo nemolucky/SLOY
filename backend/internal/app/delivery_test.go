@@ -60,7 +60,9 @@ func TestDeliveryRegistersModule(t *testing.T) {
 }
 
 func TestAccountsMeRouteRequiresAuthentication(t *testing.T) {
-	server := newDelivery(config.HTTPServerConfig{}, nil, accountsRoutes(nil, authhttp.Authenticate(nil)))
+	server := newDelivery(config.HTTPServerConfig{}, nil, accountsRoutes(nil, &authHTTP{
+		authenticate: authhttp.Authenticate(nil), requireCSRF: authhttp.RequireCSRF(nil), requireOrigin: authhttp.RequireOrigin(nil),
+	}))
 	res := httptest.NewRecorder()
 	server.Handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/api/v1/accounts/me", nil))
 	if res.Code != http.StatusUnauthorized || res.Header().Get("Cache-Control") != "no-store" {

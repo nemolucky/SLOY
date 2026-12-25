@@ -1,20 +1,20 @@
 package app
 
 import (
-	"net/http"
-
 	"github.com/go-chi/chi/v5"
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 	accountshttp "github.com/nemolucky/SLOY/backend/internal/modules/accounts/transport/http"
 	authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 )
 
-func accountsRoutes(reader accountshttp.MeReader, authenticate func(http.Handler) http.Handler) moduleRoutes {
+func accountsRoutes(reader accountshttp.MeReader, auth *authHTTP) moduleRoutes {
 	return moduleRoutes{
 		path: "/api/v1/accounts",
 		register: func(r chi.Router) {
-			r.With(authenticate, authhttp.RequireRole(accounts.RoleCustomer, accounts.RoleAdmin)).
+			r.With(auth.authenticate, authhttp.RequireRole(accounts.RoleCustomer, accounts.RoleAdmin)).
 				Get("/me", accountshttp.Me(reader))
+			r.With(auth.requireOrigin, auth.authenticate, auth.requireCSRF).
+				Post("/me/delete", accountshttp.RequestDelete(auth.usecase))
 		},
 	}
 }

@@ -400,6 +400,87 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			})
 		}
 	})
+	t.Run("delete OTP shares login limits and cannot be verified as login", func(t *testing.T) {
+		const email = "delete-otp@example.test"
+		output, err := r.Verify(ctx, seedChallenge(t, email, domain.OTPPurposeRegister))
+		must(t, err)
+		claims, err := manager.ValidateRefreshToken(output.RefreshToken, time.Now())
+		must(t, err)
+		ip := netip.MustParseAddr("192.0.2.42")
+		input := auth.RequestDeleteInput{AccountID: claims.AccountID, SessionID: claims.SessionID, IP: ip}
+		issue := func() *auth.RegisterOutput {
+			t.Helper()
+			challenge, err := r.RequestDelete(ctx, input)
+			must(t, err)
+			return challenge
+		}
+		var inputChallengeID uuid.UUID
+		const origin = "https://app.example.test"
+		handler := authhttp.RequireOrigin([]string{origin})(authhttp.Authenticate(r)(authhttp.RequireCSRF(r)(accountshttp.RequestDelete(r))))
+		for _, attempt := range []struct {
+			origin, csrf bool
+			want         int
+		}{{false, true, 403}, {true, false, 403}, {true, true, 202}} {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/accounts/me/delete", nil).WithContext(ctx)
+			req.RemoteAddr = "192.0.2.42:1234"
+			req.AddCookie(&http.Cookie{Name: authhttp.AccessCookieName, Value: string(output.AccessToken)})
+			if attempt.origin {
+				req.Header.Set("Origin", origin)
+			}
+			if attempt.csrf {
+				req.Header.Set(authhttp.CSRFHeader, string(output.CSRFToken))
+			}
+			res := httptest.NewRecorder()
+			handler.ServeHTTP(res, req)
+			if res.Code != attempt.want {
+				t.Fatalf("delete OTP HTTP %d, want %d", res.Code, attempt.want)
+			}
+			if attempt.want == http.StatusAccepted {
+				var challenge accountshttp.ChallengeResponse
+				must(t, json.Unmarshal(res.Body.Bytes(), &challenge))
+				if challenge.ChallengeID == uuid.Nil || challenge.ExpiresIn != 300 || challenge.ResendAfter != 60 {
+					t.Fatal("invalid HTTP challenge")
+				}
+				inputChallengeID = challenge.ChallengeID
+			}
+		}
+		stored, err := otpRepo.GetByID(ctx, inputChallengeID)
+		must(t, err)
+		if stored.Purpose != domain.OTPPurposeDelete || stored.Email != email ||
+			stored.AccountID == nil || *stored.AccountID != input.AccountID ||
+			stored.SessionID == nil || *stored.SessionID != input.SessionID {
+			t.Fatal("incorrect delete OTP binding")
+		}
+		if _, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: inputChallengeID, Code: "012345"}); !errors.Is(err, domain.ErrInvalidOTP) {
+			t.Fatalf("public Verify must reject delete OTP: %v", err)
+		}
+		_, err = otpRepo.GetByID(ctx, inputChallengeID)
+		must(t, err)
+		assertLoginLimited := func() {
+			t.Helper()
+			if _, err := r.Login(ctx, auth.LoginInput{Email: email, IP: ip}); !errors.Is(err, domain.ErrRateLimitExceeded) {
+				t.Fatalf("expected shared OTP rate limit: %v", err)
+			}
+		}
+		assertLoginLimited()
+		mac := hmac.New(sha256.New, bytes.Repeat([]byte{4}, 32))
+		_, _ = mac.Write([]byte("auth:otp-rate-email\x00" + email))
+		cooldown := "auth:cooldown:" + hex.EncodeToString(mac.Sum(nil))
+		for range 4 {
+			must(t, client.Del(ctx, cooldown).Err())
+			issue()
+		}
+		must(t, client.Del(ctx, cooldown).Err())
+		assertLoginLimited()
+
+		account, err := accountsService.GetByID(ctx, claims.AccountID)
+		must(t, err)
+		if !account.CanAuthenticate() {
+			t.Fatal("request changed account state")
+		}
+		_, err = sessions.GetByID(ctx, claims.SessionID)
+		must(t, err)
+	})
 	t.Run("CSRF uses a live session without changing its expiry", func(t *testing.T) {
 		verified, err := r.Verify(ctx, seedChallenge(t, "csrf@example.test", domain.OTPPurposeRegister))
 		must(t, err)
