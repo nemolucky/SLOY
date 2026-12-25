@@ -11,13 +11,8 @@ import (
 )
 
 func (r *UseCase) Verify(ctx context.Context, input VerifyInput) (*VerifyOutput, error) {
-	if input.ChallengeID == uuid.Nil || len(input.Code) != domain.OTPLength {
+	if !validOTPInput(input.ChallengeID, input.Code) {
 		return nil, ErrInvalidVerificationInput
-	}
-	for _, digit := range input.Code {
-		if digit < '0' || digit > '9' {
-			return nil, ErrInvalidVerificationInput
-		}
 	}
 	v := r.verification
 	if v.Accounts == nil || v.Tokens == nil || v.Sessions == nil || v.MaxAttempts <= 0 {
@@ -25,12 +20,10 @@ func (r *UseCase) Verify(ctx context.Context, input VerifyInput) (*VerifyOutput,
 	}
 	hash := r.hash(input.ChallengeID, input.Code)
 	challenge, err := r.challenges.VerifyAndConsume(ctx, input.ChallengeID, hash, v.MaxAttempts, nil)
-	switch {
-	case errors.Is(err, domain.ErrOTPChallengeNotFound), errors.Is(err, domain.ErrInvalidOTP),
-		errors.Is(err, domain.ErrOTPExpired), errors.Is(err, domain.ErrOTPAttemptsExceeded),
-		errors.Is(err, domain.ErrOTPPurposeMismatch), errors.Is(err, domain.ErrOTPBindingMismatch):
+	if invalidOTP(err) {
 		return nil, domain.ErrInvalidOTP
-	case err != nil:
+	}
+	if err != nil {
 		return nil, fmt.Errorf("verify: consume OTP: %w", err)
 	}
 	if challenge == nil {
@@ -107,4 +100,22 @@ func (r *UseCase) activeAccount(ctx context.Context, id uuid.UUID) (*accounts.Ac
 		return nil, ErrAccountUnavailable
 	}
 	return account, nil
+}
+
+func validOTPInput(id uuid.UUID, code string) bool {
+	if id == uuid.Nil || len(code) != domain.OTPLength {
+		return false
+	}
+	for _, digit := range code {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func invalidOTP(err error) bool {
+	return errors.Is(err, domain.ErrOTPChallengeNotFound) || errors.Is(err, domain.ErrInvalidOTP) ||
+		errors.Is(err, domain.ErrOTPExpired) || errors.Is(err, domain.ErrOTPAttemptsExceeded) ||
+		errors.Is(err, domain.ErrOTPPurposeMismatch) || errors.Is(err, domain.ErrOTPBindingMismatch)
 }

@@ -14,6 +14,7 @@ type RegisterConfig struct {
 }
 
 type Verification struct {
+	Deletion     AccountSoftDeleter
 	Accounts     VerificationAccounts
 	Profiles     ProfileCreator
 	Transactions TransactionManager

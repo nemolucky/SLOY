@@ -142,7 +142,7 @@ func TestOperationsSecurityAndResponses(t *testing.T) {
 					}
 				}
 			}
-			if tc.id == "authVerify" || tc.id == "authRefresh" || tc.id == "authLogout" || tc.id == "accountsConfirmDelete" {
+			if tc.id == "authVerify" || tc.id == "authRefresh" || tc.id == "authLogout" {
 				if _, ok := success["headers"].(map[string]any)["Set-Cookie"]; !ok {
 					t.Fatal("missing cookie response")
 				}

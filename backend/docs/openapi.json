@@ -537,7 +537,7 @@
   "paths": {
     "/api/v1/accounts/me": {
       "delete": {
-        "description": "Планируемый контракт. Принимается только delete challenge того же аккаунта и сессии. 204 означает завершённый отзыв всех сессий. При частичном сбое после soft delete доступ остаётся запрещённым, очистка повторяется сервером; возможен 503.",
+        "description": "Принимается только delete challenge того же аккаунта и сессии. После подтверждённого soft delete сервер пытается отозвать все сессии; ошибка отзыва логируется и сохраняется ответ 204. Очистка cookies будет подключена через общий cookie manager.",
         "operationId": "accountsConfirmDelete",
         "parameters": [
           {
@@ -556,13 +556,10 @@
         },
         "responses": {
           "204": {
-            "description": "Аккаунт soft-deleted, все его сессии отозваны, cookies очищены; тела нет.",
+            "description": "Soft delete подтверждён PostgreSQL. Отзыв сессий выполняется после удаления; тела нет.",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/NoStore"
-              },
-              "Set-Cookie": {
-                "$ref": "#/components/headers/ClearedCookies"
               }
             }
           },

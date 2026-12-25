@@ -22,3 +22,8 @@ type ChallengeResponse struct {
 	ExpiresIn   int64     `json:"expires_in"`
 	ResendAfter int64     `json:"resend_after"`
 }
+
+type OTPVerificationRequest struct {
+	ChallengeID uuid.UUID `json:"challenge_id"`
+	Code        string    `json:"code"`
+}

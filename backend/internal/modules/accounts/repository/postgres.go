@@ -64,26 +64,31 @@ func (r *Postgres) Create(ctx context.Context, email string) (*domain.Account, e
 }
 
 func (r *Postgres) GetByID(ctx context.Context, id uuid.UUID) (*domain.Account, error) {
+	db, release, err := r.acquireExecutor(ctx)
+	if err != nil {
+		return accountResult("get by ID", nil, err)
+	}
+	defer release()
+	account, err := scanAccount(db.QueryRow(ctx, getAccountByIDSQL, id))
+	return accountResult("get by ID", account, err)
+}
+
+func (r *Postgres) acquireExecutor(ctx context.Context) (postgres.DBTX, func(), error) {
 	db, err := postgres.Executor(ctx, r.pool)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if db == r.pool {
-		conn, err := r.pool.Acquire(ctx)
-		if err != nil {
-			if !errors.Is(err, context.Canceled) {
-				err = fmt.Errorf("%w: %w", usecase.ErrRepositoryUnavailable, err)
-			}
-			return accountResult("get by ID", nil, err)
+	if db != r.pool {
+		return db, func() {}, nil
+	}
+	conn, err := r.pool.Acquire(ctx)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			err = fmt.Errorf("%w: %w", usecase.ErrRepositoryUnavailable, err)
 		}
-		defer conn.Release()
-		db = conn
+		return nil, nil, err
 	}
-	account, err := scanAccount(db.QueryRow(ctx, getAccountByIDSQL, id))
-	if connectionUnavailable(err) {
-		err = fmt.Errorf("%w: %w", usecase.ErrRepositoryUnavailable, err)
-	}
-	return accountResult("get by ID", account, err)
+	return conn, conn.Release, nil
 }
 
 func (r *Postgres) GetByEmail(ctx context.Context, email string) (*domain.Account, error) {
@@ -96,12 +101,12 @@ func (r *Postgres) GetByEmail(ctx context.Context, email string) (*domain.Accoun
 }
 
 func (r *Postgres) SoftDelete(ctx context.Context, id uuid.UUID, now time.Time) (*domain.Account, error) {
-	return r.update(ctx, "soft delete", id, domain.ErrAccountDeleted,
+	return r.update(ctx, "soft delete", id, domain.ErrAccountDeleted, domain.ErrAccountBlocked,
 		softDeleteAccountSQL, now)
 }
 
 func (r *Postgres) Restore(ctx context.Context, id uuid.UUID, now, cutoff time.Time) (*domain.Account, error) {
-	return r.update(ctx, "restore", id, domain.ErrRestorePeriodExpired,
+	return r.update(ctx, "restore", id, domain.ErrRestorePeriodExpired, nil,
 		restoreAccountSQL, now, cutoff)
 }
 
@@ -129,20 +134,21 @@ func (r *Postgres) ListPendingAnonymization(ctx context.Context, cutoff time.Tim
 }
 
 func (r *Postgres) Anonymize(ctx context.Context, id uuid.UUID, now, cutoff time.Time) (*domain.Account, error) {
-	return r.update(ctx, "anonymize", id, domain.ErrAccountStateConflict,
+	return r.update(ctx, "anonymize", id, domain.ErrAccountStateConflict, nil,
 		anonymizeAccountSQL, now, cutoff)
 }
 
-func (r *Postgres) update(ctx context.Context, operation string, id uuid.UUID, deletedError error, query string, times ...time.Time) (*domain.Account, error) {
-	db, err := postgres.Executor(ctx, r.pool)
+func (r *Postgres) update(ctx context.Context, operation string, id uuid.UUID, deletedError, blockedError error, query string, times ...time.Time) (*domain.Account, error) {
+	db, release, err := r.acquireExecutor(ctx)
 	if err != nil {
-		return nil, err
+		return accountResult(operation, nil, err)
 	}
 	args := []any{id}
 	for _, timestamp := range times {
 		args = append(args, timestamp)
 	}
 	account, err := scanAccount(db.QueryRow(ctx, query, args...))
+	release()
 	if errors.Is(err, pgx.ErrNoRows) {
 		current, lookupErr := r.GetByID(ctx, id)
 		switch {
@@ -152,6 +158,8 @@ func (r *Postgres) update(ctx context.Context, operation string, id uuid.UUID, d
 			err = domain.ErrAccountAnonymized
 		case current.IsDeleted():
 			err = deletedError
+		case blockedError != nil && current.IsBlocked():
+			err = blockedError
 		default:
 			err = domain.ErrAccountStateConflict
 		}
@@ -174,6 +182,8 @@ func scanAccountFields(row pgx.Row, account *domain.Account) error {
 func accountResult(operation string, account *domain.Account, err error) (*domain.Account, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = domain.ErrAccountNotFound
+	} else if connectionUnavailable(err) {
+		err = fmt.Errorf("%w: %w", usecase.ErrRepositoryUnavailable, err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("accounts: %s: %w", operation, err)

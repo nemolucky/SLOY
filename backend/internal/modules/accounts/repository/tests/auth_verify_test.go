@@ -52,6 +52,36 @@ func (a afterCommit) WithTx(ctx context.Context, fn func(context.Context) error)
 	return a.closeRedis()
 }
 
+type deleteRaceSessions struct {
+	auth.SessionsRepository
+	beforeCreate func()
+	afterRotate  func()
+}
+
+func (s deleteRaceSessions) Create(ctx context.Context, session domain.Session) error {
+	if s.beforeCreate != nil {
+		s.beforeCreate()
+	}
+	return s.SessionsRepository.Create(ctx, session)
+}
+
+func (s deleteRaceSessions) Rotate(ctx context.Context, rotation auth.SessionRotation) error {
+	err := s.SessionsRepository.Rotate(ctx, rotation)
+	if err == nil && s.afterRotate != nil {
+		s.afterRotate()
+	}
+	return err
+}
+
+type closedRevocation struct {
+	auth.SessionsRepository
+	closed *authredis.RedisSessions
+}
+
+func (s closedRevocation) RevokeAll(ctx context.Context, id uuid.UUID) error {
+	return s.closed.RevokeAll(ctx, id)
+}
+
 func TestAuthVerifyIntegration(t *testing.T) {
 	if os.Getenv("SLOY_MIGRATION_TEST") != "1" || os.Getenv("SLOY_REDIS_TEST") != "1" {
 		t.Skip("set SLOY_MIGRATION_TEST=1 and SLOY_REDIS_TEST=1 for disposable PostgreSQL and Redis")
@@ -77,10 +107,13 @@ func TestAuthVerifyIntegration(t *testing.T) {
 	limiter, err := authredis.NewRedisOTPRateLimiter(client, bytes.Repeat([]byte{4}, 32))
 	must(t, err)
 	tx := postgres.NewTxManager(pool)
-	newUseCase := func(profiles auth.ProfileCreator, trans auth.TransactionManager) *auth.UseCase {
+	newWithSessions := func(profiles auth.ProfileCreator, trans auth.TransactionManager, sessionRepo auth.SessionsRepository) *auth.UseCase {
 		return auth.New(accountsService, limiter, otpRepo, suppressOTPLog{}, func(int) (string, error) { return "012345", nil }, hasher.Hash,
 			auth.RegisterConfig{OTPLength: 6, OTPTTL: 5 * time.Minute, Limits: auth.OTPRateLimits{Cooldown: time.Minute, EmailPerHour: 5, IPMax: 50, IPWindow: time.Minute}},
-			auth.Verification{Accounts: accountsService, Profiles: profiles, Transactions: trans, Tokens: manager, Sessions: sessions, MaxAttempts: 5})
+			auth.Verification{Accounts: accountsService, Deletion: accountsService, Profiles: profiles, Transactions: trans, Tokens: manager, Sessions: sessionRepo, MaxAttempts: 5})
+	}
+	newUseCase := func(profiles auth.ProfileCreator, trans auth.TransactionManager) *auth.UseCase {
+		return newWithSessions(profiles, trans, sessions)
 	}
 	seedChallenge := func(t *testing.T, email string, purpose domain.OTPPurpose) auth.VerifyInput {
 		t.Helper()
@@ -533,6 +566,157 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		must(t, r.Logout(ctx, auth.LogoutInput{RefreshToken: rotated.RefreshToken, CSRFToken: verified.CSRFToken}))
 		if _, err := r.GetCSRFToken(ctx, "", rotated.RefreshToken); !errors.Is(err, domain.ErrSessionNotFound) {
 			t.Fatalf("expected revoked session error: %v", err)
+		}
+	})
+	t.Run("confirm delete lifecycle and concurrent operations", func(t *testing.T) {
+		ip := netip.MustParseAddr("192.0.2.77")
+		register := func(email string) *auth.VerifyOutput {
+			t.Helper()
+			ch, err := r.Register(ctx, auth.RegisterInput{Email: email, IP: ip})
+			must(t, err)
+			out, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: ch.ChallengeID, Code: "012345"})
+			must(t, err)
+			mac := hmac.New(sha256.New, bytes.Repeat([]byte{4}, 32))
+			_, _ = mac.Write([]byte("auth:otp-rate-email\x00" + email))
+			must(t, client.Del(ctx, "auth:cooldown:"+hex.EncodeToString(mac.Sum(nil))).Err())
+			return out
+		}
+		sessionID := func(out *auth.VerifyOutput) uuid.UUID {
+			t.Helper()
+			claims, err := manager.ValidateRefreshToken(out.RefreshToken, time.Now())
+			must(t, err)
+			return claims.SessionID
+		}
+		request := func(out *auth.VerifyOutput) auth.ConfirmDeleteInput {
+			t.Helper()
+			input := auth.ConfirmDeleteInput{AccountID: out.Account.ID, SessionID: sessionID(out), Code: "012345"}
+			ch, err := r.RequestDelete(ctx, auth.RequestDeleteInput{AccountID: input.AccountID, SessionID: input.SessionID, IP: ip})
+			must(t, err)
+			input.ChallengeID = ch.ChallengeID
+			return input
+		}
+		other := register("delete-other@example.test")
+		for _, scenario := range []string{"registered", "login", "concurrent confirm", "concurrent verify", "concurrent refresh", "revocation unavailable"} {
+			t.Run(scenario, func(t *testing.T) {
+				email := "delete-" + strings.ReplaceAll(scenario, " ", "-") + "@example.test"
+				registered := register(email)
+				current := registered
+				if scenario == "login" || scenario == "concurrent verify" {
+					ch, err := r.Login(ctx, auth.LoginInput{Email: email, IP: ip})
+					must(t, err)
+					mac := hmac.New(sha256.New, bytes.Repeat([]byte{4}, 32))
+					_, _ = mac.Write([]byte("auth:otp-rate-email\x00" + email))
+					must(t, client.Del(ctx, "auth:cooldown:"+hex.EncodeToString(mac.Sum(nil))).Err())
+					if scenario == "login" {
+						current, err = r.Verify(ctx, auth.VerifyInput{ChallengeID: ch.ChallengeID, Code: "012345"})
+						must(t, err)
+					} else {
+						input := request(current)
+						var confirmed bool
+						racing := newWithSessions(profiles, tx, deleteRaceSessions{SessionsRepository: sessions, beforeCreate: func() {
+							must(t, r.ConfirmDelete(ctx, input))
+							confirmed = true
+						}})
+						newSession, err := racing.Verify(ctx, auth.VerifyInput{ChallengeID: ch.ChallengeID, Code: "012345"})
+						if !confirmed || newSession != nil || !errors.Is(err, auth.ErrAccountUnavailable) {
+							t.Fatalf("concurrent Verify: %v", err)
+						}
+					}
+				}
+				switch scenario {
+				case "concurrent verify":
+					// Confirmed while Verify was about to write its session.
+				case "concurrent refresh":
+					input := request(current)
+					var confirmed bool
+					racing := newWithSessions(profiles, tx, deleteRaceSessions{SessionsRepository: sessions, afterRotate: func() {
+						must(t, r.ConfirmDelete(ctx, input))
+						confirmed = true
+					}})
+					out, err := racing.Refresh(ctx, auth.RefreshInput{RefreshToken: current.RefreshToken, CSRFToken: current.CSRFToken})
+					if !confirmed || out != nil || !errors.Is(err, auth.ErrAccountUnavailable) {
+						t.Fatalf("concurrent Refresh: %v", err)
+					}
+				case "concurrent confirm":
+					input := request(current)
+					results := make(chan error, 2)
+					start := make(chan struct{})
+					for range 2 {
+						go func() { <-start; results <- r.ConfirmDelete(ctx, input) }()
+					}
+					close(start)
+					first, second := <-results, <-results
+					if (first == nil) == (second == nil) {
+						t.Fatalf("expected one successful confirmation: %v, %v", first, second)
+					}
+				case "revocation unavailable":
+					input := request(current)
+					conn := redis.NewClient(client.Options())
+					must(t, conn.Close())
+					unavailable := newWithSessions(profiles, tx, closedRevocation{SessionsRepository: sessions, closed: authredis.NewRedisSessions(conn)})
+					must(t, unavailable.ConfirmDelete(ctx, input))
+					_, err := sessions.GetByID(ctx, input.SessionID)
+					must(t, err)
+				default:
+					input := request(current)
+					payload := strings.NewReader(`{"challenge_id":"` + input.ChallengeID.String() + `","code":"012345"}`)
+					req := httptest.NewRequest(http.MethodDelete, "/api/v1/accounts/me", payload).WithContext(ctx)
+					req.AddCookie(&http.Cookie{Name: authhttp.AccessCookieName, Value: string(current.AccessToken)})
+					req.Header.Set("Origin", "https://app.example.test")
+					req.Header.Set("Content-Type", "application/json")
+					req.Header.Set(authhttp.CSRFHeader, string(current.CSRFToken))
+					res := httptest.NewRecorder()
+					authhttp.RequireOrigin([]string{"https://app.example.test"})(authhttp.Authenticate(r)(authhttp.RequireCSRF(r)(accountshttp.ConfirmDelete(r)))).ServeHTTP(res, req)
+					if res.Code != http.StatusNoContent || res.Body.Len() != 0 {
+						t.Fatalf("DELETE: HTTP %d", res.Code)
+					}
+				}
+
+				stored, err := accountsService.GetByID(ctx, current.Account.ID)
+				must(t, err)
+				if stored.DeletedAt == nil || !stored.DeletedAt.Equal(stored.UpdatedAt) || stored.Email == nil ||
+					*stored.Email != email || stored.Status != accountdomain.StatusActive || stored.Role != current.Account.Role || stored.AnonymizedAt != nil {
+					t.Fatal("incorrect deleted account state")
+				}
+				var profileID uuid.UUID
+				must(t, pool.QueryRow(ctx, "SELECT id FROM users.users WHERE id=$1", stored.ID).Scan(&profileID))
+				if err := accountsService.SoftDelete(ctx, stored.ID, time.Now().Add(time.Hour)); !errors.Is(err, accountdomain.ErrAccountDeleted) {
+					t.Fatalf("repeat delete: %v", err)
+				}
+				again, err := accountsService.GetByID(ctx, stored.ID)
+				must(t, err)
+				if !again.DeletedAt.Equal(*stored.DeletedAt) {
+					t.Fatal("repeated delete modified deleted_at")
+				}
+				if scenario != "revocation unavailable" {
+					for _, out := range []*auth.VerifyOutput{registered, current} {
+						if _, err := sessions.GetByID(ctx, sessionID(out)); !errors.Is(err, domain.ErrSessionNotFound) {
+							t.Fatalf("session survived: %v", err)
+						}
+					}
+				}
+				if _, err := r.Authenticate(ctx, current.AccessToken); err == nil {
+					t.Fatal("deleted account authenticated")
+				}
+				if _, err := r.Refresh(ctx, auth.RefreshInput{RefreshToken: current.RefreshToken, CSRFToken: current.CSRFToken}); err == nil {
+					t.Fatal("deleted account refreshed")
+				}
+				if _, err := r.Verify(ctx, seedChallenge(t, email, domain.OTPPurposeRegister)); !errors.Is(err, accountdomain.ErrAccountAlreadyExists) {
+					t.Fatalf("deleted email was released: %v", err)
+				}
+				if scenario == "login" {
+					mac := hmac.New(sha256.New, bytes.Repeat([]byte{4}, 32))
+					_, _ = mac.Write([]byte("auth:otp-rate-email\x00" + email))
+					must(t, client.Del(ctx, "auth:cooldown:"+hex.EncodeToString(mac.Sum(nil))).Err())
+					ch, err := r.Login(ctx, auth.LoginInput{Email: email, IP: ip})
+					must(t, err)
+					if _, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: ch.ChallengeID, Code: "012345"}); !errors.Is(err, domain.ErrInvalidOTP) {
+						t.Fatalf("deleted account logged in: %v", err)
+					}
+				}
+				_, err = sessions.GetByID(ctx, sessionID(other))
+				must(t, err)
+			})
 		}
 	})
 	t.Run("Redis closed after commit", func(t *testing.T) {

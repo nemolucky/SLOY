@@ -13,8 +13,9 @@ func accountsRoutes(reader accountshttp.MeReader, auth *authHTTP) moduleRoutes {
 		register: func(r chi.Router) {
 			r.With(auth.authenticate, authhttp.RequireRole(accounts.RoleCustomer, accounts.RoleAdmin)).
 				Get("/me", accountshttp.Me(reader))
-			r.With(auth.requireOrigin, auth.authenticate, auth.requireCSRF).
-				Post("/me/delete", accountshttp.RequestDelete(auth.usecase))
+			protected := r.With(auth.requireOrigin, auth.authenticate, auth.requireCSRF)
+			protected.Post("/me/delete", accountshttp.RequestDelete(auth.usecase))
+			protected.Delete("/me", accountshttp.ConfirmDelete(auth.usecase))
 		},
 	}
 }

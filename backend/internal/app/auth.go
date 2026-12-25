@@ -58,7 +58,7 @@ func newAuth(cfg config.AuthConfig, deps *shared.Shared, provider *mail.LogProvi
 			Limits: usecase.OTPRateLimits{Cooldown: cfg.OTPResendInterval, EmailPerHour: cfg.OTPMaxSendsPerHour,
 				IPMax: cfg.OTPIPMax, IPWindow: cfg.OTPIPWindow},
 		}, usecase.Verification{
-			Accounts: accountService, Transactions: postgres.NewTxManager(deps.Postgres), Tokens: manager,
+			Accounts: accountService, Deletion: accountService, Transactions: postgres.NewTxManager(deps.Postgres), Tokens: manager,
 			Sessions: authredis.NewRedisSessions(deps.Redis), MaxAttempts: cfg.OTPMaxAttempts,
 			Profiles: users.NewProfiles(usersrepo.NewPostgres(deps.Postgres)),
 		})

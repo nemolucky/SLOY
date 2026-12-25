@@ -29,6 +29,13 @@ type RequestDeleteInput struct {
 	IP        netip.Addr
 }
 
+type ConfirmDeleteInput struct {
+	AccountID   uuid.UUID
+	SessionID   uuid.UUID
+	ChallengeID uuid.UUID
+	Code        string
+}
+
 type OTPDeletionBinding struct {
 	AccountID uuid.UUID
 	SessionID uuid.UUID

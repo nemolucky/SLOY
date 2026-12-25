@@ -148,7 +148,7 @@ func TestPostgresRepository(t *testing.T) {
 
 	t.Run("soft delete and restore", func(t *testing.T) {
 		a := create(t, "restore@example.test")
-		_, err := pool.Exec(ctx, "UPDATE auth.accounts SET role = 'admin', status = 'blocked' WHERE id = $1", a.ID)
+		_, err := pool.Exec(ctx, "UPDATE auth.accounts SET role = 'admin' WHERE id = $1", a.ID)
 		must(t, err)
 		deleted, err := repo.SoftDelete(ctx, a.ID, now)
 		must(t, err)
@@ -162,6 +162,8 @@ func TestPostgresRepository(t *testing.T) {
 		if stored.DeletedAt == nil || !stored.DeletedAt.Equal(now) || !stored.UpdatedAt.Equal(now) {
 			t.Fatal("repeated delete modified timestamps")
 		}
+		_, err = pool.Exec(ctx, "UPDATE auth.accounts SET status = 'blocked' WHERE id = $1", a.ID)
+		must(t, err)
 		for _, at := range []time.Time{now.Add(grace), now.Add(grace + time.Second)} {
 			_, err = repo.Restore(ctx, a.ID, at, at.Add(-grace))
 			wantError(t, err, domain.ErrRestorePeriodExpired)
@@ -172,6 +174,14 @@ func TestPostgresRepository(t *testing.T) {
 		if restored.IsDeleted() || !restored.IsBlocked() || restored.Role != domain.RoleAdmin || !restored.UpdatedAt.Equal(before) {
 			t.Fatal("restore changed role/status or failed to update timestamps")
 		}
+	})
+
+	t.Run("blocked account cannot be soft deleted", func(t *testing.T) {
+		a := create(t, "blocked-delete@example.test")
+		_, err := pool.Exec(ctx, "UPDATE auth.accounts SET status = 'blocked' WHERE id = $1", a.ID)
+		must(t, err)
+		_, err = repo.SoftDelete(ctx, a.ID, now)
+		wantError(t, err, domain.ErrAccountBlocked)
 	})
 
 	t.Run("batch and anonymization", func(t *testing.T) {

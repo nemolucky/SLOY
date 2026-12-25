@@ -64,9 +64,11 @@ func writeDeleteOTPError(w http.ResponseWriter, err error) {
 		httpresponse.Error(w, http.StatusForbidden, "account_forbidden", "Access forbidden")
 	case errors.Is(err, domain.ErrAccountStateConflict), errors.Is(err, auth.ErrInvalidEmail):
 		httpresponse.Error(w, http.StatusConflict, "account_state_conflict", "Account state conflict")
-	case errors.Is(err, auth.ErrInvalidClientIP):
+	case errors.Is(err, authdomain.ErrInvalidOTP):
+		httpresponse.Error(w, http.StatusBadRequest, "invalid_otp", "Invalid or expired verification code")
+	case errors.Is(err, auth.ErrInvalidClientIP), errors.Is(err, auth.ErrInvalidVerificationInput):
 		httpresponse.Error(w, http.StatusBadRequest, "invalid_request", "Invalid request")
-	case errors.Is(err, auth.ErrOTPDeliveryUnavailable), errors.Is(err, usecase.ErrRepositoryUnavailable):
+	case errors.Is(err, auth.ErrOTPDeliveryUnavailable), errors.Is(err, auth.ErrDeleteVerificationUnavailable), errors.Is(err, usecase.ErrRepositoryUnavailable):
 		httpresponse.Error(w, http.StatusServiceUnavailable, "service_unavailable", "Service temporarily unavailable")
 	default:
 		httpresponse.Error(w, http.StatusInternalServerError, "internal_error", "Internal server error")
