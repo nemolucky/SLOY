@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ type verifyOTPStub struct {
 	flow *verifyFlow
 }
 
-func (s verifyOTPStub) VerifyAndConsume(_ context.Context, id uuid.UUID, hash domain.Secret, max int, binding *usecase.OTPDeletionBinding) (*domain.OTPChallenge, error) {
+func (s verifyOTPStub) VerifyAndConsume(_ context.Context, id uuid.UUID, hash domain.Secret, max int, binding *usecase.OTPDeletionBinding, _ netip.Addr) (*domain.OTPChallenge, error) {
 	f := s.flow
 	if id == uuid.Nil || hash != "fixture" || max != 5 || binding != nil {
 		return nil, errors.New("bad verification parameters")

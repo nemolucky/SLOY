@@ -13,11 +13,12 @@ import (
 
 func (h *Handler) Verify(w http.ResponseWriter, r *http.Request) {
 	var input httpdto.OTPVerificationRequest
-	if !httprequest.DecodeJSON(w, r, &input) || !input.Valid() {
+	ip, err := httprequest.ClientIP(r)
+	if err != nil || !httprequest.DecodeJSON(w, r, &input) || !input.Valid() {
 		httpresponse.Error(w, http.StatusBadRequest, "invalid_request", "Invalid verification request")
 		return
 	}
-	output, err := h.usecase.Verify(r.Context(), usecase.VerifyInput{ChallengeID: input.ChallengeID, Code: input.Code})
+	output, err := h.usecase.Verify(r.Context(), usecase.VerifyInput{IP: ip, ChallengeID: input.ChallengeID, Code: input.Code})
 	if err != nil {
 		if errors.Is(err, usecase.ErrAccountUnavailable) {
 			err = accounts.ErrAccountStateConflict

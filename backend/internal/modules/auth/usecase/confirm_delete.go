@@ -40,7 +40,7 @@ func (r *UseCase) ConfirmDelete(ctx context.Context, input ConfirmDeleteInput) e
 		return domain.ErrSessionNotFound
 	}
 	challenge, err := r.challenges.VerifyAndConsume(ctx, input.ChallengeID, r.hash(input.ChallengeID, input.Code),
-		v.MaxAttempts, &OTPDeletionBinding{AuthVersion: account.AuthVersion, AccountID: input.AccountID, SessionID: input.SessionID})
+		v.MaxAttempts, &OTPDeletionBinding{AuthVersion: account.AuthVersion, AccountID: input.AccountID, SessionID: input.SessionID}, input.IP)
 	switch {
 	case invalidOTP(err):
 		return domain.ErrInvalidOTP

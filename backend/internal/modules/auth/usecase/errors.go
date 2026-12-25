@@ -14,10 +14,18 @@ var (
 )
 
 type RateLimitError struct {
-	RetryAfter time.Duration
+	Verification bool
+	RetryAfter   time.Duration
 }
 
 func (e *RateLimitError) Error() string { return domain.ErrRateLimitExceeded.Error() }
+func (e *RateLimitError) Code() string {
+	if e.Verification {
+		return "rate_limit_exceeded"
+	}
+	return "rate_limited"
+}
+
 func (e *RateLimitError) Unwrap() error { return domain.ErrRateLimitExceeded }
 
 var (

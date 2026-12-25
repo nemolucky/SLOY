@@ -66,7 +66,7 @@ func authAccountsSchemas() object {
 			"properties": object{
 				"code": object{"type": "string", "enum": []string{
 					"invalid_request", "invalid_otp", "unauthorized", "origin_not_allowed", "csrf_invalid", "account_forbidden",
-					"account_state_conflict", "rate_limited", "internal_error", "service_unavailable",
+					"account_state_conflict", "rate_limited", "rate_limit_exceeded", "internal_error", "service_unavailable",
 				}},
 				"message": object{"type": "string", "minLength": 1, "description": "Безопасное пояснение для человека. Клиент использует code; текст не является стабильным идентификатором."},
 			},
@@ -123,6 +123,8 @@ func authAccountsErrors() object {
 	unauthorized := errorResponse("Отсутствующий/неверный/истёкший JWT, отозванная сессия, удалённый аккаунт или повтор refresh. Ошибочные ответы не очищают cookies.", object{"unauthorized": example("unauthorized", "Authentication required")})
 	limited := errorResponse("Лимит запросов, отправок или cooldown. Обязателен Retry-After; ограничения независимы от существования аккаунта.", object{"limited": example("rate_limited", "Too many requests")})
 	limited["headers"].(object)["Retry-After"] = ref("headers", "RetryAfter")
+	verificationLimited := errorResponse("Исчерпан общий или IP-бюджет проверки OTP. Ответ не зависит от существования challenge.", object{"limited": example("rate_limit_exceeded", "Too many requests")})
+	verificationLimited["headers"].(object)["Retry-After"] = ref("headers", "RetryAfter")
 	return object{
 		"BadRequest": errorResponse("Невалидный JSON, неизвестные/отсутствующие/null поля, неверные типы, email/UUID/формат кода или тело у операции без request body.", object{"invalidRequest": example("invalid_request", "Invalid request")}),
 		"InvalidOTPOrRequest": errorResponse("400 invalid_request для формата DTO; invalid_otp для неверного, истёкшего, погашенного, исчерпанного или неподходящего challenge. Случаи invalid_otp не различаются внешним ответом.", object{
@@ -136,9 +138,10 @@ func authAccountsErrors() object {
 			"csrf":    example("csrf_invalid", "Invalid CSRF token"),
 			"account": example("account_forbidden", "Account access is forbidden"),
 		}),
-		"Conflict":        errorResponse("Конфликт состояния после подтверждения владения аккаунтом/авторизации: например, восстановление уже недопустимо или параллельно изменился lifecycle. Не используется для публичного запроса challenge.", object{"conflict": example("account_state_conflict", "Account state does not allow this operation")}),
-		"TooManyRequests": limited,
-		"InternalError":   errorResponse("Непредвиденная внутренняя ошибка без SQL, ключей Redis, токенов и stack trace.", object{"internal": example("internal_error", "Internal server error")}),
-		"Unavailable":     unavailable,
+		"Conflict":                errorResponse("Конфликт состояния после подтверждения владения аккаунтом/авторизации: например, восстановление уже недопустимо или параллельно изменился lifecycle. Не используется для публичного запроса challenge.", object{"conflict": example("account_state_conflict", "Account state does not allow this operation")}),
+		"TooManyRequests":         limited,
+		"VerificationRateLimited": verificationLimited,
+		"InternalError":           errorResponse("Непредвиденная внутренняя ошибка без SQL, ключей Redis, токенов и stack trace.", object{"internal": example("internal_error", "Internal server error")}),
+		"Unavailable":             unavailable,
 	}
 }

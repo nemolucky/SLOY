@@ -13,8 +13,16 @@ import (
 
 type AuthConfig struct {
 	AllowedOrigins     []string      `env:"AUTH_ALLOWED_ORIGINS"`
-	OTPIPMax           int           `env:"AUTH_OTP_IP_MAX"`
-	OTPIPWindow        time.Duration `env:"AUTH_OTP_IP_WINDOW"`
+	OTPIPMax           int           `env:"AUTH_OTP_IP_MAX" envDefault:"20"`
+	OTPIPWindow        time.Duration `env:"AUTH_OTP_IP_WINDOW" envDefault:"1h"`
+	OTPGlobalMax       int           `env:"AUTH_OTP_GLOBAL_MAX" envDefault:"300"`
+	OTPGlobalWindow    time.Duration `env:"AUTH_OTP_GLOBAL_WINDOW" envDefault:"1h"`
+	VerifyEmailMax     int           `env:"AUTH_VERIFY_EMAIL_MAX" envDefault:"15"`
+	VerifyEmailWindow  time.Duration `env:"AUTH_VERIFY_EMAIL_WINDOW" envDefault:"15m"`
+	VerifyIPMax        int           `env:"AUTH_VERIFY_IP_MAX" envDefault:"60"`
+	VerifyIPWindow     time.Duration `env:"AUTH_VERIFY_IP_WINDOW" envDefault:"15m"`
+	VerifyGlobalMax    int           `env:"AUTH_VERIFY_GLOBAL_MAX" envDefault:"3000"`
+	VerifyGlobalWindow time.Duration `env:"AUTH_VERIFY_GLOBAL_WINDOW" envDefault:"15m"`
 	JWTIssuer          string        `env:"AUTH_JWT_ISSUER" envDefault:"sloy"`
 	JWTAudience        string        `env:"AUTH_JWT_AUDIENCE" envDefault:"sloy-api"`
 	AccessSecret       string        `env:"AUTH_ACCESS_SECRET"`
@@ -55,14 +63,33 @@ func (c AuthConfig) validate(production bool) error {
 	if c.OTPLength != domain.OTPLength {
 		return fmt.Errorf("AUTH_OTP_LENGTH must be 6")
 	}
+	if c.OTPResendInterval < time.Millisecond {
+		return fmt.Errorf("AUTH_OTP_RESEND_INTERVAL must be at least one millisecond")
+	}
 	if c.OTPMaxAttempts <= 0 {
 		return fmt.Errorf("AUTH_OTP_MAX_ATTEMPTS must be positive")
 	}
 	if c.OTPMaxSendsPerHour <= 0 {
 		return fmt.Errorf("AUTH_OTP_MAX_SENDS_PER_HOUR must be positive")
 	}
-	if (c.OTPIPMax != 0 || c.OTPIPWindow != 0) && (c.OTPIPMax <= 0 || c.OTPIPWindow < time.Millisecond) {
-		return fmt.Errorf("AUTH_OTP_IP_MAX and AUTH_OTP_IP_WINDOW must be configured together with positive values")
+	for _, limit := range []struct {
+		prefix   string
+		max      int
+		window   time.Duration
+		optional bool
+	}{
+		{"AUTH_OTP_IP", c.OTPIPMax, c.OTPIPWindow, !production},
+		{"AUTH_OTP_GLOBAL", c.OTPGlobalMax, c.OTPGlobalWindow, false},
+		{"AUTH_VERIFY_EMAIL", c.VerifyEmailMax, c.VerifyEmailWindow, false},
+		{"AUTH_VERIFY_IP", c.VerifyIPMax, c.VerifyIPWindow, !production},
+		{"AUTH_VERIFY_GLOBAL", c.VerifyGlobalMax, c.VerifyGlobalWindow, false},
+	} {
+		if limit.optional && limit.max == 0 && limit.window == 0 {
+			continue
+		}
+		if limit.max <= 0 || limit.window < time.Millisecond {
+			return fmt.Errorf("%s_MAX and %s_WINDOW must be configured together with positive values", limit.prefix, limit.prefix)
+		}
 	}
 
 	switch c.CookieSameSite {

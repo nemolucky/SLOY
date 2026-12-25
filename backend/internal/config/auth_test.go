@@ -116,7 +116,7 @@ func TestAuthAccountsInvalidValues(t *testing.T) {
 		{"AUTH_ALLOWED_ORIGINS", "ftp://example.test"},
 		{"AUTH_ACCESS_TTL", "0s"}, {"AUTH_ACCESS_TTL", "-1m"},
 		{"AUTH_REFRESH_TTL", "0s"}, {"AUTH_REFRESH_TTL", "-1h"},
-		{"AUTH_OTP_IP_MAX", "5"}, {"AUTH_OTP_IP_WINDOW", "1m"},
+		{"AUTH_OTP_IP_MAX", "0"}, {"AUTH_OTP_IP_WINDOW", "0s"},
 		{"AUTH_OTP_IP_MAX", "-1"}, {"AUTH_OTP_IP_WINDOW", "-1s"},
 		{"AUTH_OTP_TTL", "0s"}, {"AUTH_OTP_TTL", "-1s"},
 		{"AUTH_OTP_RESEND_INTERVAL", "0s"}, {"AUTH_OTP_RESEND_INTERVAL", "-1s"},
@@ -304,5 +304,55 @@ func TestReadRequiresSecretsWithoutDotEnv(t *testing.T) {
 	c, err := Read()
 	if c != nil || err == nil || !strings.Contains(err.Error(), "AUTH_ACCESS_SECRET") {
 		t.Fatal("expected missing secret error and nil config")
+	}
+}
+
+func TestOTPBudgetConfiguration(t *testing.T) {
+	cfg, err := parseAuthTestConfig(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Auth.CookieSecure = true
+	if err := cfg.Auth.validate(true); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Auth.OTPIPMax != 20 || cfg.Auth.OTPIPWindow != time.Hour ||
+		cfg.Auth.OTPGlobalMax != 300 || cfg.Auth.OTPGlobalWindow != time.Hour ||
+		cfg.Auth.VerifyEmailMax != 15 || cfg.Auth.VerifyEmailWindow != 15*time.Minute ||
+		cfg.Auth.VerifyIPMax != 60 || cfg.Auth.VerifyIPWindow != 15*time.Minute ||
+		cfg.Auth.VerifyGlobalMax != 3000 || cfg.Auth.VerifyGlobalWindow != 15*time.Minute {
+		t.Fatal("unexpected OTP rate limit defaults")
+	}
+	for _, tc := range []struct {
+		name    string
+		disable func(*AuthConfig)
+	}{
+		{"issuance IP", func(c *AuthConfig) { c.OTPIPMax, c.OTPIPWindow = 0, 0 }},
+		{"verification IP", func(c *AuthConfig) { c.VerifyIPMax, c.VerifyIPWindow = 0, 0 }},
+		{"issuance global", func(c *AuthConfig) { c.OTPGlobalMax, c.OTPGlobalWindow = 0, 0 }},
+		{"verification global", func(c *AuthConfig) { c.VerifyGlobalMax, c.VerifyGlobalWindow = 0, 0 }},
+		{"verification email", func(c *AuthConfig) { c.VerifyEmailMax, c.VerifyEmailWindow = 0, 0 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			copy := cfg.Auth
+			tc.disable(&copy)
+			if err := copy.validate(true); err == nil {
+				t.Fatal("production accepted a disabled budget")
+			}
+		})
+	}
+	disabled, err := parseAuthTestConfig(map[string]string{
+		"AUTH_OTP_IP_MAX": "0", "AUTH_OTP_IP_WINDOW": "0s",
+		"AUTH_VERIFY_IP_MAX": "0", "AUTH_VERIFY_IP_WINDOW": "0s",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := disabled.Auth.validate(false); err != nil {
+		t.Fatal(err)
+	}
+	disabled.Auth.VerifyIPMax = 1
+	if err := disabled.Auth.validate(false); err == nil {
+		t.Fatal("development accepted a partial IP budget")
 	}
 }

@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"testing"
 	"time"
@@ -26,7 +27,7 @@ type confirmOTP struct {
 	store *confirmStore
 }
 
-func (otp confirmOTP) VerifyAndConsume(_ context.Context, id uuid.UUID, hash domain.Secret, max int, binding *usecase.OTPDeletionBinding) (*domain.OTPChallenge, error) {
+func (otp confirmOTP) VerifyAndConsume(_ context.Context, id uuid.UUID, hash domain.Secret, max int, binding *usecase.OTPDeletionBinding, _ netip.Addr) (*domain.OTPChallenge, error) {
 	s := otp.store
 	s.calls = append(s.calls, "consume")
 	if binding == nil || hash != "fixture" || max != 5 {

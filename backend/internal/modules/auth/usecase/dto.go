@@ -31,6 +31,7 @@ type RequestDeleteInput struct {
 }
 
 type ConfirmDeleteInput struct {
+	IP          netip.Addr
 	AccountID   uuid.UUID
 	SessionID   uuid.UUID
 	ChallengeID uuid.UUID
@@ -44,10 +45,21 @@ type OTPDeletionBinding struct {
 }
 
 type OTPRateLimits struct {
+	GlobalMax    int
+	GlobalWindow time.Duration
 	Cooldown     time.Duration
 	EmailPerHour int
 	IPMax        int
 	IPWindow     time.Duration
+}
+
+type VerificationRateLimits struct {
+	GlobalMax    int
+	GlobalWindow time.Duration
+	IPMax        int
+	IPWindow     time.Duration
+	EmailMax     int
+	EmailWindow  time.Duration
 }
 
 type SessionRotation struct {
@@ -62,6 +74,7 @@ type SessionRotation struct {
 }
 
 type VerifyInput struct {
+	IP          netip.Addr
 	ChallengeID uuid.UUID
 	Code        string
 }

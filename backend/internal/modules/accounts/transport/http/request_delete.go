@@ -41,7 +41,7 @@ func writeAccountOTPError(w http.ResponseWriter, err error) {
 	var limited *auth.RateLimitError
 	switch {
 	case errors.As(err, &limited):
-		httpresponse.RateLimited(w, limited.RetryAfter)
+		httpresponse.RateLimited(w, limited.RetryAfter, limited.Code())
 	case errors.Is(err, domain.ErrAccountNotFound), errors.Is(err, domain.ErrAccountDeleted),
 		errors.Is(err, domain.ErrAccountAnonymized), errors.Is(err, auth.ErrAccountUnavailable),
 		errors.Is(err, authdomain.ErrSessionNotFound), errors.Is(err, authdomain.ErrSessionExpired),

@@ -15,7 +15,7 @@ func writeUseCaseError(w http.ResponseWriter, err error) {
 	var limited *usecase.RateLimitError
 	switch {
 	case errors.As(err, &limited):
-		httpresponse.RateLimited(w, limited.RetryAfter)
+		httpresponse.RateLimited(w, limited.RetryAfter, limited.Code())
 	case errors.Is(err, usecase.ErrInvalidEmail), errors.Is(err, usecase.ErrInvalidClientIP), errors.Is(err, usecase.ErrInvalidVerificationInput):
 		httpresponse.Error(w, http.StatusBadRequest, "invalid_request", "Invalid request")
 	case errors.Is(err, domain.ErrInvalidOTP):

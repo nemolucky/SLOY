@@ -26,11 +26,11 @@ func NoContent(w http.ResponseWriter) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func RateLimited(w http.ResponseWriter, retryAfter time.Duration) {
+func RateLimited(w http.ResponseWriter, retryAfter time.Duration, code string) {
 	seconds := retryAfter / time.Second
 	if retryAfter%time.Second > 0 {
 		seconds++
 	}
 	w.Header().Set("Retry-After", strconv.FormatInt(int64(max(1, seconds)), 10))
-	Error(w, http.StatusTooManyRequests, "rate_limited", "Too many requests")
+	Error(w, http.StatusTooManyRequests, code, "Too many requests")
 }

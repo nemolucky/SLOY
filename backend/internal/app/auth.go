@@ -50,11 +50,19 @@ func newAuth(cfg config.AuthConfig, accountsCfg config.AccountsConfig, deps *sha
 	if err != nil {
 		return nil, err
 	}
-	authUseCase := usecase.New(accountService, limiter, authredis.NewRedisOTP(deps.Redis), authmail.NewOTPMailer(provider, cfg.OTPTTL),
+	otpRepository, err := authredis.NewRedisOTP(deps.Redis, key, usecase.VerificationRateLimits{
+		GlobalMax: cfg.VerifyGlobalMax, GlobalWindow: cfg.VerifyGlobalWindow,
+		IPMax: cfg.VerifyIPMax, IPWindow: cfg.VerifyIPWindow,
+		EmailMax: cfg.VerifyEmailMax, EmailWindow: cfg.VerifyEmailWindow,
+	})
+	if err != nil {
+		return nil, err
+	}
+	authUseCase := usecase.New(accountService, limiter, otpRepository, authmail.NewOTPMailer(provider, cfg.OTPTTL),
 		otp.Generate, hasher.Hash, usecase.RegisterConfig{
 			OTPLength: cfg.OTPLength, OTPTTL: cfg.OTPTTL,
 			Limits: usecase.OTPRateLimits{Cooldown: cfg.OTPResendInterval, EmailPerHour: cfg.OTPMaxSendsPerHour,
-				IPMax: cfg.OTPIPMax, IPWindow: cfg.OTPIPWindow},
+				IPMax: cfg.OTPIPMax, IPWindow: cfg.OTPIPWindow, GlobalMax: cfg.OTPGlobalMax, GlobalWindow: cfg.OTPGlobalWindow},
 		}, usecase.Verification{
 			Accounts: accountService, Deletion: accountService, Restoration: accountService, DeletionGracePeriod: accountsCfg.DeletionGracePeriod, Transactions: postgres.NewTxManager(deps.Postgres), Tokens: manager,
 			Sessions: authredis.NewRedisSessions(deps.Redis), MaxAttempts: cfg.OTPMaxAttempts,

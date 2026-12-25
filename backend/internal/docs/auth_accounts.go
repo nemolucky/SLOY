@@ -16,6 +16,7 @@ func authAccountsPaths() object {
 	verify := operation("Auth", "authVerify", "Подтвердить OTP и создать сессию", public,
 		responses("200", jsonResponse("Аккаунт, CSRF и две JWT cookies. JWT отсутствуют в JSON.", "VerifyResponse", "TokenCookies"), "400", "403", "409", "500", "503"))
 	verify["requestBody"] = jsonRequest("OTPVerificationRequest")
+	verify["responses"].(object)["429"] = ref("responses", "VerificationRateLimited")
 	verify["responses"].(object)["400"] = ref("responses", "InvalidOTPOrRequest")
 	verify["responses"].(object)["403"] = ref("responses", "OriginForbidden")
 	verify["description"] = "Назначение register/login/restore определяется серверным challenge, не клиентским полем. Delete challenge здесь не принимается. Состояние аккаунта раскрывается только после проверки владения email."
@@ -42,6 +43,7 @@ func authAccountsPaths() object {
 	confirmDelete := operation("Accounts", "accountsConfirmDelete", "Подтвердить soft delete аккаунта", accessCSRF,
 		responses("204", emptyResponse("Soft delete подтверждён PostgreSQL. Отзыв сессий выполняется после удаления, обе cookies очищаются; тела нет.", "ClearedCookies"), "400", "401", "403", "409", "500", "503"))
 	confirmDelete["requestBody"] = jsonRequest("OTPVerificationRequest")
+	confirmDelete["responses"].(object)["429"] = ref("responses", "VerificationRateLimited")
 	confirmDelete["responses"].(object)["400"] = ref("responses", "InvalidOTPOrRequest")
 	confirmDelete["description"] = "Принимается только delete challenge того же аккаунта и сессии. После подтверждённого soft delete сервер пытается отозвать все сессии; ошибка отзыва логируется и сохраняется ответ 204. Обе cookies очищаются через общий cookie manager."
 

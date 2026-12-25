@@ -1,20 +1,21 @@
-local emailCount = tonumber(redis.call('GET', KEYS[2]) or '0')
-local ipCount = tonumber(redis.call('GET', KEYS[3]) or '0')
-local cooldown = redis.call('PTTL', KEYS[1])
-local emailTTL = redis.call('PTTL', KEYS[2])
-local ipTTL = redis.call('PTTL', KEYS[3])
-if cooldown == -1 or emailTTL == -1 or ipTTL == -1 then
-    return redis.error_reply('OTP rate limit key has no expiry')
+local cooldown_window, email_max, email_window = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
+local global_max, global_window = tonumber(ARGV[4]), tonumber(ARGV[5])
+local ip_max, ip_window = tonumber(ARGV[6]), tonumber(ARGV[7])
+if not valid_positive(cooldown_window) or not valid_positive(email_max) or not valid_positive(email_window)
+    or not valid_positive(global_max) or not valid_positive(global_window)
+    or (KEYS[4] and (not valid_positive(ip_max) or not valid_positive(ip_window))) then
+    return redis.error_reply('invalid OTP issuance limits')
 end
+
+local cooldown = redis.call('PTTL', KEYS[1])
+if cooldown == -1 then return redis.error_reply('OTP cooldown has no expiry') end
 local wait = cooldown >= 0 and math.max(1, cooldown) or 0
-if emailCount >= tonumber(ARGV[2]) then wait = math.max(wait, emailTTL, 1) end
-if ipCount >= tonumber(ARGV[4]) then wait = math.max(wait, ipTTL, 1) end
+wait = math.max(wait, budget_wait(KEYS[2], email_max), budget_wait(KEYS[3], global_max))
+if KEYS[4] then wait = math.max(wait, budget_wait(KEYS[4], ip_max)) end
 if wait > 0 then return wait end
 
-local function reserve(key, ttl)
-    if redis.call('INCR', key) == 1 then redis.call('PEXPIRE', key, ttl) end
-end
-reserve(KEYS[2], ARGV[3])
-reserve(KEYS[3], ARGV[5])
-redis.call('SET', KEYS[1], '1', 'PX', ARGV[1])
+reserve(KEYS[2], email_window)
+reserve(KEYS[3], global_window)
+if KEYS[4] then reserve(KEYS[4], ip_window) end
+redis.call('SET', KEYS[1], '1', 'PX', cooldown_window)
 return 0

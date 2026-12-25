@@ -22,7 +22,7 @@ type OTPMailer interface {
 type OTPRepository interface {
 	Create(context.Context, domain.OTPChallenge, time.Duration) error
 	GetByID(context.Context, uuid.UUID) (*domain.OTPChallenge, error)
-	VerifyAndConsume(context.Context, uuid.UUID, domain.Secret, int, *OTPDeletionBinding) (*domain.OTPChallenge, error)
+	VerifyAndConsume(context.Context, uuid.UUID, domain.Secret, int, *OTPDeletionBinding, netip.Addr) (*domain.OTPChallenge, error)
 	Delete(context.Context, uuid.UUID) error
 }
 

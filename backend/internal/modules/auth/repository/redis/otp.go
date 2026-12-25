@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"strconv"
 	"time"
 
@@ -13,15 +14,24 @@ import (
 )
 
 type RedisOTP struct {
-	client *redis.Client
-	create *redis.Script
-	verify *redis.Script
+	emailKey []byte
+	limits   usecase.VerificationRateLimits
+	client   *redis.Client
+	create   *redis.Script
+	verify   *redis.Script
 }
 
 var _ usecase.OTPRepository = (*RedisOTP)(nil)
 
-func NewRedisOTP(client *redis.Client) *RedisOTP {
-	return &RedisOTP{client: client, create: redis.NewScript(createOTPScript), verify: redis.NewScript(verifyOTPScript)}
+func NewRedisOTP(client *redis.Client, emailKey []byte, limits usecase.VerificationRateLimits) (*RedisOTP, error) {
+	ipLimited := limits.IPMax != 0 || limits.IPWindow != 0
+	if len(emailKey) < 32 || limits.GlobalMax <= 0 || limits.GlobalWindow < time.Millisecond ||
+		limits.EmailMax <= 0 || limits.EmailWindow < time.Millisecond ||
+		(ipLimited && (limits.IPMax <= 0 || limits.IPWindow < time.Millisecond)) {
+		return nil, fmt.Errorf("auth: invalid OTP verification budget configuration")
+	}
+	return &RedisOTP{client: client, emailKey: append([]byte(nil), emailKey...), limits: limits,
+		create: redis.NewScript(createOTPScript), verify: redis.NewScript(otpBudgetScript + "\n" + verifyOTPScript)}, nil
 }
 
 func otpKey(id uuid.UUID) string { return "auth:otp:" + id.String() }
@@ -48,7 +58,7 @@ func (r *RedisOTP) Create(ctx context.Context, c domain.OTPChallenge, ttl time.D
 	}
 	result, err := r.create.Run(ctx, r.client, []string{otpKey(c.ID)}, c.Email,
 		string(c.Purpose), optionalID(c.AccountID), optionalID(c.SessionID), string(c.CodeHash),
-		c.Attempts, c.CreatedAt.UnixMilli(), c.ExpiresAt.UnixMilli(), ttl.Milliseconds(), strconv.FormatInt(c.AuthVersion, 10)).Int()
+		c.Attempts, c.CreatedAt.UnixMilli(), c.ExpiresAt.UnixMilli(), ttl.Milliseconds(), strconv.FormatInt(c.AuthVersion, 10), otpEmailHash(r.emailKey, c.Email)).Int()
 	if err != nil {
 		return fmt.Errorf("auth: create OTP challenge: %w", err)
 	}
@@ -78,8 +88,8 @@ func (r *RedisOTP) GetByID(ctx context.Context, id uuid.UUID) (*domain.OTPChalle
 	return parseOTP(id, fields)
 }
 
-func (r *RedisOTP) VerifyAndConsume(ctx context.Context, id uuid.UUID, hash domain.Secret, maxAttempts int, binding *usecase.OTPDeletionBinding) (*domain.OTPChallenge, error) {
-	if maxAttempts <= 0 || hash == "" {
+func (r *RedisOTP) VerifyAndConsume(ctx context.Context, id uuid.UUID, hash domain.Secret, maxAttempts int, binding *usecase.OTPDeletionBinding, ip netip.Addr) (*domain.OTPChallenge, error) {
+	if id == uuid.Nil || maxAttempts <= 0 || hash == "" || !ip.IsValid() || ip.Zone() != "" {
 		return nil, fmt.Errorf("auth: invalid OTP verification parameters")
 	}
 	mode, accountID, sessionID, version := "public", "", "", ""
@@ -89,7 +99,13 @@ func (r *RedisOTP) VerifyAndConsume(ctx context.Context, id uuid.UUID, hash doma
 		}
 		mode, accountID, sessionID, version = "delete", binding.AccountID.String(), binding.SessionID.String(), strconv.FormatInt(binding.AuthVersion, 10)
 	}
-	result, err := r.verify.Run(ctx, r.client, []string{otpKey(id)}, string(hash), maxAttempts, mode, accountID, sessionID, version).Slice()
+	keys := []string{otpKey(id), "auth:verify:global"}
+	if r.limits.IPMax > 0 {
+		keys = append(keys, "auth:verify:ip:"+ip.Unmap().String())
+	}
+	result, err := r.verify.Run(ctx, r.client, keys, string(hash), maxAttempts, mode, accountID, sessionID, version,
+		r.limits.GlobalMax, r.limits.GlobalWindow.Milliseconds(), r.limits.IPMax, r.limits.IPWindow.Milliseconds(),
+		r.limits.EmailMax, r.limits.EmailWindow.Milliseconds()).Slice()
 	if err != nil {
 		return nil, fmt.Errorf("%w: verify OTP challenge: %w", usecase.ErrDependencyUnavailable, err)
 	}
@@ -99,6 +115,13 @@ func (r *RedisOTP) VerifyAndConsume(ctx context.Context, id uuid.UUID, hash doma
 	switch result[0] {
 	case "ok":
 		return parseOTP(id, result[1:])
+	case "limited":
+		if len(result) == 2 {
+			if wait, ok := result[1].(int64); ok && wait > 0 {
+				return nil, &usecase.RateLimitError{Verification: true, RetryAfter: time.Duration(wait) * time.Millisecond}
+			}
+		}
+		return nil, fmt.Errorf("%w: invalid verification retry delay", usecase.ErrDependencyUnavailable)
 	case "missing":
 		return nil, domain.ErrOTPChallengeNotFound
 	case "expired":

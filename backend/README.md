@@ -114,8 +114,11 @@ Compose передаёт эти настройки через существую
 | AUTH_OTP_MAX_ATTEMPTS | 5 | Положительное число попыток |
 | AUTH_OTP_RESEND_INTERVAL | 60s | Положительный интервал повторной отправки |
 | AUTH_OTP_MAX_SENDS_PER_HOUR | 5 | Положительный лимит отправок за час |
-| AUTH_OTP_IP_MAX | нет | Число выдач OTP на IP за окно |
-| AUTH_OTP_IP_WINDOW | нет | Длительность окна ограничения по IP |
+| AUTH_OTP_IP_MAX / AUTH_OTP_IP_WINDOW | 20 / 1h | Бюджет выдачи OTP по IP |
+| AUTH_OTP_GLOBAL_MAX / AUTH_OTP_GLOBAL_WINDOW | 300 / 1h | Общий бюджет выдачи OTP |
+| AUTH_VERIFY_EMAIL_MAX / AUTH_VERIFY_EMAIL_WINDOW | 15 / 15m | Бюджет проверки OTP по email |
+| AUTH_VERIFY_IP_MAX / AUTH_VERIFY_IP_WINDOW | 60 / 15m | Бюджет проверки OTP по IP |
+| AUTH_VERIFY_GLOBAL_MAX / AUTH_VERIFY_GLOBAL_WINDOW | 3000 / 15m | Общий бюджет проверки OTP |
 | AUTH_COOKIE_SECURE | false | Cookie только по HTTPS |
 | AUTH_COOKIE_SAME_SITE | lax | lax, strict или none |
 | AUTH_ALLOWED_ORIGINS | пусто | Точные HTTP(S) origins через запятую, например `http://localhost:5173`. Пустой список запрещает изменяющие запросы с проверкой Origin. |
@@ -229,3 +232,17 @@ S3 — 9000, консоль MinIO — 9001. Локальный Redis работ�
 
 После инициализации PostgreSQL меняйте пароль в самой БД и `.env` согласованно.
 `make db-shell` открывает psql в контейнере.
+
+### Интеграционные тесты и Auth/Accounts E2E
+
+Тесты с реальными PostgreSQL и Redis запускаются в одноразовых Docker-контейнерах
+и применяют миграции из `migrations`. HTTP E2E поднимает TLS-сервер через `httptest`,
+использует реальный роутер и сохраняет локальные OTP-письма в памяти теста.
+
+```bash
+SLOY_MIGRATION_TEST=1 SLOY_REDIS_TEST=1 go test -race -count=1 ./...
+make test-e2e
+SLOY_MIGRATION_TEST=1 SLOY_REDIS_TEST=1 SLOY_E2E_TEST=1 go test -race -count=1 \
+  -coverpkg=./internal/modules/auth/...,./internal/modules/accounts/... -coverprofile=coverage.out ./...
+go tool cover -func=coverage.out
+```

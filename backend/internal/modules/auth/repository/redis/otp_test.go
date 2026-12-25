@@ -1,8 +1,10 @@
 package redis
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
@@ -59,7 +61,11 @@ func TestRedisOTPIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	client := disposableRedis(t, ctx)
-	repo := NewRedisOTP(client)
+	ip := netip.MustParseAddr("192.0.2.1")
+	repo, err := NewRedisOTP(client, bytes.Repeat([]byte{4}, 32), usecase.VerificationRateLimits{
+		GlobalMax: 3000, GlobalWindow: time.Minute, IPMax: 3000, IPWindow: time.Minute, EmailMax: 3000, EmailWindow: time.Minute,
+	})
+	requireError(t, err, nil)
 	create := func(t *testing.T, purpose domain.OTPPurpose, ttl time.Duration) domain.OTPChallenge {
 		t.Helper()
 		now, err := client.Time(ctx).Result()
@@ -104,14 +110,14 @@ func TestRedisOTPIntegration(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		_, err = repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 2, nil)
+		_, err = repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 2, nil, ip)
 		requireError(t, err, domain.ErrOTPChallengeNotFound)
 	})
 	t.Run("attempts and TTL", func(t *testing.T) {
 		c := create(t, domain.OTPPurposeLogin, time.Minute)
 		before, err := client.PExpireTime(ctx, otpKey(c.ID)).Result()
 		requireError(t, err, nil)
-		_, err = repo.VerifyAndConsume(ctx, c.ID, "bad", 2, nil)
+		_, err = repo.VerifyAndConsume(ctx, c.ID, "bad", 2, nil, ip)
 		requireError(t, err, domain.ErrInvalidOTP)
 		stored, err := repo.GetByID(ctx, c.ID)
 		requireError(t, err, nil)
@@ -120,24 +126,24 @@ func TestRedisOTPIntegration(t *testing.T) {
 		if before != after || stored.Attempts != 1 {
 			t.Fatal("attempt count or expiry incorrect")
 		}
-		_, err = repo.VerifyAndConsume(ctx, c.ID, "bad", 2, nil)
+		_, err = repo.VerifyAndConsume(ctx, c.ID, "bad", 2, nil, ip)
 		requireError(t, err, domain.ErrOTPAttemptsExceeded)
-		_, err = repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 2, nil)
+		_, err = repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 2, nil, ip)
 		requireError(t, err, domain.ErrOTPAttemptsExceeded)
 	})
 	t.Run("purposes and bindings", func(t *testing.T) {
 		c := create(t, domain.OTPPurposeDelete, time.Minute)
-		_, err := repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, nil)
+		_, err := repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, nil, ip)
 		requireError(t, err, domain.ErrOTPPurposeMismatch)
 		for _, binding := range []usecase.OTPDeletionBinding{
 			{AuthVersion: c.AuthVersion, AccountID: uuid.New(), SessionID: *c.SessionID},
 			{AuthVersion: c.AuthVersion, AccountID: *c.AccountID, SessionID: uuid.New()},
 			{AuthVersion: c.AuthVersion - 1, AccountID: *c.AccountID, SessionID: *c.SessionID},
 		} {
-			_, err = repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, &binding)
+			_, err = repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, &binding, ip)
 			requireError(t, err, domain.ErrOTPBindingMismatch)
 		}
-		confirmed, err := repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, &usecase.OTPDeletionBinding{AuthVersion: c.AuthVersion, AccountID: *c.AccountID, SessionID: *c.SessionID})
+		confirmed, err := repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, &usecase.OTPDeletionBinding{AuthVersion: c.AuthVersion, AccountID: *c.AccountID, SessionID: *c.SessionID}, ip)
 		requireError(t, err, nil)
 		if confirmed.AuthVersion != c.AuthVersion || confirmed.ID != c.ID || confirmed.Attempts != 0 || *confirmed.AccountID != *c.AccountID || *confirmed.SessionID != *c.SessionID {
 			t.Fatal("incorrect confirmed binding")
@@ -147,12 +153,12 @@ func TestRedisOTPIntegration(t *testing.T) {
 	})
 	t.Run("public verify consumes versioned restore OTP", func(t *testing.T) {
 		c := create(t, domain.OTPPurposeRestore, time.Minute)
-		stored, err := repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, nil)
+		stored, err := repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, nil, ip)
 		requireError(t, err, nil)
 		if stored.AuthVersion != c.AuthVersion || stored.Purpose != c.Purpose || *stored.AccountID != *c.AccountID {
 			t.Fatal("wrong restore OTP binding")
 		}
-		_, err = repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, nil)
+		_, err = repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, nil, ip)
 		requireError(t, err, domain.ErrOTPChallengeNotFound)
 	})
 	t.Run("concurrent attempts and consumption", func(t *testing.T) {
@@ -165,7 +171,7 @@ func TestRedisOTPIntegration(t *testing.T) {
 			const workers = 12
 			start, results := make(chan struct{}), make(chan error, workers)
 			for range workers {
-				go func() { <-start; _, err := repo.VerifyAndConsume(ctx, c.ID, hash, 4, nil); results <- err }()
+				go func() { <-start; _, err := repo.VerifyAndConsume(ctx, c.ID, hash, 4, nil, ip); results <- err }()
 			}
 			close(start)
 			success := 0
@@ -197,7 +203,7 @@ func TestRedisOTPIntegration(t *testing.T) {
 	t.Run("Redis failures are not invalid OTP", func(t *testing.T) {
 		canceled, stop := context.WithCancel(ctx)
 		stop()
-		_, err := repo.VerifyAndConsume(canceled, uuid.New(), "fixture", 1, nil)
+		_, err := repo.VerifyAndConsume(canceled, uuid.New(), "fixture", 1, nil, ip)
 		requireError(t, err, context.Canceled)
 	})
 }

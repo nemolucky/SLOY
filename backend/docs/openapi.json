@@ -298,6 +298,32 @@
             "$ref": "#/components/headers/NoStore"
           }
         }
+      },
+      "VerificationRateLimited": {
+        "content": {
+          "application/json": {
+            "examples": {
+              "limited": {
+                "value": {
+                  "code": "rate_limit_exceeded",
+                  "message": "Too many requests"
+                }
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "Исчерпан общий или IP-бюджет проверки OTP. Ответ не зависит от существования challenge.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          },
+          "Retry-After": {
+            "$ref": "#/components/headers/RetryAfter"
+          }
+        }
       }
     },
     "schemas": {
@@ -442,6 +468,7 @@
               "account_forbidden",
               "account_state_conflict",
               "rate_limited",
+              "rate_limit_exceeded",
               "internal_error",
               "service_unavailable"
             ],
@@ -586,6 +613,9 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/VerificationRateLimited"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -1099,6 +1129,9 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/VerificationRateLimited"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"

@@ -2,6 +2,9 @@ package redis
 
 import _ "embed"
 
+//go:embed scripts/otp_budget.lua
+var otpBudgetScript string
+
 //go:embed scripts/create_otp.lua
 var createOTPScript string
 

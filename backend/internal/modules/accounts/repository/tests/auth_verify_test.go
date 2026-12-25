@@ -147,7 +147,11 @@ func TestAuthVerifyIntegration(t *testing.T) {
 	cookies, err := httpcookies.New(false, "lax")
 	must(t, err)
 	accountsService := accounts.New(accountsrepo.NewPostgres(pool))
-	otpRepo := authredis.NewRedisOTP(client)
+	verifyIP := netip.MustParseAddr("192.0.2.100")
+	otpRepo, err := authredis.NewRedisOTP(client, bytes.Repeat([]byte{4}, 32), auth.VerificationRateLimits{
+		GlobalMax: 1000, GlobalWindow: time.Minute, IPMax: 1000, IPWindow: time.Minute, EmailMax: 100, EmailWindow: time.Minute,
+	})
+	must(t, err)
 	sessions := authredis.NewRedisSessions(client)
 	secret := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
 	hasher, err := otp.NewHasher(secret(1))
@@ -159,7 +163,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 	tx := postgres.NewTxManager(pool)
 	newWithSessions := func(profiles auth.ProfileCreator, trans auth.TransactionManager, sessionRepo auth.SessionsRepository) *auth.UseCase {
 		return auth.New(accountsService, limiter, otpRepo, suppressOTPLog{}, func(int) (string, error) { return "012345", nil }, hasher.Hash,
-			auth.RegisterConfig{OTPLength: 6, OTPTTL: 5 * time.Minute, Limits: auth.OTPRateLimits{Cooldown: time.Minute, EmailPerHour: 5, IPMax: 50, IPWindow: time.Minute}},
+			auth.RegisterConfig{OTPLength: 6, OTPTTL: 5 * time.Minute, Limits: auth.OTPRateLimits{Cooldown: time.Minute, EmailPerHour: 5, GlobalMax: 300, GlobalWindow: time.Hour, IPMax: 50, IPWindow: time.Minute}},
 			auth.Verification{Accounts: accountsService, Deletion: accountsService, Restoration: accountsService, DeletionGracePeriod: 7 * 24 * time.Hour, Profiles: profiles, Transactions: trans, Tokens: manager, Sessions: sessionRepo, MaxAttempts: 5})
 	}
 	newUseCase := func(profiles auth.ProfileCreator, trans auth.TransactionManager) *auth.UseCase {
@@ -171,7 +175,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		now := time.Now()
 		must(t, otpRepo.Create(ctx, domain.OTPChallenge{ID: id, Email: email, Purpose: purpose, CodeHash: hasher.Hash(id, "012345"),
 			CreatedAt: now, ExpiresAt: now.Add(time.Minute)}, time.Minute))
-		return auth.VerifyInput{ChallengeID: id, Code: "012345"}
+		return auth.VerifyInput{IP: verifyIP, ChallengeID: id, Code: "012345"}
 	}
 	profiles := users.NewProfiles(usersrepo.NewPostgres(pool))
 	r := newUseCase(profiles, tx)
@@ -180,7 +184,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		input := auth.RegisterInput{Email: "verify@example.test", IP: netip.MustParseAddr("192.0.2.1")}
 		challenge, err := r.Register(ctx, input)
 		must(t, err)
-		registered, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: challenge.ChallengeID, Code: "012345"})
+		registered, err := r.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: challenge.ChallengeID, Code: "012345"})
 		must(t, err)
 		var firstName, lastName *string
 		must(t, pool.QueryRow(ctx, "SELECT first_name, last_name FROM users.users WHERE id=$1", registered.Account.ID).Scan(&firstName, &lastName))
@@ -203,7 +207,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		must(t, client.Del(ctx, "auth:cooldown:"+hex.EncodeToString(mac.Sum(nil))).Err())
 		challenge, loginErr := r.Login(ctx, input)
 		must(t, loginErr)
-		logged, loginErr := r.Verify(ctx, auth.VerifyInput{ChallengeID: challenge.ChallengeID, Code: "012345"})
+		logged, loginErr := r.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: challenge.ChallengeID, Code: "012345"})
 		must(t, loginErr)
 		if logged.Account.ID != registered.Account.ID {
 			t.Fatal("login changed account")
@@ -335,14 +339,14 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		input := auth.RegisterInput{Email: "logout@example.test", IP: netip.MustParseAddr("192.0.2.2")}
 		registration, err := r.Register(ctx, input)
 		must(t, err)
-		registered, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: registration.ChallengeID, Code: "012345"})
+		registered, err := r.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: registration.ChallengeID, Code: "012345"})
 		must(t, err)
 		mac := hmac.New(sha256.New, bytes.Repeat([]byte{4}, 32))
 		_, _ = mac.Write([]byte("auth:otp-rate-email\x00" + input.Email))
 		must(t, client.Del(ctx, "auth:cooldown:"+hex.EncodeToString(mac.Sum(nil))).Err())
 		challenge, err := r.Login(ctx, input)
 		must(t, err)
-		logged, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: challenge.ChallengeID, Code: "012345"})
+		logged, err := r.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: challenge.ChallengeID, Code: "012345"})
 		must(t, err)
 		loggedClaims, err := manager.ValidateRefreshToken(logged.RefreshToken, time.Now())
 		must(t, err)
@@ -535,7 +539,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			stored.SessionID == nil || *stored.SessionID != input.SessionID {
 			t.Fatal("incorrect delete OTP binding")
 		}
-		if _, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: inputChallengeID, Code: "012345"}); !errors.Is(err, domain.ErrInvalidOTP) {
+		if _, err := r.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: inputChallengeID, Code: "012345"}); !errors.Is(err, domain.ErrInvalidOTP) {
 			t.Fatalf("public Verify must reject delete OTP: %v", err)
 		}
 		_, err = otpRepo.GetByID(ctx, inputChallengeID)
@@ -625,7 +629,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			t.Helper()
 			ch, err := r.Register(ctx, auth.RegisterInput{Email: email, IP: ip})
 			must(t, err)
-			out, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: ch.ChallengeID, Code: "012345"})
+			out, err := r.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: ch.ChallengeID, Code: "012345"})
 			must(t, err)
 			mac := hmac.New(sha256.New, bytes.Repeat([]byte{4}, 32))
 			_, _ = mac.Write([]byte("auth:otp-rate-email\x00" + email))
@@ -640,7 +644,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		}
 		request := func(out *auth.VerifyOutput) auth.ConfirmDeleteInput {
 			t.Helper()
-			input := auth.ConfirmDeleteInput{AccountID: out.Account.ID, SessionID: sessionID(out), Code: "012345"}
+			input := auth.ConfirmDeleteInput{IP: verifyIP, AccountID: out.Account.ID, SessionID: sessionID(out), Code: "012345"}
 			ch, err := r.RequestDelete(ctx, auth.RequestDeleteInput{AccountID: input.AccountID, SessionID: input.SessionID, IP: ip})
 			must(t, err)
 			input.ChallengeID = ch.ChallengeID
@@ -659,7 +663,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 					_, _ = mac.Write([]byte("auth:otp-rate-email\x00" + email))
 					must(t, client.Del(ctx, "auth:cooldown:"+hex.EncodeToString(mac.Sum(nil))).Err())
 					if scenario == "login" {
-						current, err = r.Verify(ctx, auth.VerifyInput{ChallengeID: ch.ChallengeID, Code: "012345"})
+						current, err = r.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: ch.ChallengeID, Code: "012345"})
 						must(t, err)
 					} else {
 						input := request(current)
@@ -668,7 +672,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 							must(t, r.ConfirmDelete(ctx, input))
 							confirmed = true
 						}})
-						newSession, err := racing.Verify(ctx, auth.VerifyInput{ChallengeID: ch.ChallengeID, Code: "012345"})
+						newSession, err := racing.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: ch.ChallengeID, Code: "012345"})
 						if !confirmed || newSession != nil || !errors.Is(err, auth.ErrAccountUnavailable) {
 							t.Fatalf("concurrent Verify: %v", err)
 						}
@@ -761,7 +765,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 					must(t, client.Del(ctx, "auth:cooldown:"+hex.EncodeToString(mac.Sum(nil))).Err())
 					ch, err := r.Login(ctx, auth.LoginInput{Email: email, IP: ip})
 					must(t, err)
-					if _, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: ch.ChallengeID, Code: "012345"}); !errors.Is(err, domain.ErrInvalidOTP) {
+					if _, err := r.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: ch.ChallengeID, Code: "012345"}); !errors.Is(err, domain.ErrInvalidOTP) {
 						t.Fatalf("deleted account logged in: %v", err)
 					}
 				}
@@ -815,7 +819,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 				t.Fatal("incorrect account version transitions")
 			}
 		}})
-		raced, err := racing.Verify(ctx, auth.VerifyInput{ChallengeID: login.ChallengeID, Code: "012345"})
+		raced, err := racing.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: login.ChallengeID, Code: "012345"})
 		if raced != nil || !errors.Is(err, auth.ErrAccountUnavailable) {
 			t.Fatalf("concurrent restore returned a session: %v", err)
 		}
@@ -837,7 +841,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			t.Fatalf("old refresh accepted after restore: %v", err)
 		}
 
-		if _, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: stale.ID, Code: "012345"}); !errors.Is(err, domain.ErrInvalidOTP) {
+		if _, err := r.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: stale.ID, Code: "012345"}); !errors.Is(err, domain.ErrInvalidOTP) {
 			t.Fatalf("login OTP from the old version accepted: %v", err)
 		}
 
@@ -861,7 +865,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		}
 		register, err := r.Register(ctx, input)
 		must(t, err)
-		original, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: register.ChallengeID, Code: "012345"})
+		original, err := r.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: register.ChallengeID, Code: "012345"})
 		must(t, err)
 		claims, err := manager.ValidateRefreshToken(original.RefreshToken, time.Now())
 		must(t, err)
@@ -876,7 +880,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		clearCooldown()
 		remove, err := r.RequestDelete(ctx, auth.RequestDeleteInput{AccountID: claims.AccountID, SessionID: claims.SessionID, IP: ip})
 		must(t, err)
-		must(t, r.ConfirmDelete(ctx, auth.ConfirmDeleteInput{AccountID: claims.AccountID, SessionID: claims.SessionID, ChallengeID: remove.ChallengeID, Code: "012345"}))
+		must(t, r.ConfirmDelete(ctx, auth.ConfirmDeleteInput{IP: verifyIP, AccountID: claims.AccountID, SessionID: claims.SessionID, ChallengeID: remove.ChallengeID, Code: "012345"}))
 		clearCooldown()
 
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/accounts/restore", strings.NewReader(`{"email":"restore-flow@example.test"}`)).WithContext(ctx)
@@ -890,7 +894,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		}
 		var response httpdto.ChallengeResponse
 		must(t, json.Unmarshal(res.Body.Bytes(), &response))
-		restoreInput := auth.VerifyInput{ChallengeID: response.ChallengeID, Code: "012345"}
+		restoreInput := auth.VerifyInput{IP: verifyIP, ChallengeID: response.ChallengeID, Code: "012345"}
 		challenge, err := otpRepo.GetByID(ctx, restoreInput.ChallengeID)
 		must(t, err)
 		if challenge.AuthVersion != 2 || challenge.Purpose != domain.OTPPurposeRestore {
@@ -921,7 +925,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			case <-lateCreated:
 			case <-racingDone:
 			}
-			out, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: other.ID, Code: "012345"})
+			out, err := r.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: other.ID, Code: "012345"})
 			results <- result{out, err}
 		}()
 		first, second := <-results, <-results
@@ -962,7 +966,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			t.Fatalf("late old session refreshed: %v", err)
 		}
 		for _, id := range []uuid.UUID{restoreInput.ChallengeID, other.ID, login.ChallengeID} {
-			if _, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: id, Code: "012345"}); !errors.Is(err, domain.ErrInvalidOTP) {
+			if _, err := r.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: id, Code: "012345"}); !errors.Is(err, domain.ErrInvalidOTP) {
 				t.Fatalf("old OTP accepted: %v", err)
 			}
 		}
@@ -1095,7 +1099,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		}
 		replacement, err := r.Register(ctx, auth.RegisterInput{Email: email, IP: netip.MustParseAddr("192.0.2.120")})
 		must(t, err)
-		newAccount, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: replacement.ChallengeID, Code: "012345"})
+		newAccount, err := r.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: replacement.ChallengeID, Code: "012345"})
 		must(t, err)
 		if newAccount.Account.ID == id {
 			t.Fatal("registration reused old UUID")

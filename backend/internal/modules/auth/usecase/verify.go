@@ -19,7 +19,7 @@ func (r *UseCase) Verify(ctx context.Context, input VerifyInput) (*VerifyOutput,
 		return nil, ErrVerificationUnavailable
 	}
 	hash := r.hash(input.ChallengeID, input.Code)
-	challenge, err := r.challenges.VerifyAndConsume(ctx, input.ChallengeID, hash, v.MaxAttempts, nil)
+	challenge, err := r.challenges.VerifyAndConsume(ctx, input.ChallengeID, hash, v.MaxAttempts, nil, input.IP)
 	if invalidOTP(err) {
 		return nil, domain.ErrInvalidOTP
 	}

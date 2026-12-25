@@ -17,12 +17,13 @@ func (h *Handler) ConfirmDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input httpdto.OTPVerificationRequest
-	if !httprequest.DecodeJSON(w, r, &input) || !input.Valid() {
+	ip, err := httprequest.ClientIP(r)
+	if err != nil || !httprequest.DecodeJSON(w, r, &input) || !input.Valid() {
 		writeAccountOTPError(w, auth.ErrInvalidVerificationInput)
 		return
 	}
-	err := h.auth.ConfirmDelete(r.Context(), auth.ConfirmDeleteInput{
-		AccountID: principal.AccountID, SessionID: principal.SessionID, ChallengeID: input.ChallengeID, Code: input.Code,
+	err = h.auth.ConfirmDelete(r.Context(), auth.ConfirmDeleteInput{
+		IP: ip, AccountID: principal.AccountID, SessionID: principal.SessionID, ChallengeID: input.ChallengeID, Code: input.Code,
 	})
 	if err != nil {
 		writeAccountOTPError(w, err)
