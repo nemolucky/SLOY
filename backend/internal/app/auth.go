@@ -16,11 +16,13 @@ import (
 	authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/shared"
+	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
 	"github.com/nemolucky/SLOY/backend/pkg/mail"
 	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 )
 
 type authHTTP struct {
+	cookies       *httpcookies.Manager
 	usecase       *usecase.UseCase
 	authenticate  func(http.Handler) http.Handler
 	requireCSRF   func(http.Handler) http.Handler
@@ -34,6 +36,10 @@ func (a *authHTTP) register(r chi.Router) {
 }
 
 func newAuth(cfg config.AuthConfig, accountsCfg config.AccountsConfig, deps *shared.Shared, provider *mail.LogProvider, accountService *accounts.UseCase, profiles usecase.ProfileCreator) (*authHTTP, error) {
+	cookies, err := httpcookies.New(cfg.CookieSecure, cfg.CookieSameSite)
+	if err != nil {
+		return nil, err
+	}
 	hasher, err := otp.NewHasher(cfg.OTPSecret)
 	if err != nil {
 		return nil, err
@@ -61,10 +67,11 @@ func newAuth(cfg config.AuthConfig, accountsCfg config.AccountsConfig, deps *sha
 			Profiles: profiles,
 		})
 	return &authHTTP{
+		cookies:       cookies,
 		usecase:       authUseCase,
-		authenticate:  authhttp.Authenticate(authUseCase),
+		authenticate:  authhttp.Authenticate(authUseCase, cookies),
 		requireCSRF:   authhttp.RequireCSRF(authUseCase),
 		requireOrigin: authhttp.RequireOrigin(cfg.AllowedOrigins),
-		getCSRFToken:  authhttp.GetCSRFToken(authUseCase),
+		getCSRFToken:  authhttp.GetCSRFToken(authUseCase, cookies),
 	}, nil
 }

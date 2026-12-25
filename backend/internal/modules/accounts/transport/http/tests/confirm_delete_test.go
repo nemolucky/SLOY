@@ -12,6 +12,7 @@ import (
 	authdomain "github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/utils"
+	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
 )
 
 type confirmDeleteFunc func(context.Context, auth.ConfirmDeleteInput) error
@@ -21,6 +22,10 @@ func (f confirmDeleteFunc) ConfirmDelete(ctx context.Context, input auth.Confirm
 }
 
 func TestConfirmDelete(t *testing.T) {
+	cookies, err := httpcookies.New(true, "lax")
+	if err != nil {
+		t.Fatal(err)
+	}
 	id := uuid.New()
 	valid := `{"challenge_id":"` + id.String() + `","code":"012345"}`
 	for _, tc := range []struct {
@@ -51,12 +56,19 @@ func TestConfirmDelete(t *testing.T) {
 					t.Fatal("wrong confirmation input")
 				}
 				return tc.err
-			})).ServeHTTP(w, req)
+			}), cookies).ServeHTTP(w, req)
 			if w.Code != tc.want || called != tc.wantCalls || w.Header().Get("Cache-Control") != "no-store" {
 				t.Fatalf("unexpected HTTP %d (called=%t)", w.Code, called)
 			}
-			if w.Code == 204 && w.Body.Len() != 0 {
-				t.Fatal("204 must have no body")
+			cleared := w.Result().Cookies()
+			if w.Code == 204 {
+				if w.Body.Len() != 0 || len(cleared) != 2 || cleared[0].Name != httpcookies.AccessCookieName ||
+					cleared[1].Name != httpcookies.RefreshCookieName || cleared[1].Path != "/api/v1/auth" ||
+					cleared[0].MaxAge != -1 || cleared[1].MaxAge != -1 {
+					t.Fatal("204 must clear both cookies and have no body")
+				}
+			} else if len(cleared) != 0 {
+				t.Fatal("failed confirmation cleared cookies")
 			}
 		})
 	}

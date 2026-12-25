@@ -36,7 +36,7 @@ DTO на этом этапе — `components.schemas`; неиспользуем�
 | `GET /api/v1/auth/csrf` | `authCSRF` | Без тела | `200` CSRFResponse | Access **или** текущий Refresh; CSRF-заголовок не нужен |
 | `GET /api/v1/accounts/me` | `accountsMe` | Без тела | `200` AccountResponse | Access |
 | `POST /api/v1/accounts/me/delete` | `accountsRequestDelete` | Без тела | `202` ChallengeResponse | Access **и** CSRF; OTP отправляется на email аккаунта |
-| `DELETE /api/v1/accounts/me` | `accountsConfirmDelete` | OTPVerificationRequest | `204` | Access **и** CSRF; delete challenge того же аккаунта и сессии |
+| `DELETE /api/v1/accounts/me` | `accountsConfirmDelete` | OTPVerificationRequest | `204` + очистка двух cookies | Access **и** CSRF; delete challenge того же аккаунта и сессии |
 | `POST /api/v1/accounts/restore` | `accountsRestore` | EmailRequest | `202` ChallengeResponse | Публичный; завершение через auth/verify, назначение restore |
 
 Register/login/restore всегда возвращают одинаковый успешный статус и форму challenge, включая неподходящий сценарий:
@@ -58,8 +58,7 @@ GET csrf при отсутствующем/истёкшем access провер�
 
 Logout не является безусловным выходом без авторизации: недействительная сессия даёт `401`.
 Confirm delete возвращает `204` после подтверждённого soft delete. Ошибка последующего отзыва сессий
-логируется, а доступ остаётся запрещённым по данным PostgreSQL. Очистку access и refresh cookies необходимо
-подключить через общий cookie manager. До будущего восстановления нужно гарантировать отзыв старых сессий.
+логируется, а доступ остаётся запрещённым по данным PostgreSQL. ConfirmDelete очищает access и refresh cookies через общий Cookie Manager. До будущего восстановления нужно гарантировать отзыв старых сессий.
 
 ## DTO и валидация
 

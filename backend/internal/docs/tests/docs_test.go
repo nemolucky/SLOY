@@ -110,7 +110,7 @@ func TestOperationsSecurityAndResponses(t *testing.T) {
 		t.Run(tc.id, func(t *testing.T) {
 			op := paths[tc.path].(map[string]any)[tc.method].(map[string]any)
 			status := "planned"
-			if tc.id == "accountsRestore" {
+			if tc.id == "accountsRestore" || tc.id == "accountsConfirmDelete" {
 				status = "implemented"
 			}
 			if op["operationId"] != tc.id || ids[tc.id] || op["x-implementation-status"] != status {
@@ -146,7 +146,7 @@ func TestOperationsSecurityAndResponses(t *testing.T) {
 					}
 				}
 			}
-			if tc.id == "authVerify" || tc.id == "authRefresh" || tc.id == "authLogout" {
+			if tc.id == "authVerify" || tc.id == "authRefresh" || tc.id == "authLogout" || tc.id == "accountsConfirmDelete" {
 				if _, ok := success["headers"].(map[string]any)["Set-Cookie"]; !ok {
 					t.Fatal("missing cookie response")
 				}

@@ -44,10 +44,11 @@ func authAccountsPaths() object {
 	requestDelete["description"] = "Тело запроса отсутствует; email берётся из аккаунта. Challenge привязан к аккаунту и инициирующей сессии; применяются общие email/IP limits и cooldown."
 
 	confirmDelete := operation("Accounts", "accountsConfirmDelete", "Подтвердить soft delete аккаунта", accessCSRF,
-		responses("204", emptyResponse("Soft delete подтверждён PostgreSQL. Отзыв сессий выполняется после удаления; тела нет.", ""), "400", "401", "403", "409", "429", "500", "503"))
+		responses("204", emptyResponse("Soft delete подтверждён PostgreSQL. Отзыв сессий выполняется после удаления, обе cookies очищаются; тела нет.", "ClearedCookies"), "400", "401", "403", "409", "429", "500", "503"))
+	confirmDelete["x-implementation-status"] = "implemented"
 	confirmDelete["requestBody"] = jsonRequest("OTPVerificationRequest")
 	confirmDelete["responses"].(object)["400"] = ref("responses", "InvalidOTPOrRequest")
-	confirmDelete["description"] = "Принимается только delete challenge того же аккаунта и сессии. После подтверждённого soft delete сервер пытается отозвать все сессии; ошибка отзыва логируется и сохраняется ответ 204. Очистка cookies будет подключена через общий cookie manager."
+	confirmDelete["description"] = "Принимается только delete challenge того же аккаунта и сессии. После подтверждённого soft delete сервер пытается отозвать все сессии; ошибка отзыва логируется и сохраняется ответ 204. Обе cookies очищаются через общий cookie manager."
 
 	for _, op := range []object{register, login, restore, verify, refresh, logout, requestDelete, confirmDelete} {
 		op["parameters"] = []object{ref("parameters", "Origin")}

@@ -8,13 +8,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/utils"
+	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpresponse"
 )
 
-const (
-	CSRFHeader        = "X-CSRF-Token"
-	RefreshCookieName = "refresh_token"
-)
+const CSRFHeader = "X-CSRF-Token"
 
 type CSRFValidator interface {
 	ValidateCSRF(context.Context, uuid.UUID, uuid.UUID, domain.Secret) error
@@ -54,9 +52,15 @@ type CSRFTokenGetter interface {
 	GetCSRFToken(context.Context, domain.Secret, domain.Secret) (domain.Secret, error)
 }
 
-func GetCSRFToken(getter CSRFTokenGetter) http.HandlerFunc {
+func GetCSRFToken(getter CSRFTokenGetter, cookies *httpcookies.Manager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		csrfToken, err := getter.GetCSRFToken(r.Context(), cookieSecret(r, AccessCookieName), cookieSecret(r, RefreshCookieName))
+		access, accessErr := cookies.AccessToken(r)
+		refresh, refreshErr := cookies.RefreshToken(r)
+		if accessErr != nil || refreshErr != nil {
+			writeAuthError(w, http.StatusUnauthorized)
+			return
+		}
+		csrfToken, err := getter.GetCSRFToken(r.Context(), domain.Secret(access), domain.Secret(refresh))
 		if err != nil {
 			writeAuthError(w, authenticationStatus(err))
 			return
@@ -65,12 +69,4 @@ func GetCSRFToken(getter CSRFTokenGetter) http.HandlerFunc {
 			CSRFToken string `json:"csrf_token"`
 		}{CSRFToken: string(csrfToken)})
 	}
-}
-
-func cookieSecret(r *http.Request, name string) domain.Secret {
-	cookie, err := r.Cookie(name)
-	if err != nil {
-		return ""
-	}
-	return domain.Secret(cookie.Value)
 }

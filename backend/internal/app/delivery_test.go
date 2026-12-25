@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/nemolucky/SLOY/backend/internal/config"
 	authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
+	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
 )
 
 func TestDeliveryProbes(t *testing.T) {
@@ -60,8 +61,12 @@ func TestDeliveryRegistersModule(t *testing.T) {
 }
 
 func TestAccountsMeRouteRequiresAuthentication(t *testing.T) {
+	cookies, err := httpcookies.New(false, "lax")
+	if err != nil {
+		t.Fatal(err)
+	}
 	server := newDelivery(config.HTTPServerConfig{}, nil, accountsRoutes(nil, &authHTTP{
-		authenticate: authhttp.Authenticate(nil), requireCSRF: authhttp.RequireCSRF(nil), requireOrigin: authhttp.RequireOrigin(nil),
+		cookies: cookies, authenticate: authhttp.Authenticate(nil, cookies), requireCSRF: authhttp.RequireCSRF(nil), requireOrigin: authhttp.RequireOrigin(nil),
 	}))
 	res := httptest.NewRecorder()
 	server.Handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/api/v1/accounts/me", nil))

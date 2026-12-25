@@ -14,6 +14,7 @@ import (
 	httpapi "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/utils"
+	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
 )
 
 type authenticatorFunc func(context.Context, domain.Secret) (*domain.Principal, error)
@@ -33,6 +34,10 @@ func TestPrincipalContext(t *testing.T) {
 }
 
 func TestAuthenticateMiddleware(t *testing.T) {
+	cookies, err := httpcookies.New(false, "lax")
+	if err != nil {
+		t.Fatal(err)
+	}
 	principal := domain.Principal{AccountID: uuid.New(), SessionID: uuid.New(), Role: accounts.RoleCustomer}
 	for _, tc := range []struct {
 		name      string
@@ -64,11 +69,11 @@ func TestAuthenticateMiddleware(t *testing.T) {
 					return nil, tc.err
 				}
 				return &principal, nil
-			}))
+			}), cookies)
 			req := httptest.NewRequest(http.MethodGet, "/protected?access_token=ignored", nil)
 			req.Header.Set("Authorization", "Bearer ignored")
 			if tc.hasCookie {
-				req.AddCookie(&http.Cookie{Name: httpapi.AccessCookieName, Value: "fixture"})
+				req.AddCookie(&http.Cookie{Name: httpcookies.AccessCookieName, Value: "fixture"})
 			}
 			w := httptest.NewRecorder()
 			authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -135,4 +140,18 @@ func assertAuthResponse(t *testing.T, w *httptest.ResponseRecorder, status int, 
 	if w.Header().Get("Content-Type") != "application/json" || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("missing error response headers")
 	}
+}
+
+func TestAuthenticateRejectsDuplicateAccessCookie(t *testing.T) {
+	cookies, err := httpcookies.New(false, "lax")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/accounts/me", nil)
+	req.Header.Set("Cookie", "access_token=first; access_token=second")
+	w := httptest.NewRecorder()
+	httpapi.Authenticate(nil, cookies)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("duplicate cookie reached handler")
+	})).ServeHTTP(w, req)
+	assertAuthResponse(t, w, http.StatusUnauthorized, "unauthorized")
 }

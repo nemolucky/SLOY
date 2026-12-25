@@ -80,10 +80,21 @@ Access дополнительно содержит `role`, Refresh — случ�
 `AUTH_JWT_ISSUER` и `AUTH_JWT_AUDIENCE`. Даты JWT задаются целыми секундами и проверяются без clock skew. При наличии проверяется `nbf`.
 В Redis планируется хранить SHA-256 полного подписанного refresh в нижнем hex.
 
-Оба JWT передаются в HttpOnly cookies, `SameSite=Lax`, `Secure=true` в production.
-Имена и область cookies зафиксированы [REST-контрактом](auth-accounts-api.md#cookies-и-openapi-security):
-`access_token` с Path=/api/v1, `refresh_token` с Path=/api/v1/auth, без Domain. При logout cookies удаляются с теми же Path/Domain.
-JWT и секреты подписи не пишутся в логи.
+JWT передаются только в двух отдельных `Set-Cookie` заголовках. JSON может содержать CSRF-токен,
+а access и refresh JWT в JSON не возвращаются. `access_token` имеет `Path=/api/v1`,
+`refresh_token` — `Path=/api/v1/auth`. Оба используют `HttpOnly` и host-only область (атрибут `Domain` отсутствует).
+Браузер посылает refresh cookie только на маршруты Auth.
+
+`AUTH_COOKIE_SECURE=true` обязателен в production. В development по умолчанию `Secure=false` для локального HTTP.
+`AUTH_COOKIE_SAME_SITE` допускает `lax` (по умолчанию), `strict` и `none`. Для `none` обязателен `Secure=true`
+в любом окружении. SameSite дополняет проверку `X-CSRF-Token`; CSRF-токен не записывается в cookie.
+
+Общий Cookie Manager получает токены и их фактические сроки действия от вызывающего кода.
+`Expires` и `Max-Age` округляются вниз до целых секунд. Если хотя бы одному JWT осталось меньше секунды,
+пара cookies не устанавливается. При очистке используются пустые значения, `Max-Age=0` в HTTP и `Expires` в прошлом.
+Имена, пути и остальные атрибуты сохраняются, поэтому ответ ConfirmDelete с пути Accounts очищает и refresh cookie.
+Authenticate и GET CSRF читают JWT только из cookies. Дубли одного читаемого имени отклоняются.
+HTTP handlers, которые будут выдавать JWT, используют `SetTokens` с датами истечения уже выпущенных JWT.
 
 У аккаунта может быть несколько независимых сессий. Каждая содержит идентификатор аккаунта,
 хеш SHA-256 текущего refresh-токена, CSRF-токен и срок действия. Открытый refresh в Redis не хранится.
@@ -162,7 +173,7 @@ Verify для restore повторно проверяет email, статус, �
 Запоздавший отзыв сохраняет сессии новых версий. Даже если старая сессия появилась после отзыва, проверка версии
 отклонит её после восстановления. Если Redis не подтвердил отзыв, аккаунт остаётся удалённым.
 При ошибке выпуска сессии после успешного Restore аккаунт остаётся активным, пользователь может войти через Login.
-Операции PostgreSQL и Redis выполняются отдельно. Очистку cookies в ConfirmDelete нужно подключить через общий cookie manager.
+Операции PostgreSQL и Redis выполняются отдельно. ConfirmDelete очищает обе JWT cookies после подтверждённого soft delete.
 
 Текущий Compose использует один Redis без постоянного тома. Перед production нужно определить персистентность и поведение
 при потере rate limits; multi-key операции с указанными именами ключей не обещают совместимости с Redis Cluster.

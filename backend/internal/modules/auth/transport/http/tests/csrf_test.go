@@ -12,6 +12,7 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	httpapi "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/utils"
+	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
 )
 
 type csrfValidatorFunc func(context.Context, uuid.UUID, uuid.UUID, domain.Secret) error
@@ -125,6 +126,10 @@ func (f csrfTokenGetterFunc) GetCSRFToken(ctx context.Context, a, r domain.Secre
 }
 
 func TestGetCSRFToken(t *testing.T) {
+	cookies, err := httpcookies.New(false, "lax")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		err    error
 		status int
@@ -133,19 +138,34 @@ func TestGetCSRFToken(t *testing.T) {
 	} {
 		req := httptest.NewRequest("GET", "/api/v1/auth/csrf", nil)
 		req.Header.Set("Origin", "https://evil.example")
-		req.AddCookie(&http.Cookie{Name: httpapi.AccessCookieName, Value: "access"})
-		req.AddCookie(&http.Cookie{Name: httpapi.RefreshCookieName, Value: "refresh"})
+		req.AddCookie(&http.Cookie{Name: httpcookies.AccessCookieName, Value: "access"})
+		req.AddCookie(&http.Cookie{Name: httpcookies.RefreshCookieName, Value: "refresh"})
 		w := httptest.NewRecorder()
 		httpapi.GetCSRFToken(csrfTokenGetterFunc(func(_ context.Context, a, r domain.Secret) (domain.Secret, error) {
 			if a != "access" || r != "refresh" {
 				t.Fatal("cookies not forwarded")
 			}
 			return "fixture", tc.err
-		})).ServeHTTP(w, req)
+		}), cookies).ServeHTTP(w, req)
 		if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" ||
 			w.Header().Get("Access-Control-Allow-Origin") != "" || w.Header().Get("Set-Cookie") != "" ||
 			(w.Body.String() == "{\"csrf_token\":\"fixture\"}\n") != (tc.err == nil) {
 			t.Fatalf("unexpected response for status %d", tc.status)
 		}
+	}
+}
+
+func TestGetCSRFTokenRejectsAmbiguousCookies(t *testing.T) {
+	cookies, err := httpcookies.New(false, "lax")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{httpcookies.AccessCookieName, httpcookies.RefreshCookieName} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/csrf", nil)
+		req.Header.Add("Cookie", name+"=first")
+		req.Header.Add("Cookie", name+"=second")
+		w := httptest.NewRecorder()
+		httpapi.GetCSRFToken(nil, cookies).ServeHTTP(w, req)
+		assertAuthResponse(t, w, http.StatusUnauthorized, "unauthorized")
 	}
 }

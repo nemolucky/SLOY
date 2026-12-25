@@ -10,24 +10,23 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/utils"
+	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpresponse"
 )
-
-const AccessCookieName = "access_token"
 
 type Authenticator interface {
 	Authenticate(context.Context, domain.Secret) (*domain.Principal, error)
 }
 
-func Authenticate(authenticator Authenticator) func(http.Handler) http.Handler {
+func Authenticate(authenticator Authenticator, cookies *httpcookies.Manager) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			cookie, err := r.Cookie(AccessCookieName)
-			if err != nil || cookie.Value == "" {
+			token, err := cookies.AccessToken(r)
+			if err != nil || token == "" {
 				writeAuthError(w, http.StatusUnauthorized)
 				return
 			}
-			principal, err := authenticator.Authenticate(r.Context(), domain.Secret(cookie.Value))
+			principal, err := authenticator.Authenticate(r.Context(), domain.Secret(token))
 			if err != nil {
 				writeAuthError(w, authenticationStatus(err))
 				return

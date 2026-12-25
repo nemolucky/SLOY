@@ -36,6 +36,7 @@ import (
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
 	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
 	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 	"github.com/redis/go-redis/v9"
 )
@@ -141,6 +142,8 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	cookies, err := httpcookies.New(false, "lax")
+	must(t, err)
 	accountsService := accounts.New(accountsrepo.NewPostgres(pool))
 	otpRepo := authredis.NewRedisOTP(client)
 	sessions := authredis.NewRedisSessions(client)
@@ -340,10 +343,10 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		must(t, err)
 		loggedClaims, err := manager.ValidateRefreshToken(logged.RefreshToken, time.Now())
 		must(t, err)
-		me := authhttp.Authenticate(r)(authhttp.RequireRole(accountdomain.RoleCustomer, accountdomain.RoleAdmin)(accountshttp.Me(accountsService)))
+		me := authhttp.Authenticate(r, cookies)(authhttp.RequireRole(accountdomain.RoleCustomer, accountdomain.RoleAdmin)(accountshttp.Me(accountsService)))
 		getMe := func(access domain.Secret) *httptest.ResponseRecorder {
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/accounts/me", nil).WithContext(ctx)
-			req.AddCookie(&http.Cookie{Name: authhttp.AccessCookieName, Value: string(access)})
+			req.AddCookie(&http.Cookie{Name: httpcookies.AccessCookieName, Value: string(access)})
 			res := httptest.NewRecorder()
 			me.ServeHTTP(res, req)
 			return res
@@ -494,14 +497,14 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		}
 		var inputChallengeID uuid.UUID
 		const origin = "https://app.example.test"
-		handler := authhttp.RequireOrigin([]string{origin})(authhttp.Authenticate(r)(authhttp.RequireCSRF(r)(accountshttp.RequestDelete(r))))
+		handler := authhttp.RequireOrigin([]string{origin})(authhttp.Authenticate(r, cookies)(authhttp.RequireCSRF(r)(accountshttp.RequestDelete(r))))
 		for _, attempt := range []struct {
 			origin, csrf bool
 			want         int
 		}{{false, true, 403}, {true, false, 403}, {true, true, 202}} {
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/accounts/me/delete", nil).WithContext(ctx)
 			req.RemoteAddr = "192.0.2.42:1234"
-			req.AddCookie(&http.Cookie{Name: authhttp.AccessCookieName, Value: string(output.AccessToken)})
+			req.AddCookie(&http.Cookie{Name: httpcookies.AccessCookieName, Value: string(output.AccessToken)})
 			if attempt.origin {
 				req.Header.Set("Origin", origin)
 			}
@@ -706,12 +709,12 @@ func TestAuthVerifyIntegration(t *testing.T) {
 					input := request(current)
 					payload := strings.NewReader(`{"challenge_id":"` + input.ChallengeID.String() + `","code":"012345"}`)
 					req := httptest.NewRequest(http.MethodDelete, "/api/v1/accounts/me", payload).WithContext(ctx)
-					req.AddCookie(&http.Cookie{Name: authhttp.AccessCookieName, Value: string(current.AccessToken)})
+					req.AddCookie(&http.Cookie{Name: httpcookies.AccessCookieName, Value: string(current.AccessToken)})
 					req.Header.Set("Origin", "https://app.example.test")
 					req.Header.Set("Content-Type", "application/json")
 					req.Header.Set(authhttp.CSRFHeader, string(current.CSRFToken))
 					res := httptest.NewRecorder()
-					authhttp.RequireOrigin([]string{"https://app.example.test"})(authhttp.Authenticate(r)(authhttp.RequireCSRF(r)(accountshttp.ConfirmDelete(r)))).ServeHTTP(res, req)
+					authhttp.RequireOrigin([]string{"https://app.example.test"})(authhttp.Authenticate(r, cookies)(authhttp.RequireCSRF(r)(accountshttp.ConfirmDelete(r, cookies)))).ServeHTTP(res, req)
 					if res.Code != http.StatusNoContent || res.Body.Len() != 0 {
 						t.Fatalf("DELETE: HTTP %d", res.Code)
 					}

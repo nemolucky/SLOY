@@ -1,6 +1,6 @@
 package docs
 
-import authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
+import "github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
 
 func authAccountsSchemas() object {
 	challengeExample := object{
@@ -79,8 +79,8 @@ func authAccountsComponents() object {
 	return object{
 		"schemas": authAccountsSchemas(),
 		"securitySchemes": object{
-			"AccessCookie":  object{"type": "apiKey", "in": "cookie", "name": authhttp.AccessCookieName, "description": "Access JWT: HttpOnly; Secure в production; SameSite=Lax; Path=/api/v1; Max-Age из AUTH_ACCESS_TTL (по умолчанию 900). Проверяются серверная сессия и аккаунт."},
-			"RefreshCookie": object{"type": "apiKey", "in": "cookie", "name": "refresh_token", "description": "Refresh JWT: HttpOnly; Secure в production; SameSite=Lax; Path=/api/v1/auth; Max-Age из AUTH_REFRESH_TTL (по умолчанию 2592000). Для refresh/CSRF/logout проверяется текущий хеш."},
+			"AccessCookie":  object{"type": "apiKey", "in": "cookie", "name": httpcookies.AccessCookieName, "description": "Access JWT: HttpOnly; Secure в production; SameSite по AUTH_COOKIE_SAME_SITE; Path=/api/v1; Expires и Max-Age по фактическому JWT exp. Проверяются серверная сессия и аккаунт."},
+			"RefreshCookie": object{"type": "apiKey", "in": "cookie", "name": httpcookies.RefreshCookieName, "description": "Refresh JWT: HttpOnly; Secure в production; SameSite по AUTH_COOKIE_SAME_SITE; Path=/api/v1/auth; Expires и Max-Age по фактическому JWT exp. Для refresh/CSRF/logout проверяется текущий хеш."},
 			"CSRFToken":     object{"type": "apiKey", "in": "header", "name": "X-CSRF-Token", "description": "Synchronizer token той же серверной сессии, полученный в verify или GET /api/v1/auth/csrf. JWT не передаётся в этом заголовке."},
 		},
 		"parameters": object{
@@ -90,19 +90,19 @@ func authAccountsComponents() object {
 			"NoStore":    object{"description": "Обязателен на всех ответах Auth/Accounts, включая ошибки и 204.", "schema": object{"type": "string", "enum": []string{"no-store"}}, "example": "no-store"},
 			"RetryAfter": object{"description": "Обязателен при 429. Целое положительное число секунд до следующей допустимой попытки: максимум задержек сработавших лимитов/cooldown, округлённый вверх.", "schema": object{"type": "string", "pattern": "^[1-9][0-9]*$"}, "example": "60"},
 			"TokenCookies": object{
-				"description": "Два отдельных заголовка Set-Cookie, не одна строка через запятую. Примеры показаны для production; срок берётся из конфигурации, Domain отсутствует (host-only). Каждый пример ниже — отдельное значение заголовка.",
+				"description": "Два отдельных заголовка Set-Cookie, не одна строка через запятую. Примеры показаны для production; срок ограничен фактическим JWT exp, Domain отсутствует (host-only). Каждый пример ниже — отдельное значение заголовка.",
 				"schema":      object{"type": "string"},
 				"examples": object{
-					"access":  object{"value": authhttp.AccessCookieName + "=ACCESS_JWT; Path=/api/v1; Max-Age=900; HttpOnly; Secure; SameSite=Lax"},
-					"refresh": object{"value": "refresh_token=REFRESH_JWT; Path=/api/v1/auth; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax"},
+					"access":  object{"value": httpcookies.AccessCookieName + "=ACCESS_JWT; Path=/api/v1; Expires=Fri, 25 Dec 2026 12:15:00 GMT; Max-Age=900; HttpOnly; Secure; SameSite=Lax"},
+					"refresh": object{"value": httpcookies.RefreshCookieName + "=REFRESH_JWT; Path=/api/v1/auth; Expires=Sun, 24 Jan 2027 12:00:00 GMT; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax"},
 				},
 			},
 			"ClearedCookies": object{
-				"description": "Два отдельных Set-Cookie с пустыми значениями и Max-Age=0, теми же Path/Domain и атрибутами. Примеры для production.",
+				"description": "Два отдельных Set-Cookie с пустыми значениями и Max-Age=0, Expires в прошлом и теми же Path/Domain и атрибутами. Примеры для production.",
 				"schema":      object{"type": "string"},
 				"examples": object{
-					"access":  object{"value": authhttp.AccessCookieName + "=; Path=/api/v1; Max-Age=0; HttpOnly; Secure; SameSite=Lax"},
-					"refresh": object{"value": "refresh_token=; Path=/api/v1/auth; Max-Age=0; HttpOnly; Secure; SameSite=Lax"},
+					"access":  object{"value": httpcookies.AccessCookieName + "=; Path=/api/v1; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; HttpOnly; Secure; SameSite=Lax"},
+					"refresh": object{"value": httpcookies.RefreshCookieName + "=; Path=/api/v1/auth; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; HttpOnly; Secure; SameSite=Lax"},
 				},
 			},
 		},

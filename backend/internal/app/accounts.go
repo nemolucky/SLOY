@@ -16,7 +16,7 @@ func accountsRoutes(reader accountshttp.MeReader, auth *authHTTP) moduleRoutes {
 			r.With(auth.requireOrigin, authhttp.RequireJSON).Post("/restore", accountshttp.RequestRestore(auth.usecase))
 			protected := r.With(auth.requireOrigin, auth.authenticate, auth.requireCSRF)
 			protected.Post("/me/delete", accountshttp.RequestDelete(auth.usecase))
-			protected.Delete("/me", accountshttp.ConfirmDelete(auth.usecase))
+			protected.Delete("/me", accountshttp.ConfirmDelete(auth.usecase, auth.cookies))
 		},
 	}
 }
