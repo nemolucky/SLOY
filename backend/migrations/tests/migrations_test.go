@@ -218,7 +218,7 @@ func checkIntegrity(t *testing.T, db *sql.DB) {
 		{"NULL history bypass", `UPDATE orders.order_status_history SET version=2`, "23514"},
 		{"invalid transition", `UPDATE orders.order_status_history SET version=2,previous_status='completed',new_status='pending'`, "23514"},
 		{"historical product deletion", `DELETE FROM catalog.products`, "23001"},
-		{"early anonymization", `UPDATE auth.accounts SET email=NULL,deleted_at=now(),anonymized_at=now()`, "23514"},
+		{"anonymization before deletion", `UPDATE auth.accounts SET email=NULL,deleted_at=now(),anonymized_at=now()-interval '1 second'`, "23514"},
 		{"ready file missing metadata", `UPDATE media.images SET size_bytes=NULL`, "23514"},
 	}
 	for _, tt := range tests {

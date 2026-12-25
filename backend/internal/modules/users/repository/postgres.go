@@ -27,3 +27,14 @@ func (r *Postgres) CreateProfile(ctx context.Context, accountID uuid.UUID) error
 	}
 	return nil
 }
+
+func (r *Postgres) DeleteProfile(ctx context.Context, accountID uuid.UUID) error {
+	db, err := postgres.Executor(ctx, r.pool)
+	if err != nil {
+		return err
+	}
+	if _, err := db.Exec(ctx, "DELETE FROM users.users WHERE id = $1", accountID); err != nil {
+		return fmt.Errorf("users: delete profile: %w", err)
+	}
+	return nil
+}

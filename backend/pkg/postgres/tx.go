@@ -19,6 +19,9 @@ type DBTX interface {
 
 var ErrTxPoolMismatch = errors.New("postgres: transaction belongs to a different pool")
 
+var ErrTransactionRequired = errors.New("postgres: transaction required")
+var ErrNestedTransaction = errors.New("postgres: outermost transaction required")
+
 type txKey struct{}
 
 type transaction struct {
@@ -46,15 +49,24 @@ func Executor(ctx context.Context, pool *pgxpool.Pool) (DBTX, error) {
 }
 
 type TxManager struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	rootOnly bool
 }
 
 func NewTxManager(pool *pgxpool.Pool) *TxManager {
 	return &TxManager{pool: pool}
 }
 
+// NewRootTxManager owns the commit boundary for operations with post-commit work.
+func NewRootTxManager(pool *pgxpool.Pool) *TxManager {
+	return &TxManager{pool: pool, rootOnly: true}
+}
+
 func (m *TxManager) WithTx(ctx context.Context, fn func(context.Context) error) (err error) {
 	if _, ok := extractTx(ctx); ok {
+		if m.rootOnly {
+			return ErrNestedTransaction
+		}
 		if _, err := Executor(ctx, m.pool); err != nil {
 			return err
 		}

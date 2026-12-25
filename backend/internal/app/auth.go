@@ -15,8 +15,6 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/token"
 	authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
-	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
-	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/shared"
 	"github.com/nemolucky/SLOY/backend/pkg/mail"
 	"github.com/nemolucky/SLOY/backend/pkg/postgres"
@@ -35,7 +33,7 @@ func (a *authHTTP) register(r chi.Router) {
 	r.Get("/csrf", a.getCSRFToken)
 }
 
-func newAuth(cfg config.AuthConfig, accountsCfg config.AccountsConfig, deps *shared.Shared, provider *mail.LogProvider, accountService *accounts.UseCase) (*authHTTP, error) {
+func newAuth(cfg config.AuthConfig, accountsCfg config.AccountsConfig, deps *shared.Shared, provider *mail.LogProvider, accountService *accounts.UseCase, profiles usecase.ProfileCreator) (*authHTTP, error) {
 	hasher, err := otp.NewHasher(cfg.OTPSecret)
 	if err != nil {
 		return nil, err
@@ -60,7 +58,7 @@ func newAuth(cfg config.AuthConfig, accountsCfg config.AccountsConfig, deps *sha
 		}, usecase.Verification{
 			Accounts: accountService, Deletion: accountService, Restoration: accountService, DeletionGracePeriod: accountsCfg.DeletionGracePeriod, Transactions: postgres.NewTxManager(deps.Postgres), Tokens: manager,
 			Sessions: authredis.NewRedisSessions(deps.Redis), MaxAttempts: cfg.OTPMaxAttempts,
-			Profiles: users.NewProfiles(usersrepo.NewPostgres(deps.Postgres)),
+			Profiles: profiles,
 		})
 	return &authHTTP{
 		usecase:       authUseCase,

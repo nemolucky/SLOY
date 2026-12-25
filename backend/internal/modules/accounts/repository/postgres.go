@@ -25,6 +25,9 @@ var createAccountSQL string
 //go:embed sql/get_by_id.sql
 var getAccountByIDSQL string
 
+//go:embed sql/get_for_update.sql
+var getAccountForUpdateSQL string
+
 //go:embed sql/get_by_email.sql
 var getAccountByEmailSQL string
 
@@ -111,7 +114,19 @@ func (r *Postgres) Restore(ctx context.Context, id uuid.UUID, now, cutoff time.T
 		restoreAccountSQL, now, cutoff, authVersion)
 }
 
-func (r *Postgres) ListPendingAnonymization(ctx context.Context, cutoff time.Time, limit int) ([]domain.Account, error) {
+func (r *Postgres) GetForUpdate(ctx context.Context, id uuid.UUID) (*domain.Account, error) {
+	db, err := postgres.Executor(ctx, r.pool)
+	if err != nil {
+		return nil, err
+	}
+	if db == r.pool {
+		return nil, postgres.ErrTransactionRequired
+	}
+	account, err := scanAccount(db.QueryRow(ctx, getAccountForUpdateSQL, id))
+	return accountResult("get for update", account, err)
+}
+
+func (r *Postgres) ListPendingAnonymization(ctx context.Context, cutoff time.Time, limit int, after *usecase.AnonymizationCandidate) ([]usecase.AnonymizationCandidate, error) {
 	db, err := postgres.Executor(ctx, r.pool)
 	if err != nil {
 		return nil, err
@@ -119,19 +134,24 @@ func (r *Postgres) ListPendingAnonymization(ctx context.Context, cutoff time.Tim
 	if limit <= 0 {
 		return nil, fmt.Errorf("accounts: batch limit must be positive")
 	}
-	rows, err := db.Query(ctx, listPendingAnonymizationSQL, cutoff, limit)
+	var afterTime *time.Time
+	var afterID uuid.UUID
+	if after != nil {
+		afterTime, afterID = &after.DeletedAt, after.ID
+	}
+	rows, err := db.Query(ctx, listPendingAnonymizationSQL, cutoff, limit, afterTime, afterID)
 	if err != nil {
 		return nil, fmt.Errorf("accounts: list pending anonymization: %w", err)
 	}
-	accounts, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Account, error) {
-		var account domain.Account
-		err := scanAccountFields(row, &account)
-		return account, err
+	candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (usecase.AnonymizationCandidate, error) {
+		var candidate usecase.AnonymizationCandidate
+		err := row.Scan(&candidate.ID, &candidate.DeletedAt)
+		return candidate, err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("accounts: list pending anonymization: %w", err)
 	}
-	return accounts, nil
+	return candidates, nil
 }
 
 func (r *Postgres) Anonymize(ctx context.Context, id uuid.UUID, now, cutoff time.Time) (*domain.Account, error) {

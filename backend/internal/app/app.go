@@ -9,8 +9,12 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/config"
 	accountsrepo "github.com/nemolucky/SLOY/backend/internal/modules/accounts/repository"
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/modules/accounts/worker"
+	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
+	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/shared"
 	"github.com/nemolucky/SLOY/backend/pkg/logger"
+	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 )
 
 func Run(ctx context.Context) error {
@@ -45,10 +49,16 @@ func Run(ctx context.Context) error {
 	}()
 
 	accountService := accounts.New(accountsrepo.NewPostgres(deps.Postgres))
-	auth, err := newAuth(cfg.Auth, cfg.Accounts, deps, provider, accountService)
+	profiles := users.NewProfiles(usersrepo.NewPostgres(deps.Postgres))
+	auth, err := newAuth(cfg.Auth, cfg.Accounts, deps, provider, accountService, profiles)
 	if err != nil {
 		return err
 	}
+
+	anonymizer := accountService.NewAnonymizer(postgres.NewRootTxManager(deps.Postgres), profiles, auth.usecase, cfg.Accounts.DeletionGracePeriod)
+	anonymization := worker.NewAnonymization(anonymizer, log, cfg.Accounts.AnonymizationInterval, cfg.Accounts.AnonymizationBatchSize)
+	stopAnonymization := startAnonymization(ctx, cfg.Accounts.AnonymizationEnabled, anonymization.Run, log)
+	defer stopAnonymization()
 
 	server := newDelivery(cfg.Server, deps.Postgres.Ping,
 		moduleRoutes{path: "/api/v1/auth", register: auth.register},

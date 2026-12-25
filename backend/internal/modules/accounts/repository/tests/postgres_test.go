@@ -194,7 +194,7 @@ func TestPostgresRepository(t *testing.T) {
 		must(t, err)
 		_, err = repo.SoftDelete(ctx, recent.ID, now.Add(time.Second), 1)
 		must(t, err)
-		batch, err := repo.ListPendingAnonymization(ctx, now, 1)
+		batch, err := repo.ListPendingAnonymization(ctx, now, 1, nil)
 		must(t, err)
 		if len(batch) != 1 || batch[0].ID != a.ID {
 			t.Fatal("unexpected batch order or size")
@@ -215,7 +215,7 @@ func TestPostgresRepository(t *testing.T) {
 		if !stored.IsAnonymized() || stored.Email != nil {
 			t.Fatal("anonymized account was hidden or changed")
 		}
-		batch, err = repo.ListPendingAnonymization(ctx, now, 10)
+		batch, err = repo.ListPendingAnonymization(ctx, now, 10, nil)
 		must(t, err)
 		if len(batch) != 1 || batch[0].ID != b.ID {
 			t.Fatal("batch should contain only the remaining eligible account")

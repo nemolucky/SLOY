@@ -91,9 +91,25 @@ func TestAuthAllowedOrigins(t *testing.T) {
 	}
 }
 
+func TestAnonymizationConfig(t *testing.T) {
+	defaults, err := parseAuthTestConfig(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !defaults.Accounts.AnonymizationEnabled || defaults.Accounts.AnonymizationInterval != time.Hour ||
+		defaults.Accounts.AnonymizationBatchSize != 100 {
+		t.Fatal("incorrect anonymization defaults")
+	}
+	disabled, err := parseAuthTestConfig(map[string]string{"ACCOUNTS_ANONYMIZATION_ENABLED": "false"})
+	if err != nil || disabled.Accounts.AnonymizationEnabled {
+		t.Fatalf("cannot disable anonymization: %v", err)
+	}
+}
+
 func TestAuthAccountsInvalidValues(t *testing.T) {
 	cases := []struct{ key, value string }{
 		{"APP_ENV", "prodution"},
+		{"ACCOUNTS_ANONYMIZATION_INTERVAL", "0s"}, {"ACCOUNTS_ANONYMIZATION_BATCH_SIZE", "0"},
 		{"AUTH_ALLOWED_ORIGINS", "*"}, {"AUTH_ALLOWED_ORIGINS", "https://*.example.test"},
 		{"AUTH_ALLOWED_ORIGINS", "null"}, {"AUTH_ALLOWED_ORIGINS", "https://example.test/"},
 		{"AUTH_ALLOWED_ORIGINS", "https://example.test:65536"}, {"AUTH_ALLOWED_ORIGINS", "https://user@example.test"},

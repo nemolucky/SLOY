@@ -8,4 +8,5 @@ import (
 
 type ProfileRepository interface {
 	CreateProfile(context.Context, uuid.UUID) error
+	DeleteProfile(context.Context, uuid.UUID) error
 }

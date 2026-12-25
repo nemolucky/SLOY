@@ -121,6 +121,9 @@ Compose передаёт эти настройки через существую
 | AUTH_COOKIE_SAME_SITE | lax | lax, strict или none |
 | AUTH_ALLOWED_ORIGINS | пусто | Точные HTTP(S) origins через запятую, например `http://localhost:5173`. Пустой список запрещает изменяющие запросы с проверкой Origin. |
 | ACCOUNTS_DELETION_GRACE_PERIOD | 168h | Положительный срок отсрочки удаления |
+| ACCOUNTS_ANONYMIZATION_ENABLED | true | Запускает фоновую анонимизацию |
+| ACCOUNTS_ANONYMIZATION_INTERVAL | 1h | Интервал обработки пакетов |
+| ACCOUNTS_ANONYMIZATION_BATCH_SIZE | 100 | Максимум кандидатов за итерацию |
 | MAIL_PROVIDER | log | Имя будущего почтового провайдера |
 
 Для Register настройте оба параметра IP-лимита. Пустая пара сохраняет запуск сервера,

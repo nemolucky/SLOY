@@ -9,12 +9,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +27,7 @@ import (
 	accountsrepo "github.com/nemolucky/SLOY/backend/internal/modules/accounts/repository"
 	accountshttp "github.com/nemolucky/SLOY/backend/internal/modules/accounts/transport/http"
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/modules/accounts/worker"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/otp"
 	authredis "github.com/nemolucky/SLOY/backend/internal/modules/auth/repository/redis"
@@ -97,6 +101,30 @@ func (s restoreRaceSessions) RevokeAll(ctx context.Context, id uuid.UUID, throug
 	}
 	s.afterCreate()
 	return nil
+}
+
+type synchronizedAnonymization struct {
+	*accounts.Anonymizer
+	listed  *sync.WaitGroup
+	results chan anonymizationResult
+}
+
+type anonymizationResult struct {
+	changed bool
+	err     error
+}
+
+func (s synchronizedAnonymization) ListPending(ctx context.Context, now time.Time, limit int, after *accounts.AnonymizationCandidate) ([]accounts.AnonymizationCandidate, error) {
+	out, err := s.Anonymizer.ListPending(ctx, now, limit, after)
+	s.listed.Done()
+	s.listed.Wait()
+	return out, err
+}
+
+func (s synchronizedAnonymization) AnonymizeAccount(ctx context.Context, id uuid.UUID, now time.Time) (bool, error) {
+	changed, err := s.Anonymizer.AnonymizeAccount(ctx, id, now)
+	s.results <- anonymizationResult{changed, err}
+	return changed, err
 }
 
 func TestAuthVerifyIntegration(t *testing.T) {
@@ -934,6 +962,170 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("anonymization preserves history and releases email once", func(t *testing.T) {
+		const email, grace = "anonymization@example.test", time.Hour
+		out, err := r.Verify(ctx, seedChallenge(t, email, domain.OTPPurposeRegister))
+		must(t, err)
+		id := out.Account.ID
+		claims, err := manager.ValidateRefreshToken(out.RefreshToken, time.Now())
+		must(t, err)
+		deletedAt := time.Now().UTC().Add(-2 * grace)
+		must(t, accountsService.SoftDelete(ctx, id, deletedAt, out.Account.AuthVersion))
+		anonymizer := accountsService.NewAnonymizer(postgres.NewRootTxManager(pool), profiles, r, grace)
+		if _, err := accountsrepo.NewPostgres(pool).GetForUpdate(ctx, id); !errors.Is(err, postgres.ErrTransactionRequired) {
+			t.Fatalf("row lock outside transaction: %v", err)
+		}
+		must(t, tx.WithTx(ctx, func(txCtx context.Context) error {
+			if _, err := anonymizer.AnonymizeAccount(txCtx, id, time.Now()); !errors.Is(err, postgres.ErrNestedTransaction) {
+				t.Fatalf("anonymization did not protect commit boundary: %v", err)
+			}
+			return nil
+		}))
+
+		var order, chat uuid.UUID
+		must(t, pool.QueryRow(ctx, `INSERT INTO orders.orders (user_id,order_number,type,recipient_name,recipient_phone,description,approximate_budget,idempotency_key,request_hash)
+			VALUES ($1,'anonymization-history','custom','Name','123','Cake','5000',uuidv7(),'hash') RETURNING id`, id).Scan(&order))
+		must(t, pool.QueryRow(ctx, "INSERT INTO chat.chats (order_id) VALUES ($1) RETURNING id", order).Scan(&chat))
+		_, err = pool.Exec(ctx, "INSERT INTO chat.messages (chat_id,sender_id,content,client_message_id) VALUES ($1,$2,'History',uuidv7())", chat, id)
+		must(t, err)
+		_, err = pool.Exec(ctx, "INSERT INTO media.images (uploaded_by,object_key,visibility,status,content_type,size_bytes) VALUES ($1,'anonymization-image','private','ready','image/png',1)", id)
+		must(t, err)
+
+		checkRollback := func() {
+			t.Helper()
+			changed, err := anonymizer.AnonymizeAccount(ctx, id, time.Now().UTC())
+			if changed || err == nil {
+				t.Fatal("expected PostgreSQL rollback")
+			}
+			account, err := accountsService.GetByID(ctx, id)
+			must(t, err)
+			if account.Email == nil || *account.Email != email || account.AuthVersion != out.Account.AuthVersion+1 || account.AnonymizedAt != nil {
+				t.Fatal("failed anonymization released email or changed account state")
+			}
+			var profile uuid.UUID
+			must(t, pool.QueryRow(ctx, "SELECT id FROM users.users WHERE id=$1", id).Scan(&profile))
+			_, err = sessions.GetByID(ctx, claims.SessionID)
+			must(t, err)
+		}
+
+		_, err = pool.Exec(ctx, "CREATE TABLE users.fixture_block_profile (id uuid REFERENCES users.users(id) ON DELETE RESTRICT)")
+		must(t, err)
+		_, err = pool.Exec(ctx, "INSERT INTO users.fixture_block_profile VALUES ($1)", id)
+		must(t, err)
+		checkRollback()
+		_, err = pool.Exec(ctx, "DROP TABLE users.fixture_block_profile")
+		must(t, err)
+
+		_, err = pool.Exec(ctx, "ALTER TABLE auth.accounts ADD CONSTRAINT fixture_block_anonymization CHECK (anonymized_at IS NULL) NOT VALID")
+		must(t, err)
+		checkRollback()
+		_, err = pool.Exec(ctx, "ALTER TABLE auth.accounts DROP CONSTRAINT fixture_block_anonymization")
+		must(t, err)
+
+		workerCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		var listed sync.WaitGroup
+		listed.Add(2)
+		results := make(chan anonymizationResult, 2)
+		wrapped := synchronizedAnonymization{Anonymizer: anonymizer, listed: &listed, results: results}
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		done := make(chan error, 2)
+		for range 2 {
+			w := worker.NewAnonymization(wrapped, logger, time.Hour, 1)
+			go func() { done <- w.Run(workerCtx) }()
+		}
+		var first, second anonymizationResult
+		select {
+		case first = <-results:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		select {
+		case second = <-results:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		stop()
+		must(t, <-done)
+		must(t, <-done)
+		must(t, first.err)
+		must(t, second.err)
+		if first.changed == second.changed {
+			t.Fatal("exactly one worker should commit anonymization")
+		}
+		stored, err := accountsService.GetByID(ctx, id)
+		must(t, err)
+		if stored.Email != nil || stored.AnonymizedAt == nil || !stored.UpdatedAt.Equal(*stored.AnonymizedAt) ||
+			stored.AuthVersion != out.Account.AuthVersion+2 || stored.DeletedAt == nil || stored.ID != id ||
+			stored.Role != out.Account.Role || stored.Status != out.Account.Status || !stored.CreatedAt.Equal(out.Account.CreatedAt) {
+			t.Fatal("incorrect anonymized account state")
+		}
+		changed, err := anonymizer.AnonymizeAccount(ctx, id, time.Now().Add(time.Hour))
+		must(t, err)
+		again, err := accountsService.GetByID(ctx, id)
+		must(t, err)
+		if changed || !again.AnonymizedAt.Equal(*stored.AnonymizedAt) || again.AuthVersion != stored.AuthVersion {
+			t.Fatal("repeated anonymization modified the account")
+		}
+		var retained int
+		must(t, pool.QueryRow(ctx, `SELECT
+			(SELECT count(*) FROM orders.orders WHERE id=$1 AND user_id=$2) +
+			(SELECT count(*) FROM chat.messages WHERE chat_id=$3 AND sender_id=$2) +
+			(SELECT count(*) FROM media.images WHERE uploaded_by=$2)`, order, id, chat).Scan(&retained))
+		if retained != 3 {
+			t.Fatal("history or image was removed")
+		}
+		var profilesLeft int
+		must(t, pool.QueryRow(ctx, "SELECT count(*) FROM users.users WHERE id=$1", id).Scan(&profilesLeft))
+		if profilesLeft != 0 {
+			t.Fatal("profile survived anonymization")
+		}
+		if _, err := r.Authenticate(ctx, out.AccessToken); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Fatalf("old session survived: %v", err)
+		}
+		now := time.Now()
+		if _, err := accountsService.Restore(ctx, id, now, now.Add(-grace), stored.AuthVersion); !errors.Is(err, accountdomain.ErrAccountAnonymized) {
+			t.Fatalf("restore after anonymization: %v", err)
+		}
+		replacement, err := r.Register(ctx, auth.RegisterInput{Email: email, IP: netip.MustParseAddr("192.0.2.120")})
+		must(t, err)
+		newAccount, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: replacement.ChallengeID, Code: "012345"})
+		must(t, err)
+		if newAccount.Account.ID == id {
+			t.Fatal("registration reused old UUID")
+		}
+	})
+
+	t.Run("restore and anonymization serialize on the account row", func(t *testing.T) {
+		const grace = time.Hour
+		out, err := r.Verify(ctx, seedChallenge(t, "anonymization-restore-race@example.test", domain.OTPPurposeRegister))
+		must(t, err)
+		deleted, cutoff := time.Now().UTC().Add(-2*grace), time.Now().UTC().Add(-grace)
+		must(t, accountsService.SoftDelete(ctx, out.Account.ID, deleted, out.Account.AuthVersion))
+		u := accountsService.NewAnonymizer(postgres.NewRootTxManager(pool), profiles, r, grace)
+		start := make(chan struct{})
+		anonymized, restored := make(chan anonymizationResult, 1), make(chan error, 1)
+		go func() {
+			<-start
+			changed, err := u.AnonymizeAccount(ctx, out.Account.ID, time.Now().UTC())
+			anonymized <- anonymizationResult{changed, err}
+		}()
+		go func() {
+			<-start
+			_, err := accountsService.Restore(ctx, out.Account.ID, cutoff.Add(-time.Second), deleted.Add(-time.Second), out.Account.AuthVersion+1)
+			restored <- err
+		}()
+		close(start)
+		a, b := <-anonymized, <-restored
+		must(t, a.err)
+		if a.changed {
+			if !errors.Is(b, accountdomain.ErrAccountAnonymized) {
+				t.Fatalf("expected restore to fail: %v", b)
+			}
+		} else {
+			must(t, b)
+		}
+	})
 	t.Run("Redis closed after commit", func(t *testing.T) {
 		email := "committed@example.test"
 		output, err := newUseCase(profiles, afterCommit{TransactionManager: tx, closeRedis: client.Close}).Verify(ctx,
