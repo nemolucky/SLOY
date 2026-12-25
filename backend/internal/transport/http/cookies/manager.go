@@ -1,4 +1,4 @@
-package httpcookies
+package cookies
 
 import (
 	"errors"

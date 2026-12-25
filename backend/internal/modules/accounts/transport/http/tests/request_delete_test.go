@@ -14,7 +14,7 @@ import (
 	httpapi "github.com/nemolucky/SLOY/backend/internal/modules/accounts/transport/http"
 	authdomain "github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
-	"github.com/nemolucky/SLOY/backend/internal/modules/auth/utils"
+	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpdto"
 )
 
@@ -48,7 +48,7 @@ func TestRequestDelete(t *testing.T) {
 			req.RemoteAddr = "192.0.2.3:1234"
 			req.Header.Set("X-Forwarded-For", "203.0.113.1")
 			if tc.principal {
-				req = req.WithContext(utils.WithPrincipal(req.Context(), p))
+				req = req.WithContext(middleware.WithPrincipal(req.Context(), p))
 			}
 			res := httptest.NewRecorder()
 			handler(res, req)

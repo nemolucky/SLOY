@@ -11,8 +11,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	httpapi "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
-	"github.com/nemolucky/SLOY/backend/internal/modules/auth/utils"
-	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
+	httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
+	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 )
 
 type csrfValidatorFunc func(context.Context, uuid.UUID, uuid.UUID, domain.Secret) error
@@ -50,13 +50,13 @@ func TestRequireCSRF(t *testing.T) {
 			req := httptest.NewRequest(tc.method, "/?csrf_token=fixture", strings.NewReader("csrf_token=fixture"))
 			req.AddCookie(&http.Cookie{Name: "csrf_token", Value: "fixture"})
 			if tc.principal {
-				req = req.WithContext(utils.WithPrincipal(req.Context(), p))
+				req = req.WithContext(middleware.WithPrincipal(req.Context(), p))
 			}
 			if tc.header != "" {
-				req.Header.Set(httpapi.CSRFHeader, tc.header)
+				req.Header.Set(middleware.CSRFHeader, tc.header)
 			}
 			var checks, handled int
-			m := httpapi.RequireCSRF(csrfValidatorFunc(func(_ context.Context, id, sid uuid.UUID, token domain.Secret) error {
+			m := middleware.RequireCSRF(csrfValidatorFunc(func(_ context.Context, id, sid uuid.UUID, token domain.Secret) error {
 				checks++
 				if id != p.AccountID || sid != p.SessionID || token != "fixture" {
 					t.Fatal("wrong validation input")
@@ -108,10 +108,10 @@ func TestRequireOriginAndJSON(t *testing.T) {
 			}
 			next := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
 			if tc.method == "POST" {
-				next = httpapi.RequireJSON(next)
+				next = middleware.RequireJSON(next)
 			}
 			w := httptest.NewRecorder()
-			httpapi.RequireOrigin([]string{trusted})(next).ServeHTTP(w, req)
+			middleware.RequireOrigin([]string{trusted})(next).ServeHTTP(w, req)
 			if w.Code != tc.status || w.Header().Get("Access-Control-Allow-Origin") != "" {
 				t.Fatalf("unexpected status or CORS header: %d", w.Code)
 			}

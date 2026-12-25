@@ -17,7 +17,8 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	httpapi "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
-	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
+	httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
+	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpdto"
 )
 
@@ -208,7 +209,7 @@ func TestRefreshAndLogout(t *testing.T) {
 					req.AddCookie(&http.Cookie{Name: httpcookies.RefreshCookieName, Value: "current-refresh"})
 				}
 				if tc.hasCSRF {
-					req.Header.Set(httpapi.CSRFHeader, "current-csrf")
+					req.Header.Set(middleware.CSRFHeader, "current-csrf")
 				}
 				w := httptest.NewRecorder()
 				if action == "refresh" {

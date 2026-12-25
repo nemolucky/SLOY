@@ -1,4 +1,4 @@
-package httpcookies_test
+package cookies_test
 
 import (
 	"errors"
@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
+	httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
 )
 
 func newManager(t *testing.T, secure bool, sameSite string) *httpcookies.Manager {

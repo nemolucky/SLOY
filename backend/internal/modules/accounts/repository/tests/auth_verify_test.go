@@ -36,7 +36,8 @@ import (
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
 	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
-	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
+	httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
+	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpdto"
 	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 	"github.com/redis/go-redis/v9"
@@ -345,7 +346,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		must(t, err)
 		loggedClaims, err := manager.ValidateRefreshToken(logged.RefreshToken, time.Now())
 		must(t, err)
-		me := authhttp.Authenticate(r, cookies)(authhttp.RequireRole(accountdomain.RoleCustomer, accountdomain.RoleAdmin)(http.HandlerFunc(accountsHandler.Me)))
+		me := middleware.Authenticate(r, cookies)(middleware.RequireRole(accountdomain.RoleCustomer, accountdomain.RoleAdmin)(http.HandlerFunc(accountsHandler.Me)))
 		getMe := func(access domain.Secret) *httptest.ResponseRecorder {
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/accounts/me", nil).WithContext(ctx)
 			req.AddCookie(&http.Cookie{Name: httpcookies.AccessCookieName, Value: string(access)})
@@ -499,7 +500,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		}
 		var inputChallengeID uuid.UUID
 		const origin = "https://app.example.test"
-		handler := authhttp.RequireOrigin([]string{origin})(authhttp.Authenticate(r, cookies)(authhttp.RequireCSRF(r)(http.HandlerFunc(accountsHandler.RequestDelete))))
+		handler := middleware.RequireOrigin([]string{origin})(middleware.Authenticate(r, cookies)(middleware.RequireCSRF(r)(http.HandlerFunc(accountsHandler.RequestDelete))))
 		for _, attempt := range []struct {
 			origin, csrf bool
 			want         int
@@ -511,7 +512,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 				req.Header.Set("Origin", origin)
 			}
 			if attempt.csrf {
-				req.Header.Set(authhttp.CSRFHeader, string(output.CSRFToken))
+				req.Header.Set(middleware.CSRFHeader, string(output.CSRFToken))
 			}
 			res := httptest.NewRecorder()
 			handler.ServeHTTP(res, req)
@@ -714,9 +715,9 @@ func TestAuthVerifyIntegration(t *testing.T) {
 					req.AddCookie(&http.Cookie{Name: httpcookies.AccessCookieName, Value: string(current.AccessToken)})
 					req.Header.Set("Origin", "https://app.example.test")
 					req.Header.Set("Content-Type", "application/json")
-					req.Header.Set(authhttp.CSRFHeader, string(current.CSRFToken))
+					req.Header.Set(middleware.CSRFHeader, string(current.CSRFToken))
 					res := httptest.NewRecorder()
-					authhttp.RequireOrigin([]string{"https://app.example.test"})(authhttp.Authenticate(r, cookies)(authhttp.RequireCSRF(r)(http.HandlerFunc(accountsHandler.ConfirmDelete)))).ServeHTTP(res, req)
+					middleware.RequireOrigin([]string{"https://app.example.test"})(middleware.Authenticate(r, cookies)(middleware.RequireCSRF(r)(http.HandlerFunc(accountsHandler.ConfirmDelete)))).ServeHTTP(res, req)
 					if res.Code != http.StatusNoContent || res.Body.Len() != 0 {
 						t.Fatalf("DELETE: HTTP %d", res.Code)
 					}
@@ -883,7 +884,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", "https://app.example.test")
 		res := httptest.NewRecorder()
-		authhttp.RequireOrigin([]string{"https://app.example.test"})(authhttp.RequireJSON(http.HandlerFunc(accountsHandler.Restore))).ServeHTTP(res, req)
+		middleware.RequireOrigin([]string{"https://app.example.test"})(middleware.RequireJSON(http.HandlerFunc(accountsHandler.Restore))).ServeHTTP(res, req)
 		if res.Code != http.StatusAccepted || res.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("restore request: HTTP %d", res.Code)
 		}
@@ -1143,7 +1144,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 				req.AddCookie(&http.Cookie{Name: httpcookies.RefreshCookieName, Value: refresh})
 			}
 			if csrf != "" {
-				req.Header.Set(authhttp.CSRFHeader, csrf)
+				req.Header.Set(middleware.CSRFHeader, csrf)
 			}
 			w := httptest.NewRecorder()
 			fn(w, req)

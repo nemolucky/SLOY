@@ -50,11 +50,20 @@
     },
     "parameters": {
       "Origin": {
-        "description": "Браузерный контракт: точное совпадение с allowlist схемы/хоста/порта. Отсутствующий/null origin отклоняется. Политика небраузерных клиентов ещё не определена.",
+        "description": "Для изменяющих запросов origin должен точно совпасть со списком разрешённых. Origin: null отклоняется. При отсутствии Origin проверяется Referer.",
         "example": "https://shop.example.test",
         "in": "header",
         "name": "Origin",
-        "required": true,
+        "schema": {
+          "format": "uri",
+          "type": "string"
+        }
+      },
+      "Referer": {
+        "description": "Используется только при отсутствии Origin. Сервер сравнивает origin из URL со списком разрешённых. При отсутствии обоих заголовков сервер возвращает 403.",
+        "example": "https://shop.example.test/catalog",
+        "in": "header",
+        "name": "Referer",
         "schema": {
           "format": "uri",
           "type": "string"
@@ -260,13 +269,10 @@
             }
           }
         },
-        "description": "Отсутствующий/неверный/истёкший JWT, отозванная сессия, удалённый аккаунт или повтор refresh. При недействительном refresh/сессии cookies очищаются; истечение только access не должно очищать действующий refresh.",
+        "description": "Отсутствующий/неверный/истёкший JWT, отозванная сессия, удалённый аккаунт или повтор refresh. Ошибочные ответы не очищают cookies.",
         "headers": {
           "Cache-Control": {
             "$ref": "#/components/headers/NoStore"
-          },
-          "Set-Cookie": {
-            "$ref": "#/components/headers/ClearedCookies"
           }
         }
       },
@@ -286,7 +292,7 @@
             }
           }
         },
-        "description": "Зависимость недоступна. Детали PostgreSQL, Redis и почты не раскрываются. Публичный challenge не должен давать зависящий от существования аккаунта 503.",
+        "description": "Зависимость недоступна. Детали PostgreSQL, Redis и почты не раскрываются.",
         "headers": {
           "Cache-Control": {
             "$ref": "#/components/headers/NoStore"
@@ -508,19 +514,19 @@
       }
     },
     "securitySchemes": {
-      "AccessCookie": {
+      "accessCookie": {
         "description": "Access JWT: HttpOnly; Secure в production; SameSite по AUTH_COOKIE_SAME_SITE; Path=/api/v1; Expires и Max-Age по фактическому JWT exp. Проверяются серверная сессия и аккаунт.",
         "in": "cookie",
         "name": "access_token",
         "type": "apiKey"
       },
-      "CSRFToken": {
+      "csrfToken": {
         "description": "Synchronizer token той же серверной сессии, полученный в verify или GET /api/v1/auth/csrf. JWT не передаётся в этом заголовке.",
         "in": "header",
         "name": "X-CSRF-Token",
         "type": "apiKey"
       },
-      "RefreshCookie": {
+      "refreshCookie": {
         "description": "Refresh JWT: HttpOnly; Secure в production; SameSite по AUTH_COOKIE_SAME_SITE; Path=/api/v1/auth; Expires и Max-Age по фактическому JWT exp. Для refresh/CSRF/logout проверяется текущий хеш.",
         "in": "cookie",
         "name": "refresh_token",
@@ -542,6 +548,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
           }
         ],
         "requestBody": {
@@ -578,9 +587,6 @@
           "409": {
             "$ref": "#/components/responses/Conflict"
           },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
           "500": {
             "$ref": "#/components/responses/InternalError"
           },
@@ -590,8 +596,8 @@
         },
         "security": [
           {
-            "AccessCookie": [],
-            "CSRFToken": []
+            "accessCookie": [],
+            "csrfToken": []
           }
         ],
         "summary": "Подтвердить soft delete аккаунта",
@@ -601,7 +607,7 @@
         "x-implementation-status": "implemented"
       },
       "get": {
-        "description": "Планируемый контракт; handler пока не реализован. Все ответы имеют Cache-Control: no-store.",
+        "description": "Все ответы имеют Cache-Control: no-store.",
         "operationId": "accountsMe",
         "responses": {
           "200": {
@@ -634,14 +640,14 @@
         },
         "security": [
           {
-            "AccessCookie": []
+            "accessCookie": []
           }
         ],
         "summary": "Получить текущую учётную запись",
         "tags": [
           "Accounts"
         ],
-        "x-implementation-status": "planned"
+        "x-implementation-status": "implemented"
       }
     },
     "/api/v1/accounts/me/delete": {
@@ -651,6 +657,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
           }
         ],
         "responses": {
@@ -693,15 +702,15 @@
         },
         "security": [
           {
-            "AccessCookie": [],
-            "CSRFToken": []
+            "accessCookie": [],
+            "csrfToken": []
           }
         ],
         "summary": "Запросить OTP удаления",
         "tags": [
           "Accounts"
         ],
-        "x-implementation-status": "planned"
+        "x-implementation-status": "implemented"
       }
     },
     "/api/v1/accounts/restore": {
@@ -711,6 +720,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
           }
         ],
         "requestBody": {
@@ -765,7 +777,7 @@
     },
     "/api/v1/auth/csrf": {
       "get": {
-        "description": "Планируемый контракт. При отсутствующем/истёкшем access проверяются текущий refresh, его хеш, серверная сессия и состояние аккаунта. Сам CSRF-заголовок не нужен. Ответ нельзя кешировать.",
+        "description": "При отсутствующем/истёкшем access проверяются текущий refresh, его хеш, серверная сессия и состояние аккаунта. Сам CSRF-заголовок не нужен. Ответ нельзя кешировать.",
         "operationId": "authCSRF",
         "responses": {
           "200": {
@@ -789,38 +801,35 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
           "503": {
             "$ref": "#/components/responses/Unavailable"
           }
         },
         "security": [
           {
-            "AccessCookie": []
+            "accessCookie": []
           },
           {
-            "RefreshCookie": []
+            "refreshCookie": []
           }
         ],
         "summary": "Получить CSRF текущей сессии",
         "tags": [
           "Auth"
         ],
-        "x-implementation-status": "planned"
+        "x-implementation-status": "implemented"
       }
     },
     "/api/v1/auth/login": {
       "post": {
-        "description": "Планируемый контракт. Канонизация email, Origin, общие лимиты и cooldown. Наличие аккаунта не меняет статус, форму ответа или TTL. Для неподходящего сценария возвращается неотличимый challenge без отправки OTP. 409 здесь не возвращается.",
+        "description": "Канонизация email, Origin, общие лимиты и cooldown. Наличие аккаунта не меняет статус, форму ответа или TTL. Для неподходящего сценария возвращается неотличимый challenge без отправки OTP. 409 здесь не возвращается.",
         "operationId": "authLogin",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
           }
         ],
         "requestBody": {
@@ -834,7 +843,7 @@
           "required": true
         },
         "responses": {
-          "202": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
@@ -870,16 +879,19 @@
         "tags": [
           "Auth"
         ],
-        "x-implementation-status": "planned"
+        "x-implementation-status": "implemented"
       }
     },
     "/api/v1/auth/logout": {
       "post": {
-        "description": "Планируемый контракт. Тело запроса отсутствует. Access + CSRF либо текущий refresh + CSRF при отсутствующем/истёкшем access. Недействительная сессия даёт 401; это не безусловный идемпотентный logout.",
+        "description": "Тело запроса отсутствует. Нужны refresh cookie и X-CSRF-Token. Access не требуется. Повтор с действительным refresh и уже отозванной сессией возвращает 204. Отсутствующий или истёкший refresh возвращает 401.",
         "operationId": "authLogout",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
           }
         ],
         "responses": {
@@ -903,9 +915,6 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
           "500": {
             "$ref": "#/components/responses/InternalError"
           },
@@ -915,28 +924,27 @@
         },
         "security": [
           {
-            "AccessCookie": [],
-            "CSRFToken": []
-          },
-          {
-            "CSRFToken": [],
-            "RefreshCookie": []
+            "csrfToken": [],
+            "refreshCookie": []
           }
         ],
         "summary": "Отозвать текущую сессию",
         "tags": [
           "Auth"
         ],
-        "x-implementation-status": "planned"
+        "x-implementation-status": "implemented"
       }
     },
     "/api/v1/auth/refresh": {
       "post": {
-        "description": "Планируемый контракт. Тело запроса отсутствует. Access не требуется. Нужны текущий refresh и CSRF. Старый корректный refresh приводит к отзыву сессии, 401 и очистке cookies.",
+        "description": "Тело запроса отсутствует. Access не требуется. Нужны текущий refresh и CSRF. Повторное использование refresh приводит к отзыву сессии и 401. Ошибочные ответы не меняют cookies.",
         "operationId": "authRefresh",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
           }
         ],
         "responses": {
@@ -960,9 +968,6 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
           "500": {
             "$ref": "#/components/responses/InternalError"
           },
@@ -972,24 +977,27 @@
         },
         "security": [
           {
-            "CSRFToken": [],
-            "RefreshCookie": []
+            "csrfToken": [],
+            "refreshCookie": []
           }
         ],
         "summary": "Ротировать токены и продлить сессию",
         "tags": [
           "Auth"
         ],
-        "x-implementation-status": "planned"
+        "x-implementation-status": "implemented"
       }
     },
     "/api/v1/auth/register": {
       "post": {
-        "description": "Планируемый контракт. Канонизация email, Origin, общие лимиты и cooldown. Наличие аккаунта не меняет статус, форму ответа или TTL. Для неподходящего сценария возвращается неотличимый challenge без отправки OTP. 409 здесь не возвращается.",
+        "description": "Канонизация email, Origin, общие лимиты и cooldown. Наличие аккаунта не меняет статус, форму ответа или TTL. Для неподходящего сценария возвращается неотличимый challenge без отправки OTP. 409 здесь не возвращается.",
         "operationId": "authRegister",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
           }
         ],
         "requestBody": {
@@ -1003,7 +1011,7 @@
           "required": true
         },
         "responses": {
-          "202": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
@@ -1039,16 +1047,19 @@
         "tags": [
           "Auth"
         ],
-        "x-implementation-status": "planned"
+        "x-implementation-status": "implemented"
       }
     },
     "/api/v1/auth/verify": {
       "post": {
-        "description": "Планируемый контракт. Назначение register/login/restore определяется серверным challenge, не клиентским полем. Delete challenge здесь не принимается. Состояние аккаунта раскрывается только после проверки владения email.",
+        "description": "Назначение register/login/restore определяется серверным challenge, не клиентским полем. Delete challenge здесь не принимается. Состояние аккаунта раскрывается только после проверки владения email.",
         "operationId": "authVerify",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
           }
         ],
         "requestBody": {
@@ -1084,13 +1095,10 @@
             "$ref": "#/components/responses/InvalidOTPOrRequest"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "$ref": "#/components/responses/OriginForbidden"
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -1104,7 +1112,7 @@
         "tags": [
           "Auth"
         ],
-        "x-implementation-status": "planned"
+        "x-implementation-status": "implemented"
       }
     },
     "/health/live": {

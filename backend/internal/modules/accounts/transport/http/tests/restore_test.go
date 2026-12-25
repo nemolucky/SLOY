@@ -11,8 +11,8 @@ import (
 
 	"github.com/google/uuid"
 	httpapi "github.com/nemolucky/SLOY/backend/internal/modules/accounts/transport/http"
-	authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 )
 
 func TestRequestRestore(t *testing.T) {
@@ -48,7 +48,7 @@ func TestRequestRestore(t *testing.T) {
 				return &auth.RegisterOutput{ChallengeID: uuid.New(), ExpiresIn: 300, ResendAfter: 60}, nil
 			}}, nil).Restore
 			w := httptest.NewRecorder()
-			authhttp.RequireOrigin([]string{trusted})(authhttp.RequireJSON(http.HandlerFunc(handler))).ServeHTTP(w, req)
+			middleware.RequireOrigin([]string{trusted})(middleware.RequireJSON(http.HandlerFunc(handler))).ServeHTTP(w, req)
 			if w.Code != tc.want || called != tc.calls || w.Header().Get("Cache-Control") != "no-store" {
 				t.Fatalf("unexpected HTTP %d (called=%t)", w.Code, called)
 			}

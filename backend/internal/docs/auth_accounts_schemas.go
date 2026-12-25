@@ -1,6 +1,6 @@
 package docs
 
-import "github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
+import httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
 
 func authAccountsSchemas() object {
 	challengeExample := object{
@@ -79,12 +79,13 @@ func authAccountsComponents() object {
 	return object{
 		"schemas": authAccountsSchemas(),
 		"securitySchemes": object{
-			"AccessCookie":  object{"type": "apiKey", "in": "cookie", "name": httpcookies.AccessCookieName, "description": "Access JWT: HttpOnly; Secure в production; SameSite по AUTH_COOKIE_SAME_SITE; Path=/api/v1; Expires и Max-Age по фактическому JWT exp. Проверяются серверная сессия и аккаунт."},
-			"RefreshCookie": object{"type": "apiKey", "in": "cookie", "name": httpcookies.RefreshCookieName, "description": "Refresh JWT: HttpOnly; Secure в production; SameSite по AUTH_COOKIE_SAME_SITE; Path=/api/v1/auth; Expires и Max-Age по фактическому JWT exp. Для refresh/CSRF/logout проверяется текущий хеш."},
-			"CSRFToken":     object{"type": "apiKey", "in": "header", "name": "X-CSRF-Token", "description": "Synchronizer token той же серверной сессии, полученный в verify или GET /api/v1/auth/csrf. JWT не передаётся в этом заголовке."},
+			"accessCookie":  object{"type": "apiKey", "in": "cookie", "name": httpcookies.AccessCookieName, "description": "Access JWT: HttpOnly; Secure в production; SameSite по AUTH_COOKIE_SAME_SITE; Path=/api/v1; Expires и Max-Age по фактическому JWT exp. Проверяются серверная сессия и аккаунт."},
+			"refreshCookie": object{"type": "apiKey", "in": "cookie", "name": httpcookies.RefreshCookieName, "description": "Refresh JWT: HttpOnly; Secure в production; SameSite по AUTH_COOKIE_SAME_SITE; Path=/api/v1/auth; Expires и Max-Age по фактическому JWT exp. Для refresh/CSRF/logout проверяется текущий хеш."},
+			"csrfToken":     object{"type": "apiKey", "in": "header", "name": "X-CSRF-Token", "description": "Synchronizer token той же серверной сессии, полученный в verify или GET /api/v1/auth/csrf. JWT не передаётся в этом заголовке."},
 		},
 		"parameters": object{
-			"Origin": object{"name": "Origin", "in": "header", "required": true, "schema": object{"type": "string", "format": "uri"}, "example": "https://shop.example.test", "description": "Браузерный контракт: точное совпадение с allowlist схемы/хоста/порта. Отсутствующий/null origin отклоняется. Политика небраузерных клиентов ещё не определена."},
+			"Origin":  object{"name": "Origin", "in": "header", "schema": object{"type": "string", "format": "uri"}, "example": "https://shop.example.test", "description": "Для изменяющих запросов origin должен точно совпасть со списком разрешённых. Origin: null отклоняется. При отсутствии Origin проверяется Referer."},
+			"Referer": object{"name": "Referer", "in": "header", "schema": object{"type": "string", "format": "uri"}, "example": "https://shop.example.test/catalog", "description": "Используется только при отсутствии Origin. Сервер сравнивает origin из URL со списком разрешённых. При отсутствии обоих заголовков сервер возвращает 403."},
 		},
 		"headers": object{
 			"NoStore":    object{"description": "Обязателен на всех ответах Auth/Accounts, включая ошибки и 204.", "schema": object{"type": "string", "enum": []string{"no-store"}}, "example": "no-store"},
@@ -118,9 +119,8 @@ func authAccountsErrors() object {
 		}
 	}
 	example := func(code, message string) object { return object{"value": object{"code": code, "message": message}} }
-	unavailable := errorResponse("Зависимость недоступна. Детали PostgreSQL, Redis и почты не раскрываются. Публичный challenge не должен давать зависящий от существования аккаунта 503.", object{"unavailable": example("service_unavailable", "Service temporarily unavailable")})
-	unauthorized := errorResponse("Отсутствующий/неверный/истёкший JWT, отозванная сессия, удалённый аккаунт или повтор refresh. При недействительном refresh/сессии cookies очищаются; истечение только access не должно очищать действующий refresh.", object{"unauthorized": example("unauthorized", "Authentication required")})
-	unauthorized["headers"].(object)["Set-Cookie"] = ref("headers", "ClearedCookies")
+	unavailable := errorResponse("Зависимость недоступна. Детали PostgreSQL, Redis и почты не раскрываются.", object{"unavailable": example("service_unavailable", "Service temporarily unavailable")})
+	unauthorized := errorResponse("Отсутствующий/неверный/истёкший JWT, отозванная сессия, удалённый аккаунт или повтор refresh. Ошибочные ответы не очищают cookies.", object{"unauthorized": example("unauthorized", "Authentication required")})
 	limited := errorResponse("Лимит запросов, отправок или cooldown. Обязателен Retry-After; ограничения независимы от существования аккаунта.", object{"limited": example("rate_limited", "Too many requests")})
 	limited["headers"].(object)["Retry-After"] = ref("headers", "RetryAfter")
 	return object{

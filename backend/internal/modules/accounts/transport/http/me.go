@@ -6,13 +6,13 @@ import (
 
 	"github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
-	"github.com/nemolucky/SLOY/backend/internal/modules/auth/utils"
+	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpdto"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpresponse"
 )
 
 func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
-	principal, ok := utils.PrincipalFromContext(r.Context())
+	principal, ok := middleware.PrincipalFromContext(r.Context())
 	if !ok {
 		httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "Authentication required")
 		return

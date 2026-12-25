@@ -11,8 +11,8 @@ import (
 	httpapi "github.com/nemolucky/SLOY/backend/internal/modules/accounts/transport/http"
 	authdomain "github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
-	"github.com/nemolucky/SLOY/backend/internal/modules/auth/utils"
-	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
+	httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
+	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 )
 
 func TestConfirmDelete(t *testing.T) {
@@ -40,7 +40,7 @@ func TestConfirmDelete(t *testing.T) {
 			req := httptest.NewRequest(http.MethodDelete, "/api/v1/accounts/me", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
 			if tc.principal {
-				req = req.WithContext(utils.WithPrincipal(req.Context(), p))
+				req = req.WithContext(middleware.WithPrincipal(req.Context(), p))
 			}
 			called := false
 			w := httptest.NewRecorder()

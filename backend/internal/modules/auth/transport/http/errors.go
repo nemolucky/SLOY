@@ -26,10 +26,10 @@ func writeUseCaseError(w http.ResponseWriter, err error) {
 		httpresponse.Error(w, http.StatusConflict, "account_state_conflict", "Account state conflict")
 	case errors.Is(err, usecase.ErrVerificationUnavailable), errors.Is(err, usecase.ErrOTPDeliveryUnavailable),
 		errors.Is(err, usecase.ErrDependencyUnavailable), errors.Is(err, accountsusecase.ErrRepositoryUnavailable):
-		writeAuthError(w, http.StatusServiceUnavailable)
+		httpresponse.AuthError(w, http.StatusServiceUnavailable)
 	default:
-		if status := authenticationStatus(err); status != http.StatusServiceUnavailable {
-			writeAuthError(w, status)
+		if status := httpresponse.AuthenticationStatus(err); status != http.StatusServiceUnavailable {
+			httpresponse.AuthError(w, status)
 			return
 		}
 		writeInternalError(w)

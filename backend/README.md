@@ -51,9 +51,8 @@ pkg                — конструкторы postgres, redis, minio и logger
 
 В `shared.Shared` доступны `Postgres`, `Redis` и `Minio`.
 Модули должны получать эти экземпляры извне и использовать один общий пул PostgreSQL.
-В `module.go` собирается цепочка `repository → usecase → transport/http`.
-В `app/delivery.go` структура `moduleRoutes` задаёт префикс и функцию регистрации маршрутов.
-Репозитории и `module.go` сейчас оставлены заготовками; в domain, usecase и transport ещё есть демонстрационный код.
+В `internal/app/router.go` подключаются health-маршруты и группы API под `/api/v1`.
+Модули регистрируют методы handlers в своём `transport/http/routes.go`. Общие cookies и middleware находятся в `internal/transport/http`.
 
 ## Конфигурация
 
@@ -191,7 +190,7 @@ make docs
 ```
 
 Экспорт сохраняет `docs/openapi.json` без подключения к сервисам.
-Генератор находится в `internal/docs/docs.go`; спецификация описывает health-маршруты и запланированные Auth/Accounts (`x-implementation-status: planned`).
+Генератор находится в `internal/docs/docs.go`; спецификация описывает health-маршруты и десять подключённых операций Auth/Accounts. Тесты сверяют пути и HTTP-методы с роутером.
 HTML-шаблон сохранён в `internal/docs/docs.html`. HTTP-маршруты `/docs` и `/openapi.json` пока не подключены.
 
 ## Проверки

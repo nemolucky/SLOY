@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/nemolucky/SLOY/backend/internal/config"
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	authmail "github.com/nemolucky/SLOY/backend/internal/modules/auth/mail"
@@ -16,7 +14,8 @@ import (
 	authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/shared"
-	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
+	httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
+	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 	"github.com/nemolucky/SLOY/backend/pkg/mail"
 	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 )
@@ -28,11 +27,6 @@ type authHTTP struct {
 	requireCSRF   func(http.Handler) http.Handler
 	requireOrigin func(http.Handler) http.Handler
 	handler       *authhttp.Handler
-}
-
-func (a *authHTTP) register(r chi.Router) {
-	r.Use(a.requireOrigin)
-	r.Get("/csrf", a.handler.GetCSRFToken)
 }
 
 func newAuth(cfg config.AuthConfig, accountsCfg config.AccountsConfig, deps *shared.Shared, provider *mail.LogProvider, accountService *accounts.UseCase, profiles usecase.ProfileCreator) (*authHTTP, error) {
@@ -69,9 +63,9 @@ func newAuth(cfg config.AuthConfig, accountsCfg config.AccountsConfig, deps *sha
 	return &authHTTP{
 		cookies:       cookies,
 		usecase:       authUseCase,
-		authenticate:  authhttp.Authenticate(authUseCase, cookies),
-		requireCSRF:   authhttp.RequireCSRF(authUseCase),
-		requireOrigin: authhttp.RequireOrigin(cfg.AllowedOrigins),
+		authenticate:  middleware.Authenticate(authUseCase, cookies),
+		requireCSRF:   middleware.RequireCSRF(authUseCase),
+		requireOrigin: middleware.RequireOrigin(cfg.AllowedOrigins),
 		handler:       authhttp.NewHandler(authUseCase, cookies),
 	}, nil
 }

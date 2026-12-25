@@ -17,7 +17,7 @@ import (
 	httpapi "github.com/nemolucky/SLOY/backend/internal/modules/accounts/transport/http"
 	"github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	authdomain "github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
-	"github.com/nemolucky/SLOY/backend/internal/modules/auth/utils"
+	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 )
 
 type meReaderFunc func(context.Context, uuid.UUID) (*domain.Account, error)
@@ -64,7 +64,7 @@ func TestMe(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/accounts/me?account_id="+otherID, strings.NewReader(`{"account_id":"`+otherID+`"}`))
 			req.Header.Set("X-Account-ID", otherID)
 			if tc.principal {
-				req = req.WithContext(utils.WithPrincipal(req.Context(), authdomain.Principal{AccountID: id, SessionID: uuid.New(), Role: tc.role}))
+				req = req.WithContext(middleware.WithPrincipal(req.Context(), authdomain.Principal{AccountID: id, SessionID: uuid.New(), Role: tc.role}))
 			}
 			res := httptest.NewRecorder()
 			handler(res, req)

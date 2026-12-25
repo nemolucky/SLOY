@@ -1,6 +1,6 @@
 package httpapi
 
-import "github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
+import httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
 
 type Handler struct {
 	usecase UseCase

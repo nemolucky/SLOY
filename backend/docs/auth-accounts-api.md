@@ -1,14 +1,13 @@
 # REST-контракты Auth и Accounts
 
-Статус: **план API v1**, handlers и бизнес-логика отсутствуют. Все операции помечены
-`x-implementation-status: planned` в [OpenAPI](openapi.json).
+Все десять маршрутов API v1 подключены. [OpenAPI](openapi.json) описывает зарегистрированные операции.
 Архитектурные инварианты и хранение описаны в [auth-accounts.md](auth-accounts.md).
 
 Машиночитаемый источник контракта — существующий генератор `internal/docs.WriteSpec`:
 `auth_accounts.go` описывает операции, `auth_accounts_schemas.go` — DTO, ошибки и security.
 `make docs` из `backend` генерирует `docs/openapi.json`; вручную этот JSON не редактируется.
 Спецификация не зависит от регистрации handlers и не требует загрузки `.env` или подключения к сервисам.
-DTO на этом этапе — `components.schemas`; неиспользуемые runtime-структуры и handlers ради документации не создаются.
+JSON DTO используются handlers из общего пакета `internal/transport/httpdto`.
 
 ## Общие правила
 
@@ -18,21 +17,21 @@ DTO на этом этапе — `components.schemas`; неиспользуем�
 - Все ответы Auth/Accounts, включая ошибки и `204`, имеют `Cache-Control: no-store`.
 - JWT передаются **только** cookies. Ни JSON, ни Authorization/header CSRF не являются транспортом JWT этого API.
 - Каждый защищённый запрос проверяет серверную сессию и актуальное состояние аккаунта.
-- Браузерные POST/DELETE требуют Origin из явного allowlist; отсутствующий/null Origin не принимается автоматически.
-  Небраузерные клиенты и параметры CORS ещё требуют согласования.
+- Для POST и DELETE проверяется Origin из явного allowlist. При отсутствии Origin проверяется origin из Referer.
+  Origin со значением `null` и запрос без обоих заголовков отклоняются.
 
 ## Маршруты
 
 Здесь Access/Refresh означают соответствующую cookie и действующую сессию; CSRF — `X-CSRF-Token` той же сессии.
-Если access отсутствует/истёк, только logout и csrf допускают указанный fallback на текущий refresh.
+Refresh и Logout работают по refresh cookie независимо от access. GET CSRF переходит на текущий refresh при отсутствующем или истёкшем access.
 
 | Метод и путь | operationId | Запрос | Успех | Доступ |
 | --- | --- | --- | --- | --- |
-| `POST /api/v1/auth/register` | `authRegister` | EmailRequest | `202` ChallengeResponse | Публичный; Origin, лимиты, cooldown |
-| `POST /api/v1/auth/login` | `authLogin` | EmailRequest | `202` ChallengeResponse | Публичный; те же проверки |
+| `POST /api/v1/auth/register` | `authRegister` | EmailRequest | `200` ChallengeResponse | Публичный; Origin, лимиты, cooldown |
+| `POST /api/v1/auth/login` | `authLogin` | EmailRequest | `200` ChallengeResponse | Публичный; те же проверки |
 | `POST /api/v1/auth/verify` | `authVerify` | OTPVerificationRequest | `200` VerifyResponse + две Set-Cookie | Публичный; Origin, challenge register/login/restore, лимиты |
 | `POST /api/v1/auth/refresh` | `authRefresh` | Без тела | `204` + две новые Set-Cookie | Refresh **и** CSRF; access не требуется |
-| `POST /api/v1/auth/logout` | `authLogout` | Без тела | `204` + очистка двух cookies | (Access **или** текущий Refresh) **и** CSRF |
+| `POST /api/v1/auth/logout` | `authLogout` | Без тела | `204` + очистка двух cookies | Refresh **и** CSRF; access не требуется |
 | `GET /api/v1/auth/csrf` | `authCSRF` | Без тела | `200` CSRFResponse | Access **или** текущий Refresh; CSRF-заголовок не нужен |
 | `GET /api/v1/accounts/me` | `accountsMe` | Без тела | `200` AccountResponse | Access |
 | `POST /api/v1/accounts/me/delete` | `accountsRequestDelete` | Без тела | `202` ChallengeResponse | Access **и** CSRF; OTP отправляется на email аккаунта |
@@ -42,11 +41,8 @@ DTO на этом этапе — `components.schemas`; неиспользуем�
 Register/login/restore всегда возвращают одинаковый успешный статус и форму challenge, включая неподходящий сценарий:
 существующий/неизвестный/заблокированный/удалённый аккаунт не различаются ответом.
 Challenge для неподходящего сценария не отправляет OTP и не выдаёт сессию.
-Это `202 Accepted`, а не обещание доставки письма.
-Cooldown и email/IP limits применяются без проверки существования аккаунта.
-Нельзя вернуть `409 email_exists` или только для существующего адреса показать сбой Mail Provider через `503`.
-Инфраструктурный `503` на этих endpoint допустим как единая ошибка доступности, не зависящая от наличия аккаунта;
-детали индивидуальной доставки остаются внутренними.
+Успешная выдача challenge не гарантирует доставку письма. Cooldown и email/IP limits применяются
+до проверки существования аккаунта. При недоступности зависимости возвращается безопасная ошибка без деталей доставки.
 
 Verify принимает только challenge, назначение хранится на сервере. Для register аккаунт создаётся после OTP;
 для login проверяется существующий, для restore восстанавливается исходный UUID в пределах срока.
@@ -56,7 +52,7 @@ GET csrf при отсутствующем/истёкшем access провер�
 сессию и разрешённое состояние аккаунта. Возвращается существующий CSRF без ротации JWT и продления сессии.
 Ответ не доступен чужому origin через CORS и не кешируется.
 
-Logout не является безусловным выходом без авторизации: недействительная сессия даёт `401`.
+Logout возвращает `401` при отсутствующем, недействительном или истёкшем refresh. При действующем refresh и уже отозванной сессии повторный Logout возвращает `204`.
 Confirm delete возвращает `204` после подтверждённого soft delete. Ошибка последующего отзыва сессий
 логируется, а доступ остаётся запрещённым по данным PostgreSQL. ConfirmDelete очищает access и refresh cookies через общий Cookie Manager. До будущего восстановления нужно гарантировать отзыв старых сессий.
 
@@ -152,7 +148,7 @@ JWT, OTP, stack trace или внутренние идентификаторы �
 Если сработали несколько ограничений, вернуть максимум оставшихся задержек с округлением вверх.
 Один `429` не означает, что срок действия challenge продлён.
 
-При `401` из-за недействительного refresh/отозванной сессии cookies очищаются.
+Ответы с ошибками не очищают cookies.
 Истечение только access не должно уничтожать действующий refresh и возможность получить csrf.
 Возврат `403` из-за отсутствующего CSRF/чужого Origin не должен сам по себе отзывать сессию.
 
@@ -166,27 +162,20 @@ JWT, OTP, stack trace или внутренние идентификаторы �
 Verify и refresh устанавливают **два отдельных** заголовка Set-Cookie.
 В OpenAPI имя заголовка одно, examples показывают каждую cookie отдельно; объединять их через запятую нельзя.
 Refresh обновляет Max-Age и срок серверной сессии от текущего момента.
-Срок cookies не должен превышать срок JWT; при дробной конфигурации округление срока cookie вниз, JWT не выдаётся на нулевой срок.
-Минимальную точность TTL перед реализацией нужно согласовать, поскольку config допускает положительные доли секунды.
-Logout, успешное удаление и недействительная сессия очищают cookies с теми же Path/Domain и `Max-Age=0`.
+Cookie Manager использует фактический JWT exp и округляет Max-Age вниз до целых секунд. Если одному из токенов осталось меньше секунды, пара cookies не устанавливается.
+Успешные Logout и ConfirmDelete очищают cookies с теми же Path/Domain и `Max-Age=0`.
 В development Secure соответствует `AUTH_COOKIE_SECURE` (по умолчанию false).
 
-Схемы `AccessCookie` и `RefreshCookie` — `type: apiKey`, `in: cookie` с указанными именами.
-`CSRFToken` — `type: apiKey`, `in: header`, `name: X-CSRF-Token`.
-Один объект security означает AND, несколько объектов — OR; поэтому logout имеет две альтернативы,
-но каждая требует CSRF. У публичных операций явно `security: []`.
+Схемы `accessCookie` и `refreshCookie` — `type: apiKey`, `in: cookie` с указанными именами.
+`csrfToken` — `type: apiKey`, `in: header`, `name: X-CSRF-Token`.
+Один объект security означает AND, несколько объектов — OR. Refresh и Logout требуют refresh cookie и CSRF. GET CSRF допускает access или refresh cookie. У публичных операций явно `security: []`.
 Это соответствует [OpenAPI 3.0.3](https://spec.openapis.org/oas/v3.0.3.html#security-requirement-object).
 Cookie authentication в браузерном Swagger UI не заменяет настоящий клиентский CSRF-flow;
 модель описывается согласно [Cookie Authentication](https://swagger.io/docs/specification/v3_0/authentication/cookie-authentication/).
 
-## Противоречия и границы текущего этапа
+## Настройки развёртывания
 
-- Конфигурация и генератор принимают только шесть цифр согласно контракту v1.
-- Контракт фиксирует SameSite=Lax, конфиг разрешает strict/none. До реализации закрепить `AUTH_COOKIE_SAME_SITE=lax`
-  для этого контракта или явно пересмотреть документацию.
-- Политика удаления — 168h, SQL требует минимум 168h, а конфиг принимает любое положительное время;
-  расхождение описано в архитектуре и остаётся нерешённым.
-- Origin allowlist/IP limits ещё не заданы в конфиге; реальные JWT, session/OTP repositories и Mail Provider отсутствуют.
-- AccountResponse не дублирует профиль Users; SQL enum `blocked` не означает, что такой аккаунт можно авторизовать.
-
-В этом этапе не добавляются handlers, repositories, middleware, JWT-код или зависимости.
+Запросы с cookie зависят от `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAME_SITE` и `AUTH_ALLOWED_ORIGINS`.
+При пустом allowlist изменяющие запросы отклоняются. Клиентский IP для OTP rate limit берётся из
+`RemoteAddr`. За reverse proxy это адрес прокси, пока в сервере не настроен список доверенных прокси.
+Email и IP-лимиты применяются при запросе challenge. Verify ограничивает число попыток для конкретного challenge.

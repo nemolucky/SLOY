@@ -60,10 +60,8 @@ func Run(ctx context.Context) error {
 	stopAnonymization := startAnonymization(ctx, cfg.Accounts.AnonymizationEnabled, anonymization.Run, log)
 	defer stopAnonymization()
 
-	server := newDelivery(cfg.Server, deps.Postgres.Ping,
-		moduleRoutes{path: "/api/v1/auth", register: auth.register},
-		accountsRoutes(accountService, auth),
-	)
+	router := newRouter(deps.Postgres.Ping, auth, newAccountsHandler(accountService, auth))
+	server := newHTTPServer(cfg.Server, router)
 
 	done := make(chan error, 1)
 	go func() { done <- server.ListenAndServe() }()

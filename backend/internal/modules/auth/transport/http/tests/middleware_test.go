@@ -11,10 +11,9 @@ import (
 	"github.com/google/uuid"
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
-	httpapi "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
-	"github.com/nemolucky/SLOY/backend/internal/modules/auth/utils"
-	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
+	httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
+	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 )
 
 type authenticatorFunc func(context.Context, domain.Secret) (*domain.Principal, error)
@@ -25,10 +24,10 @@ func (f authenticatorFunc) Authenticate(ctx context.Context, token domain.Secret
 
 func TestPrincipalContext(t *testing.T) {
 	p := domain.Principal{AccountID: uuid.New(), SessionID: uuid.New(), Role: accounts.RoleCustomer}
-	if _, ok := utils.PrincipalFromContext(t.Context()); ok {
+	if _, ok := middleware.PrincipalFromContext(t.Context()); ok {
 		t.Fatal("unexpected principal")
 	}
-	if got, ok := utils.PrincipalFromContext(utils.WithPrincipal(t.Context(), p)); !ok || got != p {
+	if got, ok := middleware.PrincipalFromContext(middleware.WithPrincipal(t.Context(), p)); !ok || got != p {
 		t.Fatal("principal lost")
 	}
 }
@@ -60,7 +59,7 @@ func TestAuthenticateMiddleware(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls, nextCalls := 0, 0
-			authenticate := httpapi.Authenticate(authenticatorFunc(func(_ context.Context, token domain.Secret) (*domain.Principal, error) {
+			authenticate := middleware.Authenticate(authenticatorFunc(func(_ context.Context, token domain.Secret) (*domain.Principal, error) {
 				calls++
 				if token != "fixture" {
 					t.Fatal("wrong cookie passed")
@@ -78,7 +77,7 @@ func TestAuthenticateMiddleware(t *testing.T) {
 			w := httptest.NewRecorder()
 			authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				nextCalls++
-				if got, ok := utils.PrincipalFromContext(r.Context()); !ok || got != principal {
+				if got, ok := middleware.PrincipalFromContext(r.Context()); !ok || got != principal {
 					t.Fatal("principal lost")
 				}
 				w.WriteHeader(http.StatusNoContent)
@@ -108,10 +107,10 @@ func TestRequireRole(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/protected", nil)
 			if tc.role != "" {
-				req = req.WithContext(utils.WithPrincipal(req.Context(), domain.Principal{Role: tc.role}))
+				req = req.WithContext(middleware.WithPrincipal(req.Context(), domain.Principal{Role: tc.role}))
 			}
 			w := httptest.NewRecorder()
-			httpapi.RequireRole(tc.allowed...)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			middleware.RequireRole(tc.allowed...)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				if tc.status != 204 {
 					t.Error("unauthorized handler invocation")
 				}
@@ -150,7 +149,7 @@ func TestAuthenticateRejectsDuplicateAccessCookie(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/accounts/me", nil)
 	req.Header.Set("Cookie", "access_token=first; access_token=second")
 	w := httptest.NewRecorder()
-	httpapi.Authenticate(nil, cookies)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	middleware.Authenticate(nil, cookies)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Fatal("duplicate cookie reached handler")
 	})).ServeHTTP(w, req)
 	assertAuthResponse(t, w, http.StatusUnauthorized, "unauthorized")

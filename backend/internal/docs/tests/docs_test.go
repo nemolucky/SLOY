@@ -93,15 +93,15 @@ func TestOperationsSecurityAndResponses(t *testing.T) {
 		security                  []object
 		request                   bool
 	}{
-		{"/api/v1/auth/register", "post", "authRegister", "202", []object{}, true},
-		{"/api/v1/auth/login", "post", "authLogin", "202", []object{}, true},
+		{"/api/v1/auth/register", "post", "authRegister", "200", []object{}, true},
+		{"/api/v1/auth/login", "post", "authLogin", "200", []object{}, true},
 		{"/api/v1/auth/verify", "post", "authVerify", "200", []object{}, true},
-		{"/api/v1/auth/refresh", "post", "authRefresh", "204", []object{{"RefreshCookie": []string{}, "CSRFToken": []string{}}}, false},
-		{"/api/v1/auth/logout", "post", "authLogout", "204", []object{{"AccessCookie": []string{}, "CSRFToken": []string{}}, {"RefreshCookie": []string{}, "CSRFToken": []string{}}}, false},
-		{"/api/v1/auth/csrf", "get", "authCSRF", "200", []object{{"AccessCookie": []string{}}, {"RefreshCookie": []string{}}}, false},
-		{"/api/v1/accounts/me", "get", "accountsMe", "200", []object{{"AccessCookie": []string{}}}, false},
-		{"/api/v1/accounts/me/delete", "post", "accountsRequestDelete", "202", []object{{"AccessCookie": []string{}, "CSRFToken": []string{}}}, false},
-		{"/api/v1/accounts/me", "delete", "accountsConfirmDelete", "204", []object{{"AccessCookie": []string{}, "CSRFToken": []string{}}}, true},
+		{"/api/v1/auth/refresh", "post", "authRefresh", "204", []object{{"refreshCookie": []string{}, "csrfToken": []string{}}}, false},
+		{"/api/v1/auth/logout", "post", "authLogout", "204", []object{{"refreshCookie": []string{}, "csrfToken": []string{}}}, false},
+		{"/api/v1/auth/csrf", "get", "authCSRF", "200", []object{{"accessCookie": []string{}}, {"refreshCookie": []string{}}}, false},
+		{"/api/v1/accounts/me", "get", "accountsMe", "200", []object{{"accessCookie": []string{}}}, false},
+		{"/api/v1/accounts/me/delete", "post", "accountsRequestDelete", "202", []object{{"accessCookie": []string{}, "csrfToken": []string{}}}, false},
+		{"/api/v1/accounts/me", "delete", "accountsConfirmDelete", "204", []object{{"accessCookie": []string{}, "csrfToken": []string{}}}, true},
 		{"/api/v1/accounts/restore", "post", "accountsRestore", "202", []object{}, true},
 	}
 	paths := spec["paths"].(map[string]any)
@@ -109,12 +109,8 @@ func TestOperationsSecurityAndResponses(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.id, func(t *testing.T) {
 			op := paths[tc.path].(map[string]any)[tc.method].(map[string]any)
-			status := "planned"
-			if tc.id == "accountsRestore" || tc.id == "accountsConfirmDelete" {
-				status = "implemented"
-			}
-			if op["operationId"] != tc.id || ids[tc.id] || op["x-implementation-status"] != status {
-				t.Fatal("missing/duplicate operationId or planned marker")
+			if op["operationId"] != tc.id || ids[tc.id] || op["x-implementation-status"] != "implemented" {
+				t.Fatal("missing/duplicate operationId or implementation marker")
 			}
 			ids[tc.id] = true
 			actual, _ := json.Marshal(op["security"])
@@ -174,7 +170,7 @@ func TestSecuritySchemeLocations(t *testing.T) {
 	spec, _ := generatedSpec(t)
 	schemes := spec["components"].(map[string]any)["securitySchemes"].(map[string]any)
 	for _, tc := range []struct{ key, location, name string }{
-		{"AccessCookie", "cookie", "access_token"}, {"RefreshCookie", "cookie", "refresh_token"}, {"CSRFToken", "header", "X-CSRF-Token"},
+		{"accessCookie", "cookie", "access_token"}, {"refreshCookie", "cookie", "refresh_token"}, {"csrfToken", "header", "X-CSRF-Token"},
 	} {
 		scheme := schemes[tc.key].(map[string]any)
 		if scheme["type"] != "apiKey" || scheme["in"] != tc.location || scheme["name"] != tc.name {

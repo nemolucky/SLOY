@@ -5,6 +5,7 @@ import (
 
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpresponse"
 )
 
@@ -45,10 +46,10 @@ func (h *Handler) sessionInput(w http.ResponseWriter, r *http.Request) (domain.S
 	}
 	refresh, err := h.cookies.RefreshToken(r)
 	if err != nil || refresh == "" {
-		writeAuthError(w, http.StatusUnauthorized)
+		httpresponse.AuthError(w, http.StatusUnauthorized)
 		return "", "", false
 	}
-	csrf := r.Header.Values(CSRFHeader)
+	csrf := r.Header.Values(middleware.CSRFHeader)
 	if len(csrf) != 1 || csrf[0] == "" {
 		writeUseCaseError(w, domain.ErrInvalidCSRFToken)
 		return "", "", false

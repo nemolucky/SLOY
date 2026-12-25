@@ -8,15 +8,14 @@
 
 **Уже есть:** типизированные конфиги Auth, Accounts, Mail и `APP_ENV`, их валидация;
 общие PostgreSQL/Redis-клиенты в `internal/shared`, конструкторы в `pkg`;
-HTTP-сборка в `internal/app/delivery.go`, health-маршруты и SQL-схема.
+HTTP-сборка в `internal/app/router.go`, health-маршруты и SQL-схема.
 Accounts управляет учётной записью, Users — профилем. Verify использует публичные контракты обоих модулей.
 Auth реализует Register, Login, Verify, Refresh и Logout на уровне usecase. Verify обрабатывает register, login и restore OTP.
 Подключены `GET /api/v1/auth/csrf`, `GET /api/v1/accounts/me`, `POST /api/v1/accounts/me/delete`,
 `DELETE /api/v1/accounts/me` и публичный `POST /api/v1/accounts/restore`.
 Запрос восстановления проверяет Origin и Content-Type. Auth и Accounts используют по одной структуре HTTP Handler и один общий Cookie Manager.
-Методы Auth Register, Login, Verify, Refresh и Logout готовы, регистрация их POST-маршрутов отложена.
-Register и Login возвращают `200` по требованиям к handler; действующий OpenAPI-контракт пока описывает `202`.
-Перед регистрацией маршрутов нужно согласовать эти статусы.
+Все десять маршрутов зарегистрированы под `/api/v1`. Register и Login возвращают `200`,
+а запрос OTP для удаления и восстановления возвращает `202`.
 Refresh и Logout читают refresh cookie и `X-CSRF-Token`. Refresh сохраняет cookies при ошибках, чтобы запоздавший ответ не очистил токены другого запроса.
 Фоновая анонимизация аккаунтов подключена к жизненному циклу приложения.
 
@@ -33,7 +32,7 @@ Refresh и Logout читают refresh cookie и `X-CSRF-Token`. Refresh сох�
 | Redis | Временные OTP, сессии, индекс сессий и rate limits |
 | Mail Provider | В development/test доступен вывод письма в локальный лог. Для production нужен другой провайдер |
 
-`internal/app` собирает зависимости из `shared` и подключает маршруты через `moduleRoutes`.
+`internal/app` собирает зависимости из `shared`. `router.go` задаёт API prefix и распределение middleware, а `routes.go` модулей регистрируют методы уже созданных handlers.
 Модули не создают собственные пулы и не импортируют чужие репозитории.
 Accounts владеет операциями над существующей таблицей `auth.accounts`: имя SQL-схемы не определяет владельца Go-модуля.
 
@@ -284,23 +283,31 @@ r.With(auth.requireOrigin, auth.authenticate, auth.requireCSRF).Patch("/resource
 6. ERD в локальном задании на миграции отражает целевую модель, а не все гарантии SQL: например, наличие чата/истории
    для каждого заказа требует операций приложения. Это не основание добавлять новые ограничения в этом документе.
 
-## 7. Предварительный HTTP API
+## 7. HTTP API
 
-Все маршруты ниже запланированы. DTO, коды ошибок и cookie/security-политика зафиксированы в [REST-контрактах](auth-accounts-api.md); машиночитаемая спецификация генерируется существующим `WriteSpec`.
-«Access» означает также действующую Redis-сессию и разрешённое состояние аккаунта.
-
-| Метод и маршрут | Назначение | Требования |
+| Метод и путь | Успех | Middleware и проверка доступа |
 | --- | --- | --- |
-| `POST /api/v1/auth/register` | Запрос OTP регистрации, без создания аккаунта | Публичный; Origin, email/IP limits, cooldown; унифицированный ответ |
-| `POST /api/v1/auth/login` | Запрос OTP входа | Публичный; те же проверки, без раскрытия наличия аккаунта |
-| `POST /api/v1/auth/verify` | Погасить OTP register/login/restore; создать/найти/восстановить аккаунт по назначению, затем выдать новую сессию | Публичный; Origin, challenge, код, попытки и IP limits; delete challenge здесь не выдаёт сессию |
-| `POST /api/v1/auth/refresh` | Ротация JWT и продление сессии | Текущий refresh cookie, сессия, состояние аккаунта, Origin и CSRF; действующий access не обязателен |
-| `POST /api/v1/auth/logout` | Отозвать текущую сессию и удалить cookies | Текущий refresh cookie, Origin и CSRF; действующий access не обязателен |
-| `GET /api/v1/auth/csrf` | Получить CSRF текущей сессии | Access либо текущий refresh при истёкшем/отсутствующем access; состояние аккаунта, доверенный origin/CORS, no-store |
-| `GET /api/v1/accounts/me` | Получить учётную запись; профиль Users не подразумевается | Access; CSRF для чтения не требуется |
-| `POST /api/v1/accounts/me/delete` | Выдать дополнительный OTP для удаления на email аккаунта | Access и CSRF; cooldown и общие лимиты; challenge связан с аккаунтом/сессией |
-| `DELETE /api/v1/accounts/me` | Подтвердить удаление кодом, выполнить soft delete и отзыв всех сессий | Access, CSRF и одноразовый delete OTP той же сессии; проверка и погашение через контракт Auth |
-| `POST /api/v1/accounts/restore` | Запросить OTP восстановления удалённого аккаунта | Публичный; Origin, общие лимиты, унифицированный ответ; завершение через `/auth/verify` с назначением restore |
+| `POST /api/v1/auth/register` | `200` challenge | Origin, JSON |
+| `POST /api/v1/auth/login` | `200` challenge | Origin, JSON |
+| `POST /api/v1/auth/verify` | `200` account, CSRF, cookies | Origin, JSON; назначение OTP определяется на сервере |
+| `POST /api/v1/auth/refresh` | `204`, новые cookies | Origin; handler передаёт refresh cookie и CSRF в usecase |
+| `POST /api/v1/auth/logout` | `204`, очистка cookies | Origin; handler передаёт refresh cookie и CSRF в usecase |
+| `GET /api/v1/auth/csrf` | `200` CSRF | Handler принимает access или текущий refresh при отсутствующем/истёкшем access |
+| `POST /api/v1/accounts/restore` | `202` challenge | Origin, JSON |
+| `GET /api/v1/accounts/me` | `200` account | Authenticate, роль customer/admin; CSRF пропускает GET |
+| `POST /api/v1/accounts/me/delete` | `202` challenge | Origin, Authenticate, роль customer/admin, CSRF |
+| `DELETE /api/v1/accounts/me` | `204`, очистка cookies | Origin, Authenticate, роль customer/admin, CSRF, JSON |
+
+Origin пропускает GET, HEAD и OPTIONS. При отсутствии Origin для изменяющего запроса проверяется
+origin из Referer. Auth-маршруты и Accounts Restore находятся в публичных группах.
+JSON middleware применяется только к маршрутам с JSON body. На сервере используются Request ID,
+Panic Recovery и настройки таймаутов `net/http`. Декодер JSON ограничивает тело запроса 4096 байтами.
+Общего request logger и middleware с отдельным дедлайном запроса в текущем сервере нет.
+
+Новый модуль получает handler в Composition Root. В его `transport/http/routes.go` регистрируются
+относительные маршруты. В `internal/app/router.go` выбираются префикс и публичная или защищённая группа.
+Запустите `make docs` из `backend`, чтобы сгенерировать [OpenAPI](openapi.json) из `internal/docs.WriteSpec`.
+Тесты сравнивают набор методов и путей спецификации с роутером. Данные DTO и ошибки описаны в [REST-контрактах](auth-accounts-api.md).
 
 ## 8. Последовательности
 

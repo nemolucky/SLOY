@@ -4,7 +4,7 @@ import (
 	"net/http"
 
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
-	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
+	httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
 )
 
 type Handler struct {

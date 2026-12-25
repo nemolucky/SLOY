@@ -3,38 +3,34 @@ package docs
 // Auth/Accounts operations describe the public API contracts.
 func authAccountsPaths() object {
 	public := []object{}
-	access := []object{{"AccessCookie": []string{}}}
-	accessCSRF := []object{{"AccessCookie": []string{}, "CSRFToken": []string{}}}
-	refreshCSRF := []object{{"RefreshCookie": []string{}, "CSRFToken": []string{}}}
-	either := []object{{"AccessCookie": []string{}}, {"RefreshCookie": []string{}}}
-	eitherCSRF := []object{
-		{"AccessCookie": []string{}, "CSRFToken": []string{}},
-		{"RefreshCookie": []string{}, "CSRFToken": []string{}},
-	}
+	access := []object{{"accessCookie": []string{}}}
+	accessCSRF := []object{{"accessCookie": []string{}, "csrfToken": []string{}}}
+	refreshCSRF := []object{{"refreshCookie": []string{}, "csrfToken": []string{}}}
+	either := []object{{"accessCookie": []string{}}, {"refreshCookie": []string{}}}
 
-	register := challengeOperation("Auth", "authRegister", "Запросить OTP регистрации")
-	login := challengeOperation("Auth", "authLogin", "Запросить OTP входа")
-	restore := challengeOperation("Accounts", "accountsRestore", "Запросить OTP восстановления")
-	restore["x-implementation-status"] = "implemented"
+	register := challengeOperation("Auth", "authRegister", "Запросить OTP регистрации", "200")
+	login := challengeOperation("Auth", "authLogin", "Запросить OTP входа", "200")
+	restore := challengeOperation("Accounts", "accountsRestore", "Запросить OTP восстановления", "202")
 	restore["description"] = "Канонизация email, Origin, общие лимиты и cooldown. Для неподходящего аккаунта возвращается нейтральный challenge без отправки OTP."
 
 	verify := operation("Auth", "authVerify", "Подтвердить OTP и создать сессию", public,
-		responses("200", jsonResponse("Аккаунт, CSRF и две JWT cookies. JWT отсутствуют в JSON.", "VerifyResponse", "TokenCookies"), "400", "403", "409", "429", "500", "503"))
+		responses("200", jsonResponse("Аккаунт, CSRF и две JWT cookies. JWT отсутствуют в JSON.", "VerifyResponse", "TokenCookies"), "400", "403", "409", "500", "503"))
 	verify["requestBody"] = jsonRequest("OTPVerificationRequest")
 	verify["responses"].(object)["400"] = ref("responses", "InvalidOTPOrRequest")
-	verify["description"] = "Планируемый контракт. Назначение register/login/restore определяется серверным challenge, не клиентским полем. Delete challenge здесь не принимается. Состояние аккаунта раскрывается только после проверки владения email."
+	verify["responses"].(object)["403"] = ref("responses", "OriginForbidden")
+	verify["description"] = "Назначение register/login/restore определяется серверным challenge, не клиентским полем. Delete challenge здесь не принимается. Состояние аккаунта раскрывается только после проверки владения email."
 
 	refresh := operation("Auth", "authRefresh", "Ротировать токены и продлить сессию", refreshCSRF,
-		responses("204", emptyResponse("Новые access/refresh cookies; сессия продлена на AUTH_REFRESH_TTL. Тела ответа нет.", "TokenCookies"), "400", "401", "403", "429", "500", "503"))
-	refresh["description"] = "Планируемый контракт. Тело запроса отсутствует. Access не требуется. Нужны текущий refresh и CSRF. Старый корректный refresh приводит к отзыву сессии, 401 и очистке cookies."
+		responses("204", emptyResponse("Новые access/refresh cookies; сессия продлена на AUTH_REFRESH_TTL. Тела ответа нет.", "TokenCookies"), "400", "401", "403", "500", "503"))
+	refresh["description"] = "Тело запроса отсутствует. Access не требуется. Нужны текущий refresh и CSRF. Повторное использование refresh приводит к отзыву сессии и 401. Ошибочные ответы не меняют cookies."
 
-	logout := operation("Auth", "authLogout", "Отозвать текущую сессию", eitherCSRF,
-		responses("204", emptyResponse("Текущая сессия отозвана, обе cookies очищены; тела нет.", "ClearedCookies"), "400", "401", "403", "429", "500", "503"))
-	logout["description"] = "Планируемый контракт. Тело запроса отсутствует. Access + CSRF либо текущий refresh + CSRF при отсутствующем/истёкшем access. Недействительная сессия даёт 401; это не безусловный идемпотентный logout."
+	logout := operation("Auth", "authLogout", "Отозвать текущую сессию", refreshCSRF,
+		responses("204", emptyResponse("Текущая сессия отозвана, обе cookies очищены; тела нет.", "ClearedCookies"), "400", "401", "403", "500", "503"))
+	logout["description"] = "Тело запроса отсутствует. Нужны refresh cookie и X-CSRF-Token. Access не требуется. Повтор с действительным refresh и уже отозванной сессией возвращает 204. Отсутствующий или истёкший refresh возвращает 401."
 
 	csrf := operation("Auth", "authCSRF", "Получить CSRF текущей сессии", either,
-		responses("200", jsonResponse("CSRF-токен без ротации JWT и продления сессии.", "CSRFResponse", ""), "401", "403", "429", "500", "503"))
-	csrf["description"] = "Планируемый контракт. При отсутствующем/истёкшем access проверяются текущий refresh, его хеш, серверная сессия и состояние аккаунта. Сам CSRF-заголовок не нужен. Ответ нельзя кешировать."
+		responses("200", jsonResponse("CSRF-токен без ротации JWT и продления сессии.", "CSRFResponse", ""), "401", "403", "503"))
+	csrf["description"] = "При отсутствующем/истёкшем access проверяются текущий refresh, его хеш, серверная сессия и состояние аккаунта. Сам CSRF-заголовок не нужен. Ответ нельзя кешировать."
 
 	me := operation("Accounts", "accountsMe", "Получить текущую учётную запись", access,
 		responses("200", jsonResponse("Учётная запись без профиля Users и без полей удаления.", "AccountResponse", ""), "401", "403", "500", "503"))
@@ -44,14 +40,13 @@ func authAccountsPaths() object {
 	requestDelete["description"] = "Тело запроса отсутствует; email берётся из аккаунта. Challenge привязан к аккаунту и инициирующей сессии; применяются общие email/IP limits и cooldown."
 
 	confirmDelete := operation("Accounts", "accountsConfirmDelete", "Подтвердить soft delete аккаунта", accessCSRF,
-		responses("204", emptyResponse("Soft delete подтверждён PostgreSQL. Отзыв сессий выполняется после удаления, обе cookies очищаются; тела нет.", "ClearedCookies"), "400", "401", "403", "409", "429", "500", "503"))
-	confirmDelete["x-implementation-status"] = "implemented"
+		responses("204", emptyResponse("Soft delete подтверждён PostgreSQL. Отзыв сессий выполняется после удаления, обе cookies очищаются; тела нет.", "ClearedCookies"), "400", "401", "403", "409", "500", "503"))
 	confirmDelete["requestBody"] = jsonRequest("OTPVerificationRequest")
 	confirmDelete["responses"].(object)["400"] = ref("responses", "InvalidOTPOrRequest")
 	confirmDelete["description"] = "Принимается только delete challenge того же аккаунта и сессии. После подтверждённого soft delete сервер пытается отозвать все сессии; ошибка отзыва логируется и сохраняется ответ 204. Обе cookies очищаются через общий cookie manager."
 
 	for _, op := range []object{register, login, restore, verify, refresh, logout, requestDelete, confirmDelete} {
-		op["parameters"] = []object{ref("parameters", "Origin")}
+		op["parameters"] = []object{ref("parameters", "Origin"), ref("parameters", "Referer")}
 	}
 	return object{
 		"/api/v1/auth/register":      object{"post": register},
@@ -66,20 +61,20 @@ func authAccountsPaths() object {
 	}
 }
 
-func challengeOperation(tag, id, summary string) object {
+func challengeOperation(tag, id, summary, success string) object {
 	op := operation(tag, id, summary, []object{},
-		responses("202", jsonResponse("Единый ответ независимо от существования, блокировки или удаления аккаунта; отправка письма не гарантируется этим ответом.", "ChallengeResponse", ""), "400", "403", "429", "500", "503"))
+		responses(success, jsonResponse("Единый ответ независимо от существования, блокировки или удаления аккаунта; отправка письма не гарантируется этим ответом.", "ChallengeResponse", ""), "400", "403", "429", "500", "503"))
 	op["requestBody"] = jsonRequest("EmailRequest")
 	op["responses"].(object)["403"] = ref("responses", "OriginForbidden")
-	op["description"] = "Планируемый контракт. Канонизация email, Origin, общие лимиты и cooldown. Наличие аккаунта не меняет статус, форму ответа или TTL. Для неподходящего сценария возвращается неотличимый challenge без отправки OTP. 409 здесь не возвращается."
+	op["description"] = "Канонизация email, Origin, общие лимиты и cooldown. Наличие аккаунта не меняет статус, форму ответа или TTL. Для неподходящего сценария возвращается неотличимый challenge без отправки OTP. 409 здесь не возвращается."
 	return op
 }
 
 func operation(tag, id, summary string, security []object, result object) object {
 	return object{
 		"tags": []string{tag}, "operationId": id, "summary": summary,
-		"description":             "Планируемый контракт; handler пока не реализован. Все ответы имеют Cache-Control: no-store.",
-		"x-implementation-status": "planned", "security": security, "responses": result,
+		"description":             "Все ответы имеют Cache-Control: no-store.",
+		"x-implementation-status": "implemented", "security": security, "responses": result,
 	}
 }
 

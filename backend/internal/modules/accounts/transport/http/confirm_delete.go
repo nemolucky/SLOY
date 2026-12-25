@@ -4,14 +4,14 @@ import (
 	"net/http"
 
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
-	"github.com/nemolucky/SLOY/backend/internal/modules/auth/utils"
+	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpdto"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httprequest"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpresponse"
 )
 
 func (h *Handler) ConfirmDelete(w http.ResponseWriter, r *http.Request) {
-	principal, ok := utils.PrincipalFromContext(r.Context())
+	principal, ok := middleware.PrincipalFromContext(r.Context())
 	if !ok {
 		httpresponse.Error(w, http.StatusUnauthorized, "unauthorized", "Authentication required")
 		return
