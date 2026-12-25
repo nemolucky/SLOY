@@ -7,16 +7,17 @@ import (
 	authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 )
 
-func accountsRoutes(reader accountshttp.MeReader, auth *authHTTP) moduleRoutes {
+func accountsRoutes(reader accountshttp.UseCase, auth *authHTTP) moduleRoutes {
+	handler := accountshttp.NewHandler(reader, auth.usecase, auth.cookies)
 	return moduleRoutes{
 		path: "/api/v1/accounts",
 		register: func(r chi.Router) {
 			r.With(auth.authenticate, authhttp.RequireRole(accounts.RoleCustomer, accounts.RoleAdmin)).
-				Get("/me", accountshttp.Me(reader))
-			r.With(auth.requireOrigin, authhttp.RequireJSON).Post("/restore", accountshttp.RequestRestore(auth.usecase))
+				Get("/me", handler.Me)
+			r.With(auth.requireOrigin, authhttp.RequireJSON).Post("/restore", handler.Restore)
 			protected := r.With(auth.requireOrigin, auth.authenticate, auth.requireCSRF)
-			protected.Post("/me/delete", accountshttp.RequestDelete(auth.usecase))
-			protected.Delete("/me", accountshttp.ConfirmDelete(auth.usecase, auth.cookies))
+			protected.Post("/me/delete", handler.RequestDelete)
+			protected.Delete("/me", handler.ConfirmDelete)
 		},
 	}
 }

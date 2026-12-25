@@ -119,12 +119,6 @@ func TestRequireOriginAndJSON(t *testing.T) {
 	}
 }
 
-type csrfTokenGetterFunc func(context.Context, domain.Secret, domain.Secret) (domain.Secret, error)
-
-func (f csrfTokenGetterFunc) GetCSRFToken(ctx context.Context, a, r domain.Secret) (domain.Secret, error) {
-	return f(ctx, a, r)
-}
-
 func TestGetCSRFToken(t *testing.T) {
 	cookies, err := httpcookies.New(false, "lax")
 	if err != nil {
@@ -141,12 +135,12 @@ func TestGetCSRFToken(t *testing.T) {
 		req.AddCookie(&http.Cookie{Name: httpcookies.AccessCookieName, Value: "access"})
 		req.AddCookie(&http.Cookie{Name: httpcookies.RefreshCookieName, Value: "refresh"})
 		w := httptest.NewRecorder()
-		httpapi.GetCSRFToken(csrfTokenGetterFunc(func(_ context.Context, a, r domain.Secret) (domain.Secret, error) {
+		httpapi.NewHandler(authStub{csrf: func(_ context.Context, a, r domain.Secret) (domain.Secret, error) {
 			if a != "access" || r != "refresh" {
 				t.Fatal("cookies not forwarded")
 			}
 			return "fixture", tc.err
-		}), cookies).ServeHTTP(w, req)
+		}}, cookies).GetCSRFToken(w, req)
 		if w.Code != tc.status || w.Header().Get("Cache-Control") != "no-store" ||
 			w.Header().Get("Access-Control-Allow-Origin") != "" || w.Header().Get("Set-Cookie") != "" ||
 			(w.Body.String() == "{\"csrf_token\":\"fixture\"}\n") != (tc.err == nil) {
@@ -165,7 +159,7 @@ func TestGetCSRFTokenRejectsAmbiguousCookies(t *testing.T) {
 		req.Header.Add("Cookie", name+"=first")
 		req.Header.Add("Cookie", name+"=second")
 		w := httptest.NewRecorder()
-		httpapi.GetCSRFToken(nil, cookies).ServeHTTP(w, req)
+		httpapi.NewHandler(nil, cookies).GetCSRFToken(w, req)
 		assertAuthResponse(t, w, http.StatusUnauthorized, "unauthorized")
 	}
 }

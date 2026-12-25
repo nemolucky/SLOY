@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -13,10 +12,6 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpresponse"
 )
-
-type Authenticator interface {
-	Authenticate(context.Context, domain.Secret) (*domain.Principal, error)
-}
 
 func Authenticate(authenticator Authenticator, cookies *httpcookies.Manager) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -63,7 +58,8 @@ func authenticationStatus(err error) int {
 	case errors.Is(err, accounts.ErrAccountBlocked):
 		return http.StatusForbidden
 	case errors.Is(err, domain.ErrInvalidToken), errors.Is(err, domain.ErrTokenExpired),
-		errors.Is(err, domain.ErrInvalidTokenType), errors.Is(err, domain.ErrSessionNotFound),
+		errors.Is(err, domain.ErrInvalidTokenType), errors.Is(err, domain.ErrRefreshTokenMismatch),
+		errors.Is(err, domain.ErrRefreshTokenReused), errors.Is(err, domain.ErrSessionNotFound),
 		errors.Is(err, domain.ErrSessionExpired), errors.Is(err, domain.ErrSessionAccountMismatch),
 		errors.Is(err, usecase.ErrAccountUnavailable), errors.Is(err, accounts.ErrAccountNotFound),
 		errors.Is(err, accounts.ErrAccountDeleted), errors.Is(err, accounts.ErrAccountAnonymized):

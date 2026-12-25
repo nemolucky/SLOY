@@ -27,12 +27,12 @@ type authHTTP struct {
 	authenticate  func(http.Handler) http.Handler
 	requireCSRF   func(http.Handler) http.Handler
 	requireOrigin func(http.Handler) http.Handler
-	getCSRFToken  http.HandlerFunc
+	handler       *authhttp.Handler
 }
 
 func (a *authHTTP) register(r chi.Router) {
 	r.Use(a.requireOrigin)
-	r.Get("/csrf", a.getCSRFToken)
+	r.Get("/csrf", a.handler.GetCSRFToken)
 }
 
 func newAuth(cfg config.AuthConfig, accountsCfg config.AccountsConfig, deps *shared.Shared, provider *mail.LogProvider, accountService *accounts.UseCase, profiles usecase.ProfileCreator) (*authHTTP, error) {
@@ -72,6 +72,6 @@ func newAuth(cfg config.AuthConfig, accountsCfg config.AccountsConfig, deps *sha
 		authenticate:  authhttp.Authenticate(authUseCase, cookies),
 		requireCSRF:   authhttp.RequireCSRF(authUseCase),
 		requireOrigin: authhttp.RequireOrigin(cfg.AllowedOrigins),
-		getCSRFToken:  authhttp.GetCSRFToken(authUseCase, cookies),
+		handler:       authhttp.NewHandler(authUseCase, cookies),
 	}, nil
 }

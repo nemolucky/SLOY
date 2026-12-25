@@ -1,10 +1,10 @@
 package httpapi
 
 import (
-	"mime"
 	"net/http"
 	"strings"
 
+	"github.com/nemolucky/SLOY/backend/internal/transport/httprequest"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpresponse"
 	"github.com/nemolucky/SLOY/backend/pkg/httporigin"
 )
@@ -32,13 +32,9 @@ func RequireOrigin(origins []string) func(http.Handler) http.Handler {
 
 func RequireJSON(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		values := r.Header.Values("Content-Type")
-		if len(values) == 1 {
-			mediaType, _, err := mime.ParseMediaType(values[0])
-			if err == nil && mediaType == "application/json" {
-				next.ServeHTTP(w, r)
-				return
-			}
+		if httprequest.IsJSON(r) {
+			next.ServeHTTP(w, r)
+			return
 		}
 		httpresponse.Error(w, http.StatusBadRequest, "invalid_request", "Expected application/json")
 	})

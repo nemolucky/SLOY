@@ -47,7 +47,7 @@ func (r *RedisSessions) Create(ctx context.Context, s domain.Session) error {
 func (r *RedisSessions) GetByID(ctx context.Context, id uuid.UUID) (*domain.Session, error) {
 	fields, err := r.client.HGetAll(ctx, sessionKey(id)).Result()
 	if err != nil {
-		return nil, fmt.Errorf("auth: read session: %w", err)
+		return nil, fmt.Errorf("%w: read session: %w", usecase.ErrDependencyUnavailable, err)
 	}
 	if len(fields) == 0 {
 		return nil, domain.ErrSessionNotFound
@@ -113,7 +113,7 @@ func (r *RedisSessions) RevokeAll(ctx context.Context, accountID uuid.UUID, thro
 func (r *RedisSessions) run(ctx context.Context, op string, script *redis.Script, keys []string, args ...any) error {
 	result, err := script.Run(ctx, r.client, keys, args...).Text()
 	if err != nil {
-		return fmt.Errorf("auth: %s session: %w", op, err)
+		return fmt.Errorf("%w: %s session: %w", usecase.ErrDependencyUnavailable, op, err)
 	}
 	switch result {
 	case "ok":

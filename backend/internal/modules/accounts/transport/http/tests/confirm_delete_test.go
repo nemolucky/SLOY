@@ -15,12 +15,6 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
 )
 
-type confirmDeleteFunc func(context.Context, auth.ConfirmDeleteInput) error
-
-func (f confirmDeleteFunc) ConfirmDelete(ctx context.Context, input auth.ConfirmDeleteInput) error {
-	return f(ctx, input)
-}
-
 func TestConfirmDelete(t *testing.T) {
 	cookies, err := httpcookies.New(true, "lax")
 	if err != nil {
@@ -50,13 +44,13 @@ func TestConfirmDelete(t *testing.T) {
 			}
 			called := false
 			w := httptest.NewRecorder()
-			httpapi.ConfirmDelete(confirmDeleteFunc(func(_ context.Context, got auth.ConfirmDeleteInput) error {
+			httpapi.NewHandler(nil, authStub{confirmDelete: func(_ context.Context, got auth.ConfirmDeleteInput) error {
 				called = true
 				if got.AccountID != p.AccountID || got.SessionID != p.SessionID || got.ChallengeID != id || got.Code != "012345" {
 					t.Fatal("wrong confirmation input")
 				}
 				return tc.err
-			}), cookies).ServeHTTP(w, req)
+			}}, cookies).ConfirmDelete(w, req)
 			if w.Code != tc.want || called != tc.wantCalls || w.Header().Get("Cache-Control") != "no-store" {
 				t.Fatalf("unexpected HTTP %d (called=%t)", w.Code, called)
 			}

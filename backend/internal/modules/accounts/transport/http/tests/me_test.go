@@ -51,7 +51,7 @@ func TestMe(t *testing.T) {
 			created := time.Date(2026, 12, 24, 17, 0, 0, 0, time.FixedZone("fixture", 3*3600))
 			updated := created.Add(time.Minute)
 			called := false
-			handler := httpapi.Me(meReaderFunc(func(_ context.Context, gotID uuid.UUID) (*domain.Account, error) {
+			handler := httpapi.NewHandler(meReaderFunc(func(_ context.Context, gotID uuid.UUID) (*domain.Account, error) {
 				called = true
 				if gotID != id {
 					t.Fatal("account ID must come from Principal")
@@ -60,14 +60,14 @@ func TestMe(t *testing.T) {
 					return nil, tc.err
 				}
 				return &domain.Account{ID: id, Email: &email, Role: tc.role, Status: domain.StatusActive, CreatedAt: created, UpdatedAt: updated}, nil
-			}))
+			}), nil, nil).Me
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/accounts/me?account_id="+otherID, strings.NewReader(`{"account_id":"`+otherID+`"}`))
 			req.Header.Set("X-Account-ID", otherID)
 			if tc.principal {
 				req = req.WithContext(utils.WithPrincipal(req.Context(), authdomain.Principal{AccountID: id, SessionID: uuid.New(), Role: tc.role}))
 			}
 			res := httptest.NewRecorder()
-			handler.ServeHTTP(res, req)
+			handler(res, req)
 			if res.Code != tc.status || res.Header().Get("Cache-Control") != "no-store" ||
 				res.Header().Get("Content-Type") != "application/json" || called != tc.principal {
 				t.Fatalf("unexpected response: HTTP %d, handler called %t", res.Code, called)

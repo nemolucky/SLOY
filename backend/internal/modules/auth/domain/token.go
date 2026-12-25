@@ -30,6 +30,8 @@ type TokenClaims struct {
 }
 
 type TokenPair struct {
-	AccessToken  Secret
-	RefreshToken Secret
+	AccessExpiresAt  time.Time
+	RefreshExpiresAt time.Time
+	AccessToken      Secret
+	RefreshToken     Secret
 }

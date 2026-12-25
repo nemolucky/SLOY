@@ -37,6 +37,7 @@ import (
 	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
 	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpcookies"
+	"github.com/nemolucky/SLOY/backend/internal/transport/httpdto"
 	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 	"github.com/redis/go-redis/v9"
 )
@@ -173,6 +174,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 	}
 	profiles := users.NewProfiles(usersrepo.NewPostgres(pool))
 	r := newUseCase(profiles, tx)
+	accountsHandler := accountshttp.NewHandler(accountsService, r, cookies)
 	t.Run("register then login", func(t *testing.T) {
 		input := auth.RegisterInput{Email: "verify@example.test", IP: netip.MustParseAddr("192.0.2.1")}
 		challenge, err := r.Register(ctx, input)
@@ -343,7 +345,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		must(t, err)
 		loggedClaims, err := manager.ValidateRefreshToken(logged.RefreshToken, time.Now())
 		must(t, err)
-		me := authhttp.Authenticate(r, cookies)(authhttp.RequireRole(accountdomain.RoleCustomer, accountdomain.RoleAdmin)(accountshttp.Me(accountsService)))
+		me := authhttp.Authenticate(r, cookies)(authhttp.RequireRole(accountdomain.RoleCustomer, accountdomain.RoleAdmin)(http.HandlerFunc(accountsHandler.Me)))
 		getMe := func(access domain.Secret) *httptest.ResponseRecorder {
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/accounts/me", nil).WithContext(ctx)
 			req.AddCookie(&http.Cookie{Name: httpcookies.AccessCookieName, Value: string(access)})
@@ -355,7 +357,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		if res.Code != http.StatusOK || res.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("Accounts Me after login: HTTP %d", res.Code)
 		}
-		var response accountshttp.AccountResponse
+		var response httpdto.AccountResponse
 		must(t, json.Unmarshal(res.Body.Bytes(), &response))
 		if response.ID != logged.Account.ID || response.Email != input.Email {
 			t.Fatal("Accounts Me returned the wrong account")
@@ -497,7 +499,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		}
 		var inputChallengeID uuid.UUID
 		const origin = "https://app.example.test"
-		handler := authhttp.RequireOrigin([]string{origin})(authhttp.Authenticate(r, cookies)(authhttp.RequireCSRF(r)(accountshttp.RequestDelete(r))))
+		handler := authhttp.RequireOrigin([]string{origin})(authhttp.Authenticate(r, cookies)(authhttp.RequireCSRF(r)(http.HandlerFunc(accountsHandler.RequestDelete))))
 		for _, attempt := range []struct {
 			origin, csrf bool
 			want         int
@@ -517,7 +519,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 				t.Fatalf("delete OTP HTTP %d, want %d", res.Code, attempt.want)
 			}
 			if attempt.want == http.StatusAccepted {
-				var challenge accountshttp.ChallengeResponse
+				var challenge httpdto.ChallengeResponse
 				must(t, json.Unmarshal(res.Body.Bytes(), &challenge))
 				if challenge.ChallengeID == uuid.Nil || challenge.ExpiresIn != 300 || challenge.ResendAfter != 60 {
 					t.Fatal("invalid HTTP challenge")
@@ -714,7 +716,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 					req.Header.Set("Content-Type", "application/json")
 					req.Header.Set(authhttp.CSRFHeader, string(current.CSRFToken))
 					res := httptest.NewRecorder()
-					authhttp.RequireOrigin([]string{"https://app.example.test"})(authhttp.Authenticate(r, cookies)(authhttp.RequireCSRF(r)(accountshttp.ConfirmDelete(r, cookies)))).ServeHTTP(res, req)
+					authhttp.RequireOrigin([]string{"https://app.example.test"})(authhttp.Authenticate(r, cookies)(authhttp.RequireCSRF(r)(http.HandlerFunc(accountsHandler.ConfirmDelete)))).ServeHTTP(res, req)
 					if res.Code != http.StatusNoContent || res.Body.Len() != 0 {
 						t.Fatalf("DELETE: HTTP %d", res.Code)
 					}
@@ -881,11 +883,11 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Origin", "https://app.example.test")
 		res := httptest.NewRecorder()
-		authhttp.RequireOrigin([]string{"https://app.example.test"})(authhttp.RequireJSON(accountshttp.RequestRestore(r))).ServeHTTP(res, req)
+		authhttp.RequireOrigin([]string{"https://app.example.test"})(authhttp.RequireJSON(http.HandlerFunc(accountsHandler.Restore))).ServeHTTP(res, req)
 		if res.Code != http.StatusAccepted || res.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("restore request: HTTP %d", res.Code)
 		}
-		var response accountshttp.ChallengeResponse
+		var response httpdto.ChallengeResponse
 		must(t, json.Unmarshal(res.Body.Bytes(), &response))
 		restoreInput := auth.VerifyInput{ChallengeID: response.ChallengeID, Code: "012345"}
 		challenge, err := otpRepo.GetByID(ctx, restoreInput.ChallengeID)
@@ -1129,6 +1131,61 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			must(t, b)
 		}
 	})
+	t.Run("Auth HTTP handlers issue, rotate and clear cookies", func(t *testing.T) {
+		handler := authhttp.NewHandler(r, cookies)
+		call := func(fn http.HandlerFunc, path, body, refresh, csrf string) *httptest.ResponseRecorder {
+			t.Helper()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/"+path, strings.NewReader(body)).WithContext(ctx)
+			if body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			if refresh != "" {
+				req.AddCookie(&http.Cookie{Name: httpcookies.RefreshCookieName, Value: refresh})
+			}
+			if csrf != "" {
+				req.Header.Set(authhttp.CSRFHeader, csrf)
+			}
+			w := httptest.NewRecorder()
+			fn(w, req)
+			return w
+		}
+
+		w := call(handler.Register, "register", `{"email":"auth-http@example.test"}`, "", "")
+		if w.Code != http.StatusOK || len(w.Result().Cookies()) != 0 {
+			t.Fatalf("register: HTTP %d", w.Code)
+		}
+		var challenge httpdto.ChallengeResponse
+		must(t, json.Unmarshal(w.Body.Bytes(), &challenge))
+		w = call(handler.Verify, "verify", `{"challenge_id":"`+challenge.ChallengeID.String()+`","code":"012345"}`, "", "")
+		issued := w.Result().Cookies()
+		if w.Code != http.StatusOK || len(issued) != 2 || strings.Contains(w.Body.String(), issued[0].Value) || strings.Contains(w.Body.String(), issued[1].Value) {
+			t.Fatalf("verify: HTTP %d", w.Code)
+		}
+		var verified httpdto.VerifyResponse
+		must(t, json.Unmarshal(w.Body.Bytes(), &verified))
+		access, err := manager.ValidateAccessToken(domain.Secret(issued[0].Value), time.Now())
+		must(t, err)
+		refresh, err := manager.ValidateRefreshToken(domain.Secret(issued[1].Value), time.Now())
+		must(t, err)
+		if !issued[0].Expires.Equal(access.ExpiresAt) || !issued[1].Expires.Equal(refresh.ExpiresAt) {
+			t.Fatal("cookie expiry differs from signed JWT expiry")
+		}
+		w = call(handler.Refresh, "refresh", "", issued[1].Value, verified.CSRFToken)
+		rotated := w.Result().Cookies()
+		if w.Code != 204 || len(rotated) != 2 || issued[1].Value == rotated[1].Value {
+			t.Fatalf("refresh: HTTP %d", w.Code)
+		}
+		w = call(handler.Logout, "logout", "", rotated[1].Value, verified.CSRFToken)
+		cleared := w.Result().Cookies()
+		if w.Code != 204 || len(cleared) != 2 || cleared[0].MaxAge != -1 || cleared[1].MaxAge != -1 {
+			t.Fatalf("logout: HTTP %d", w.Code)
+		}
+		w = call(handler.Logout, "logout", "", rotated[1].Value, verified.CSRFToken)
+		if w.Code != 204 || len(w.Result().Cookies()) != 2 {
+			t.Fatalf("repeated logout: HTTP %d", w.Code)
+		}
+	})
+
 	t.Run("Redis closed after commit", func(t *testing.T) {
 		email := "committed@example.test"
 		output, err := newUseCase(profiles, afterCommit{TransactionManager: tx, closeRedis: client.Close}).Verify(ctx,

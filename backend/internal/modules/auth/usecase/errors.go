@@ -25,3 +25,5 @@ var (
 	ErrVerificationUnavailable  = errors.New("auth: verification dependencies are unavailable")
 	ErrAccountUnavailable       = errors.New("auth: account cannot authenticate")
 )
+
+var ErrDependencyUnavailable = errors.New("auth: dependency unavailable")

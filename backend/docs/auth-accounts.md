@@ -13,7 +13,11 @@ Accounts управляет учётной записью, Users — профи�
 Auth реализует Register, Login, Verify, Refresh и Logout на уровне usecase. Verify обрабатывает register, login и restore OTP.
 Подключены `GET /api/v1/auth/csrf`, `GET /api/v1/accounts/me`, `POST /api/v1/accounts/me/delete`,
 `DELETE /api/v1/accounts/me` и публичный `POST /api/v1/accounts/restore`.
-Запрос восстановления проверяет Origin и Content-Type. HTTP-маршрут `POST /api/v1/auth/verify` пока описан контрактом.
+Запрос восстановления проверяет Origin и Content-Type. Auth и Accounts используют по одной структуре HTTP Handler и один общий Cookie Manager.
+Методы Auth Register, Login, Verify, Refresh и Logout готовы, регистрация их POST-маршрутов отложена.
+Register и Login возвращают `200` по требованиям к handler; действующий OpenAPI-контракт пока описывает `202`.
+Перед регистрацией маршрутов нужно согласовать эти статусы.
+Refresh и Logout читают refresh cookie и `X-CSRF-Token`. Refresh сохраняет cookies при ошибках, чтобы запоздавший ответ не очистил токены другого запроса.
 Фоновая анонимизация аккаунтов подключена к жизненному циклу приложения.
 
 Запрос OTP удаления использует IP прямого HTTP-соединения из `RemoteAddr`. За reverse proxy IP-лимит применяется к адресу прокси, пока не настроен список доверенных прокси.
@@ -94,7 +98,7 @@ JWT передаются только в двух отдельных `Set-Cookie
 пара cookies не устанавливается. При очистке используются пустые значения, `Max-Age=0` в HTTP и `Expires` в прошлом.
 Имена, пути и остальные атрибуты сохраняются, поэтому ответ ConfirmDelete с пути Accounts очищает и refresh cookie.
 Authenticate и GET CSRF читают JWT только из cookies. Дубли одного читаемого имени отклоняются.
-HTTP handlers, которые будут выдавать JWT, используют `SetTokens` с датами истечения уже выпущенных JWT.
+Verify и Refresh используют `SetTokens` с датами истечения уже выпущенных JWT.
 
 У аккаунта может быть несколько независимых сессий. Каждая содержит идентификатор аккаунта,
 хеш SHA-256 текущего refresh-токена, CSRF-токен и срок действия. Открытый refresh в Redis не хранится.

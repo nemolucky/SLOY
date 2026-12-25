@@ -53,6 +53,7 @@ func (m *Manager) IssueTokenPair(accountID, sessionID uuid.UUID, role accounts.R
 		Subject: accountID.String(), IssuedAt: jwtlib.NewNumericDate(now),
 		ExpiresAt: jwtlib.NewNumericDate(now.Add(m.accessTTL)),
 	}, SessionID: sessionID.String(), Type: domain.TokenTypeAccess, Role: &role}
+	accessExpiresAt := claims.ExpiresAt.Time
 	access, err := m.access.Sign(claims)
 	if err != nil {
 		return nil, fmt.Errorf("auth: sign access token")
@@ -65,7 +66,8 @@ func (m *Manager) IssueTokenPair(accountID, sessionID uuid.UUID, role accounts.R
 	if err != nil {
 		return nil, fmt.Errorf("auth: sign refresh token")
 	}
-	return &domain.TokenPair{AccessToken: domain.Secret(access), RefreshToken: domain.Secret(refresh)}, nil
+	return &domain.TokenPair{AccessToken: domain.Secret(access), RefreshToken: domain.Secret(refresh),
+		AccessExpiresAt: accessExpiresAt, RefreshExpiresAt: claims.ExpiresAt.Time}, nil
 }
 
 func (m *Manager) ValidateAccessToken(raw domain.Secret, now time.Time) (*domain.TokenClaims, error) {

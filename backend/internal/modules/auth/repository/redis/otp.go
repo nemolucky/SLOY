@@ -91,7 +91,7 @@ func (r *RedisOTP) VerifyAndConsume(ctx context.Context, id uuid.UUID, hash doma
 	}
 	result, err := r.verify.Run(ctx, r.client, []string{otpKey(id)}, string(hash), maxAttempts, mode, accountID, sessionID, version).Slice()
 	if err != nil {
-		return nil, fmt.Errorf("auth: verify OTP challenge: %w", err)
+		return nil, fmt.Errorf("%w: verify OTP challenge: %w", usecase.ErrDependencyUnavailable, err)
 	}
 	if len(result) == 0 {
 		return nil, fmt.Errorf("auth: empty OTP verification result")
