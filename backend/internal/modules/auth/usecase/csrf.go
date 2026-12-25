@@ -19,6 +19,12 @@ func (r *UseCase) ValidateCSRF(ctx context.Context, accountID, sessionID uuid.UU
 	if err != nil {
 		return err
 	}
+	if _, err := r.accountForSession(ctx, session); err != nil {
+		return err
+	}
+	if session.IsExpired(time.Now()) {
+		return domain.ErrSessionExpired
+	}
 	if session.CSRFToken == "" || subtle.ConstantTimeCompare([]byte(csrfToken), []byte(session.CSRFToken)) != 1 {
 		return domain.ErrInvalidCSRFToken
 	}

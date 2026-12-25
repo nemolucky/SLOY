@@ -37,8 +37,8 @@ func TestRequestDelete(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id, sid, now, email := uuid.New(), uuid.New(), time.Now(), "owner@example.test"
-			a := &refreshAccounts{current: &accounts.Account{ID: id, Email: &email, Status: accounts.StatusActive}}
-			s := &refreshSessions{session: &domain.Session{ID: sid, AccountID: id, ExpiresAt: now.Add(time.Hour)}}
+			a := &refreshAccounts{current: &accounts.Account{AuthVersion: 1, ID: id, Email: &email, Status: accounts.StatusActive}}
+			s := &refreshSessions{session: &domain.Session{AuthVersion: 1, ID: sid, AccountID: id, ExpiresAt: now.Add(time.Hour)}}
 			d := &registerDouble{}
 			switch tc.name {
 			case "missing account":

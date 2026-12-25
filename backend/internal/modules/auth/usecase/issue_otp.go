@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 )
 
@@ -43,7 +44,7 @@ func (r *UseCase) challengeResponse() (*RegisterOutput, error) {
 	}, nil
 }
 
-func (r *UseCase) issueOTP(ctx context.Context, email string, purpose domain.OTPPurpose, accountID, sessionID *uuid.UUID) (*RegisterOutput, error) {
+func (r *UseCase) issueOTP(ctx context.Context, email string, purpose domain.OTPPurpose, account *accounts.Account, sessionID *uuid.UUID) (*RegisterOutput, error) {
 	output, err := r.challengeResponse()
 	if err != nil {
 		return nil, err
@@ -55,8 +56,12 @@ func (r *UseCase) issueOTP(ctx context.Context, email string, purpose domain.OTP
 	}
 	now := time.Now().UTC()
 	challenge := domain.OTPChallenge{
-		ID: id, Email: email, Purpose: purpose, AccountID: accountID, SessionID: sessionID, CodeHash: r.hash(id, code),
+		ID: id, Email: email, Purpose: purpose, SessionID: sessionID, CodeHash: r.hash(id, code),
 		CreatedAt: now, ExpiresAt: now.Add(r.config.OTPTTL),
+	}
+	if account != nil {
+		challenge.AccountID = &account.ID
+		challenge.AuthVersion = account.AuthVersion
 	}
 	if err := r.challenges.Create(ctx, challenge, r.config.OTPTTL); err != nil {
 		return nil, fmt.Errorf("%w: save OTP challenge: %w", ErrOTPDeliveryUnavailable, err)

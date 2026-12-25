@@ -22,18 +22,21 @@ func (r *UseCase) RequestDelete(ctx context.Context, input RequestDeleteInput) (
 		return nil, accounts.ErrAccountStateConflict
 	}
 
-	_, err = r.sessionForAccount(ctx, input.AccountID, input.SessionID)
+	session, err := r.sessionForAccount(ctx, input.AccountID, input.SessionID)
 	switch {
 	case errors.Is(err, domain.ErrSessionNotFound), errors.Is(err, domain.ErrSessionExpired), errors.Is(err, domain.ErrSessionAccountMismatch):
 		return nil, err
 	case err != nil:
 		return nil, fmt.Errorf("%w: %w", ErrOTPDeliveryUnavailable, err)
 	}
+	if !session.MatchesAuthVersion(account.AuthVersion) {
+		return nil, domain.ErrSessionNotFound
+	}
 	email, err := r.reserveOTP(ctx, *account.Email, input.IP)
 	if err != nil {
 		return nil, err
 	}
-	return r.issueOTP(ctx, email, domain.OTPPurposeDelete, &input.AccountID, &input.SessionID)
+	return r.issueOTP(ctx, email, domain.OTPPurposeDelete, account, &input.SessionID)
 }
 
 func (r *UseCase) accountForDeletion(ctx context.Context, id uuid.UUID) (*accounts.Account, error) {

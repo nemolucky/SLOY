@@ -26,11 +26,11 @@ func TestRedisSessionsIntegration(t *testing.T) {
 	requireError(t, err, nil)
 	now = now.UTC().Truncate(time.Millisecond)
 	newSession := func(account uuid.UUID, expires time.Time) domain.Session {
-		return domain.Session{ID: uuid.New(), AccountID: account, RefreshTokenHash: domain.Secret(strings.Repeat("a", 64)),
+		return domain.Session{AuthVersion: 9007199254740993, ID: uuid.New(), AccountID: account, RefreshTokenHash: domain.Secret(strings.Repeat("a", 64)),
 			CSRFToken: "fixture-csrf", CreatedAt: now, LastRefreshedAt: now, ExpiresAt: expires}
 	}
 	rotation := func(s domain.Session) usecase.SessionRotation {
-		return usecase.SessionRotation{SessionID: s.ID, AccountID: s.AccountID, CurrentHash: s.RefreshTokenHash,
+		return usecase.SessionRotation{AuthVersion: s.AuthVersion, SessionID: s.ID, AccountID: s.AccountID, CurrentHash: s.RefreshTokenHash,
 			NewHash: domain.Secret(strings.Repeat("b", 64)), CSRFToken: s.CSRFToken, RefreshedAt: now.Add(time.Second),
 			ExpiresAt: s.ExpiresAt.Add(time.Minute)}
 	}
@@ -73,6 +73,23 @@ func TestRedisSessionsIntegration(t *testing.T) {
 		if count != 0 {
 			t.Fatal("empty index survived")
 		}
+	})
+	t.Run("rotation rejects a different or missing auth version", func(t *testing.T) {
+		s := newSession(uuid.New(), now.Add(time.Minute))
+		requireError(t, repo.Create(ctx, s), nil)
+		change := rotation(s)
+		change.AuthVersion--
+		requireError(t, repo.Rotate(ctx, change), domain.ErrSessionNotFound)
+		got, err := repo.GetByID(ctx, s.ID)
+		requireError(t, err, nil)
+		if *got != s {
+			t.Fatal("rotation with a different version changed the session")
+		}
+		requireError(t, client.HDel(ctx, sessionKey(s.ID), "auth_version").Err(), nil)
+		_, err = repo.GetByID(ctx, s.ID)
+		requireError(t, err, domain.ErrSessionNotFound)
+		requireError(t, repo.Rotate(ctx, rotation(s)), domain.ErrSessionNotFound)
+		expectExpiry(t, sessionKey(s.ID), s.ExpiresAt)
 	})
 	t.Run("expiry and corrupt records", func(t *testing.T) {
 		clock, err := client.Time(ctx).Result()

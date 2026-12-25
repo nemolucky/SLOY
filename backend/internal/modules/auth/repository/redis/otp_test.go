@@ -66,9 +66,10 @@ func TestRedisOTPIntegration(t *testing.T) {
 		requireError(t, err, nil)
 		now = now.UTC().Truncate(time.Millisecond)
 		c := domain.OTPChallenge{ID: uuid.New(), Email: "otp@example.test", Purpose: purpose, CodeHash: "fixture-digest", CreatedAt: now, ExpiresAt: now.Add(ttl)}
-		if purpose == domain.OTPPurposeDelete || purpose == domain.OTPPurposeRestore {
+		if purpose != domain.OTPPurposeRegister {
 			account, session := uuid.New(), uuid.New()
 			c.AccountID = &account
+			c.AuthVersion = 9007199254740993
 			if purpose == domain.OTPPurposeDelete {
 				c.SessionID = &session
 			}
@@ -129,15 +130,16 @@ func TestRedisOTPIntegration(t *testing.T) {
 		_, err := repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, nil)
 		requireError(t, err, domain.ErrOTPPurposeMismatch)
 		for _, binding := range []usecase.OTPDeletionBinding{
-			{AccountID: uuid.New(), SessionID: *c.SessionID},
-			{AccountID: *c.AccountID, SessionID: uuid.New()},
+			{AuthVersion: c.AuthVersion, AccountID: uuid.New(), SessionID: *c.SessionID},
+			{AuthVersion: c.AuthVersion, AccountID: *c.AccountID, SessionID: uuid.New()},
+			{AuthVersion: c.AuthVersion - 1, AccountID: *c.AccountID, SessionID: *c.SessionID},
 		} {
 			_, err = repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, &binding)
 			requireError(t, err, domain.ErrOTPBindingMismatch)
 		}
-		confirmed, err := repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, &usecase.OTPDeletionBinding{AccountID: *c.AccountID, SessionID: *c.SessionID})
+		confirmed, err := repo.VerifyAndConsume(ctx, c.ID, c.CodeHash, 3, &usecase.OTPDeletionBinding{AuthVersion: c.AuthVersion, AccountID: *c.AccountID, SessionID: *c.SessionID})
 		requireError(t, err, nil)
-		if confirmed.ID != c.ID || confirmed.Attempts != 0 || *confirmed.AccountID != *c.AccountID || *confirmed.SessionID != *c.SessionID {
+		if confirmed.AuthVersion != c.AuthVersion || confirmed.ID != c.ID || confirmed.Attempts != 0 || *confirmed.AccountID != *c.AccountID || *confirmed.SessionID != *c.SessionID {
 			t.Fatal("incorrect confirmed binding")
 		}
 		_, err = repo.GetByID(ctx, c.ID)

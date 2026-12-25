@@ -46,7 +46,7 @@ type VerificationAccounts interface {
 }
 
 type AccountSoftDeleter interface {
-	SoftDelete(context.Context, uuid.UUID, time.Time) error
+	SoftDelete(context.Context, uuid.UUID, time.Time, int64) error
 }
 
 type ProfileCreator interface {

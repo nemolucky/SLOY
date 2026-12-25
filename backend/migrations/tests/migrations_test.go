@@ -193,6 +193,7 @@ func checkIntegrity(t *testing.T, db *sql.DB) {
 	tests := []struct{ label, q, state string }{
 		{"duplicate email", `INSERT INTO auth.accounts(email) VALUES ('customer@example.test')`, "23505"},
 		{"canonical email", `INSERT INTO auth.accounts(email) VALUES ('UPPER@example.test')`, "23514"},
+		{"nonpositive auth version", `INSERT INTO auth.accounts(email,auth_version) VALUES ('bad-auth-version@example.test',0)`, "23514"},
 		{"missing email", `INSERT INTO auth.accounts(email) VALUES (NULL)`, "23514"},
 		{"whitespace profile", `UPDATE users.users SET first_name=E' \t\n'`, "23514"},
 		{"negative price", `UPDATE catalog.products SET price=-1`, "23514"},

@@ -27,5 +27,5 @@ func (r *UseCase) Login(ctx context.Context, input LoginInput) (*LoginOutput, er
 	}
 
 	// Verify must look up the bound account and check its state again.
-	return r.issueOTP(ctx, email, domain.OTPPurposeLogin, &account.ID, nil)
+	return r.issueOTP(ctx, email, domain.OTPPurposeLogin, account, nil)
 }

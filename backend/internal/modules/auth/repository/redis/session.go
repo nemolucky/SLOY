@@ -41,7 +41,7 @@ func (r *RedisSessions) Create(ctx context.Context, s domain.Session) error {
 	}
 	return r.run(ctx, "create", r.create, []string{sessionKey(s.ID), sessionIndexKey(s.AccountID)},
 		s.AccountID.String(), string(s.RefreshTokenHash), string(s.CSRFToken), s.CreatedAt.UnixMilli(),
-		s.LastRefreshedAt.UnixMilli(), s.ID.String(), s.ExpiresAt.UnixMilli())
+		s.LastRefreshedAt.UnixMilli(), s.ID.String(), s.ExpiresAt.UnixMilli(), strconv.FormatInt(s.AuthVersion, 10))
 }
 
 func (r *RedisSessions) GetByID(ctx context.Context, id uuid.UUID) (*domain.Session, error) {
@@ -52,11 +52,15 @@ func (r *RedisSessions) GetByID(ctx context.Context, id uuid.UUID) (*domain.Sess
 	if len(fields) == 0 {
 		return nil, domain.ErrSessionNotFound
 	}
+	version, err := strconv.ParseInt(fields["auth_version"], 10, 64)
+	if err != nil || version <= 0 {
+		return nil, domain.ErrSessionNotFound
+	}
 	accountID, err1 := uuid.Parse(fields["account_id"])
 	created, err2 := parseSessionTime(fields["created_at"])
 	refreshed, err3 := parseSessionTime(fields["last_refreshed_at"])
 	expiry, err4 := parseSessionTime(fields["expires_at"])
-	s := domain.Session{ID: id, AccountID: accountID, RefreshTokenHash: domain.Secret(fields["refresh_token_hash"]),
+	s := domain.Session{AuthVersion: version, ID: id, AccountID: accountID, RefreshTokenHash: domain.Secret(fields["refresh_token_hash"]),
 		CSRFToken: domain.Secret(fields["csrf_token"]), CreatedAt: created, LastRefreshedAt: refreshed, ExpiresAt: expiry}
 	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || !validSession(s) {
 		return nil, fmt.Errorf("auth: invalid stored session")
@@ -68,7 +72,7 @@ func (r *RedisSessions) GetByID(ctx context.Context, id uuid.UUID) (*domain.Sess
 }
 
 func (r *RedisSessions) Rotate(ctx context.Context, change usecase.SessionRotation) error {
-	if change.SessionID == uuid.Nil || change.AccountID == uuid.Nil || !validRefreshHash(change.CurrentHash) ||
+	if change.AuthVersion <= 0 || change.SessionID == uuid.Nil || change.AccountID == uuid.Nil || !validRefreshHash(change.CurrentHash) ||
 		!validRefreshHash(change.NewHash) || change.CurrentHash == change.NewHash || !validSessionTime(change.RefreshedAt) ||
 		!validSessionTime(change.ExpiresAt) || change.ExpiresAt.UnixMilli() <= change.RefreshedAt.UnixMilli() {
 		return fmt.Errorf("auth: invalid session rotation parameters")
@@ -78,7 +82,7 @@ func (r *RedisSessions) Rotate(ctx context.Context, change usecase.SessionRotati
 	}
 	return r.run(ctx, "rotate", r.rotate, []string{sessionKey(change.SessionID), sessionIndexKey(change.AccountID)},
 		change.AccountID.String(), change.SessionID.String(), string(change.CurrentHash), string(change.NewHash),
-		string(change.CSRFToken), change.RefreshedAt.UnixMilli(), change.ExpiresAt.UnixMilli())
+		string(change.CSRFToken), change.RefreshedAt.UnixMilli(), change.ExpiresAt.UnixMilli(), strconv.FormatInt(change.AuthVersion, 10))
 }
 
 func (r *RedisSessions) Revoke(ctx context.Context, sessionID, accountID uuid.UUID) error {
@@ -150,7 +154,7 @@ func validRefreshHash(hash domain.Secret) bool {
 }
 
 func validSession(s domain.Session) bool {
-	return s.ID != uuid.Nil && s.AccountID != uuid.Nil && validRefreshHash(s.RefreshTokenHash) && s.CSRFToken != "" &&
+	return s.AuthVersion > 0 && s.ID != uuid.Nil && s.AccountID != uuid.Nil && validRefreshHash(s.RefreshTokenHash) && s.CSRFToken != "" &&
 		validSessionTime(s.CreatedAt) && validSessionTime(s.LastRefreshedAt) && validSessionTime(s.ExpiresAt) &&
 		s.LastRefreshedAt.UnixMilli() >= s.CreatedAt.UnixMilli() && s.ExpiresAt.UnixMilli() > s.LastRefreshedAt.UnixMilli()
 }

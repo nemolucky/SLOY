@@ -1,13 +1,18 @@
 local fields = redis.call('HMGET', KEYS[1], 'email', 'purpose', 'account_id',
-    'session_id', 'code_hash', 'attempts', 'created_at', 'expires_at')
+    'session_id', 'code_hash', 'attempts', 'created_at', 'expires_at', 'auth_version')
 if fields[1] == false then return {'missing'} end
 
 local purpose = fields[2]
 if ARGV[3] == 'delete' then
     if purpose ~= 'delete' then return {'purpose'} end
-    if fields[3] ~= ARGV[4] or fields[4] ~= ARGV[5] then return {'binding'} end
+    if fields[3] ~= ARGV[4] or fields[4] ~= ARGV[5] or fields[9] ~= ARGV[6] then return {'binding'} end
 elseif purpose ~= 'register' and purpose ~= 'login' then
     return {'purpose'}
+end
+
+if purpose == 'register' and not fields[9] then fields[9] = '0' end
+if purpose ~= 'register' and (not fields[9] or not fields[9]:match('^[1-9][0-9]*$')) then
+    return {'binding'}
 end
 
 local clock = redis.call('TIME')

@@ -119,9 +119,9 @@ func TestVerify(t *testing.T) {
 		"blocked", "deleted", "anonymized", "email mismatch", "conflict", "create failure", "profile failure", "commit failure",
 		"no profile provider", "JWT failure", "session failure", "account removed after session"} {
 		t.Run(name, func(t *testing.T) {
-			account := &accounts.Account{ID: uuid.New(), Email: &email, Role: accounts.RoleAdmin, Status: accounts.StatusActive}
+			account := &accounts.Account{AuthVersion: 1, ID: uuid.New(), Email: &email, Role: accounts.RoleAdmin, Status: accounts.StatusActive}
 			cid := uuid.New()
-			f := &verifyFlow{account: account, challenge: &domain.OTPChallenge{ID: cid, Email: email, AccountID: &account.ID, Purpose: domain.OTPPurposeLogin}}
+			f := &verifyFlow{account: account, challenge: &domain.OTPChallenge{ID: cid, Email: email, AccountID: &account.ID, AuthVersion: account.AuthVersion, Purpose: domain.OTPPurposeLogin}}
 			manager, err := token.NewManager(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)),
 				base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32)), "test", "test-api", time.Minute, 24*time.Hour)
 			if err != nil {

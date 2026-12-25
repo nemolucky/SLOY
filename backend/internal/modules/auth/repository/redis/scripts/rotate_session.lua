@@ -1,7 +1,9 @@
 if redis.call('EXISTS', KEYS[1]) == 0 then return 'missing' end
 local fields = redis.call('HMGET', KEYS[1], 'account_id', 'refresh_token_hash',
-    'csrf_token', 'created_at', 'last_refreshed_at', 'expires_at')
+    'csrf_token', 'created_at', 'last_refreshed_at', 'expires_at', 'auth_version')
 if fields[1] and fields[1] ~= ARGV[1] then return 'account' end
+-- Compare decimal strings to preserve BIGINT precision.
+if fields[7] ~= ARGV[8] then return 'missing' end
 local created, refreshed, expires = tonumber(fields[4]), tonumber(fields[5]), tonumber(fields[6])
 local function timestamp(value)
     return value and value > 0 and value <= 9007199254740991 and value % 1 == 0

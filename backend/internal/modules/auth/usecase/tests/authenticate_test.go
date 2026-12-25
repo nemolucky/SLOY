@@ -30,9 +30,9 @@ func TestAuthenticate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			account := accounts.Account{ID: id, Role: accounts.RoleCustomer, Status: accounts.StatusActive}
+			account := accounts.Account{AuthVersion: 1, ID: id, Role: accounts.RoleCustomer, Status: accounts.StatusActive}
 			a := &refreshAccounts{current: &account}
-			s := &refreshSessions{session: &domain.Session{ID: sid, AccountID: id, ExpiresAt: now.Add(time.Hour)}}
+			s := &refreshSessions{session: &domain.Session{AuthVersion: 1, ID: sid, AccountID: id, ExpiresAt: now.Add(time.Hour)}}
 			raw := pair.AccessToken
 			var want error
 			lookups, sessions := 1, 1

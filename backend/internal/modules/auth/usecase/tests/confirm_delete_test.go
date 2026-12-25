@@ -40,9 +40,9 @@ func (otp confirmOTP) VerifyAndConsume(_ context.Context, id uuid.UUID, hash dom
 	return &domain.OTPChallenge{ID: id, Purpose: domain.OTPPurposeDelete}, nil
 }
 
-func (s *confirmStore) SoftDelete(_ context.Context, id uuid.UUID, at time.Time) error {
+func (s *confirmStore) SoftDelete(_ context.Context, id uuid.UUID, at time.Time, version int64) error {
 	s.calls = append(s.calls, "delete")
-	if id != s.binding.AccountID || at.IsZero() {
+	if id != s.binding.AccountID || version != s.binding.AuthVersion || at.IsZero() {
 		return errors.New("wrong delete parameters")
 	}
 	s.deleted = s.deleteErr == nil
@@ -81,8 +81,8 @@ func TestConfirmDelete(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id, sid := uuid.New(), uuid.New()
-			a := &refreshAccounts{current: &accounts.Account{ID: id, Status: accounts.StatusActive}}
-			s := &confirmStore{refreshSessions: refreshSessions{session: &domain.Session{ID: sid, AccountID: id, ExpiresAt: time.Now().Add(time.Hour)}}}
+			a := &refreshAccounts{current: &accounts.Account{AuthVersion: 1, ID: id, Status: accounts.StatusActive}}
+			s := &confirmStore{refreshSessions: refreshSessions{session: &domain.Session{AuthVersion: 1, ID: sid, AccountID: id, ExpiresAt: time.Now().Add(time.Hour)}}}
 			input := usecase.ConfirmDeleteInput{AccountID: id, SessionID: sid, ChallengeID: uuid.New(), Code: "012345"}
 			switch tc.name {
 			case "wrong OTP":

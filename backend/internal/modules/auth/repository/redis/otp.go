@@ -38,7 +38,8 @@ func (r *RedisOTP) Create(ctx context.Context, c domain.OTPChallenge, ttl time.D
 		return domain.ErrOTPPurposeMismatch
 	}
 	if (c.Purpose == domain.OTPPurposeDelete && (c.SessionID == nil || *c.SessionID == uuid.Nil)) ||
-		((c.Purpose == domain.OTPPurposeDelete || c.Purpose == domain.OTPPurposeRestore) && (c.AccountID == nil || *c.AccountID == uuid.Nil)) {
+		(c.Purpose != domain.OTPPurposeRegister && (c.AccountID == nil || *c.AccountID == uuid.Nil || c.AuthVersion <= 0)) ||
+		(c.Purpose == domain.OTPPurposeRegister && (c.AccountID != nil || c.SessionID != nil || c.AuthVersion != 0)) {
 		return domain.ErrOTPBindingMismatch
 	}
 	if c.ID == uuid.Nil || c.Email == "" || c.CodeHash == "" || c.Attempts < 0 ||
@@ -47,7 +48,7 @@ func (r *RedisOTP) Create(ctx context.Context, c domain.OTPChallenge, ttl time.D
 	}
 	result, err := r.create.Run(ctx, r.client, []string{otpKey(c.ID)}, c.Email,
 		string(c.Purpose), optionalID(c.AccountID), optionalID(c.SessionID), string(c.CodeHash),
-		c.Attempts, c.CreatedAt.UnixMilli(), c.ExpiresAt.UnixMilli(), ttl.Milliseconds()).Int()
+		c.Attempts, c.CreatedAt.UnixMilli(), c.ExpiresAt.UnixMilli(), ttl.Milliseconds(), strconv.FormatInt(c.AuthVersion, 10)).Int()
 	if err != nil {
 		return fmt.Errorf("auth: create OTP challenge: %w", err)
 	}
@@ -64,12 +65,15 @@ func (r *RedisOTP) Create(ctx context.Context, c domain.OTPChallenge, ttl time.D
 }
 
 func (r *RedisOTP) GetByID(ctx context.Context, id uuid.UUID) (*domain.OTPChallenge, error) {
-	fields, err := r.client.HMGet(ctx, otpKey(id), "email", "purpose", "account_id", "session_id", "code_hash", "attempts", "created_at", "expires_at").Result()
+	fields, err := r.client.HMGet(ctx, otpKey(id), "email", "purpose", "account_id", "session_id", "code_hash", "attempts", "created_at", "expires_at", "auth_version").Result()
 	if err != nil {
 		return nil, fmt.Errorf("auth: get OTP challenge: %w", err)
 	}
 	if fields[0] == nil {
 		return nil, domain.ErrOTPChallengeNotFound
+	}
+	if fields[8] == nil && fields[1] == string(domain.OTPPurposeRegister) {
+		fields[8] = "0"
 	}
 	return parseOTP(id, fields)
 }
@@ -78,14 +82,14 @@ func (r *RedisOTP) VerifyAndConsume(ctx context.Context, id uuid.UUID, hash doma
 	if maxAttempts <= 0 || hash == "" {
 		return nil, fmt.Errorf("auth: invalid OTP verification parameters")
 	}
-	mode, accountID, sessionID := "public", "", ""
+	mode, accountID, sessionID, version := "public", "", "", ""
 	if binding != nil {
-		if binding.AccountID == uuid.Nil || binding.SessionID == uuid.Nil {
+		if binding.AccountID == uuid.Nil || binding.SessionID == uuid.Nil || binding.AuthVersion <= 0 {
 			return nil, domain.ErrOTPBindingMismatch
 		}
-		mode, accountID, sessionID = "delete", binding.AccountID.String(), binding.SessionID.String()
+		mode, accountID, sessionID, version = "delete", binding.AccountID.String(), binding.SessionID.String(), strconv.FormatInt(binding.AuthVersion, 10)
 	}
-	result, err := r.verify.Run(ctx, r.client, []string{otpKey(id)}, string(hash), maxAttempts, mode, accountID, sessionID).Slice()
+	result, err := r.verify.Run(ctx, r.client, []string{otpKey(id)}, string(hash), maxAttempts, mode, accountID, sessionID, version).Slice()
 	if err != nil {
 		return nil, fmt.Errorf("auth: verify OTP challenge: %w", err)
 	}
@@ -123,7 +127,7 @@ func parseOTP(id uuid.UUID, fields []any) (*domain.OTPChallenge, error) {
 	invalid := func() (*domain.OTPChallenge, error) {
 		return nil, fmt.Errorf("auth: invalid stored OTP challenge")
 	}
-	var values [8]string
+	var values [9]string
 	if len(fields) != len(values) {
 		return invalid()
 	}
@@ -140,7 +144,11 @@ func parseOTP(id uuid.UUID, fields []any) (*domain.OTPChallenge, error) {
 	if err1 != nil || err2 != nil || err3 != nil {
 		return invalid()
 	}
-	challenge := domain.OTPChallenge{ID: id, Email: values[0], Purpose: domain.OTPPurpose(values[1]),
+	version, err := strconv.ParseInt(values[8], 10, 64)
+	if err != nil || (values[1] != string(domain.OTPPurposeRegister) && version <= 0) {
+		return nil, domain.ErrOTPBindingMismatch
+	}
+	challenge := domain.OTPChallenge{AuthVersion: version, ID: id, Email: values[0], Purpose: domain.OTPPurpose(values[1]),
 		CodeHash: domain.Secret(values[4]), Attempts: attempts,
 		CreatedAt: time.UnixMilli(created).UTC(), ExpiresAt: time.UnixMilli(expires).UTC()}
 	for i, dest := range []**uuid.UUID{&challenge.AccountID, &challenge.SessionID} {

@@ -46,21 +46,9 @@ func (r *UseCase) authenticatedSession(ctx context.Context, claims *domain.Token
 	if err != nil {
 		return nil, nil, err
 	}
-	account, err := r.verification.Accounts.GetByID(ctx, claims.AccountID)
-	if errors.Is(err, accounts.ErrAccountNotFound) {
-		return nil, nil, ErrAccountUnavailable
-	}
+	account, err := r.accountForSession(ctx, session)
 	if err != nil {
-		return nil, nil, fmt.Errorf("authenticate: read account: %w", err)
-	}
-	if account == nil || account.ID != claims.AccountID || account.IsDeleted() || account.IsAnonymized() {
-		return nil, nil, ErrAccountUnavailable
-	}
-	if account.IsBlocked() {
-		return nil, nil, accounts.ErrAccountBlocked
-	}
-	if !account.CanAuthenticate() {
-		return nil, nil, ErrAccountUnavailable
+		return nil, nil, err
 	}
 	// Reject a session or access token that expired during the store reads.
 	now := time.Now()
@@ -71,6 +59,32 @@ func (r *UseCase) authenticatedSession(ctx context.Context, claims *domain.Token
 		return nil, nil, domain.ErrTokenExpired
 	}
 	return &domain.Principal{AccountID: account.ID, SessionID: session.ID, Role: account.Role}, session, nil
+}
+
+func (r *UseCase) accountForSession(ctx context.Context, session *domain.Session) (*accounts.Account, error) {
+	if r.verification.Accounts == nil {
+		return nil, ErrVerificationUnavailable
+	}
+	account, err := r.verification.Accounts.GetByID(ctx, session.AccountID)
+	if errors.Is(err, accounts.ErrAccountNotFound) {
+		return nil, ErrAccountUnavailable
+	}
+	if err != nil {
+		return nil, fmt.Errorf("authenticate: read account: %w", err)
+	}
+	if account == nil || account.ID != session.AccountID || account.IsDeleted() || account.IsAnonymized() {
+		return nil, ErrAccountUnavailable
+	}
+	if account.IsBlocked() {
+		return nil, accounts.ErrAccountBlocked
+	}
+	if !account.CanAuthenticate() {
+		return nil, ErrAccountUnavailable
+	}
+	if !session.MatchesAuthVersion(account.AuthVersion) {
+		return nil, domain.ErrSessionNotFound
+	}
+	return account, nil
 }
 
 func (r *UseCase) sessionForAccount(ctx context.Context, accountID, sessionID uuid.UUID) (*domain.Session, error) {

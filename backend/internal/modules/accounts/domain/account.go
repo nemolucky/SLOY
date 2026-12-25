@@ -7,6 +7,7 @@ import (
 )
 
 type Account struct {
+	AuthVersion  int64
 	ID           uuid.UUID
 	Email        *string
 	Role         Role

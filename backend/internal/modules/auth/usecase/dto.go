@@ -37,8 +37,9 @@ type ConfirmDeleteInput struct {
 }
 
 type OTPDeletionBinding struct {
-	AccountID uuid.UUID
-	SessionID uuid.UUID
+	AuthVersion int64
+	AccountID   uuid.UUID
+	SessionID   uuid.UUID
 }
 
 type OTPRateLimits struct {
@@ -49,6 +50,7 @@ type OTPRateLimits struct {
 }
 
 type SessionRotation struct {
+	AuthVersion int64
 	SessionID   uuid.UUID
 	AccountID   uuid.UUID
 	CurrentHash domain.Secret

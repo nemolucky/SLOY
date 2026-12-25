@@ -7,6 +7,7 @@ import (
 )
 
 type Session struct {
+	AuthVersion      int64
 	ID               uuid.UUID
 	AccountID        uuid.UUID
 	RefreshTokenHash Secret
@@ -18,4 +19,8 @@ type Session struct {
 
 func (s Session) IsExpired(now time.Time) bool {
 	return !now.Before(s.ExpiresAt)
+}
+
+func (s Session) MatchesAuthVersion(version int64) bool {
+	return version > 0 && s.AuthVersion == version
 }

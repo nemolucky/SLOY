@@ -40,9 +40,9 @@ func TestCSRF(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			account := &accounts.Account{ID: id, Role: accounts.RoleCustomer, Status: accounts.StatusActive}
+			account := &accounts.Account{AuthVersion: 1, ID: id, Role: accounts.RoleCustomer, Status: accounts.StatusActive}
 			a := &refreshAccounts{current: account}
-			s := &refreshSessions{session: &domain.Session{ID: sid, AccountID: id, CSRFToken: "fixture-csrf",
+			s := &refreshSessions{session: &domain.Session{AuthVersion: 1, ID: sid, AccountID: id, CSRFToken: "fixture-csrf",
 				RefreshTokenHash: token.HashRefreshToken(pair.RefreshToken), ExpiresAt: now.Add(time.Hour)}}
 			input := s.session.CSRFToken
 			access, refresh := pair.AccessToken, pair.RefreshToken

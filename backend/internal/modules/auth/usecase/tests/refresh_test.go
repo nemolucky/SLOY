@@ -67,7 +67,7 @@ func TestRefresh(t *testing.T) {
 			now := time.Now().UTC().Truncate(time.Second)
 			id, sid := uuid.New(), uuid.New()
 			email := "owner@example.test"
-			account := accounts.Account{ID: id, Email: &email, Role: accounts.RoleAdmin, Status: accounts.StatusActive}
+			account := accounts.Account{AuthVersion: 1, ID: id, Email: &email, Role: accounts.RoleAdmin, Status: accounts.StatusActive}
 			latest := account
 			a := &refreshAccounts{current: &account, latest: &latest}
 			manager, err := token.NewManager(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)),
@@ -83,7 +83,7 @@ func TestRefresh(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s := &refreshSessions{session: &domain.Session{ID: sid, AccountID: id, CSRFToken: "test-csrf",
+			s := &refreshSessions{session: &domain.Session{AuthVersion: 1, ID: sid, AccountID: id, CSRFToken: "test-csrf",
 				RefreshTokenHash: token.HashRefreshToken(previous.RefreshToken), CreatedAt: issuedAt, ExpiresAt: now.Add(time.Hour)}}
 			input := usecase.RefreshInput{RefreshToken: previous.RefreshToken, CSRFToken: s.session.CSRFToken}
 			var tokens usecase.TokenManager = manager

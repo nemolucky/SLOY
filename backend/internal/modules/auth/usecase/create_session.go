@@ -15,6 +15,9 @@ import (
 )
 
 func (r *UseCase) createSession(ctx context.Context, account *accounts.Account, email string) (*VerifyOutput, error) {
+	if account.AuthVersion <= 0 {
+		return nil, ErrAccountUnavailable
+	}
 	id, err := uuid.NewRandom()
 	if err != nil {
 		return nil, fmt.Errorf("verify: create session ID: %w", err)
@@ -40,7 +43,7 @@ func (r *UseCase) createSession(ctx context.Context, account *accounts.Account, 
 	if claims == nil || claims.AccountID != account.ID || claims.SessionID != id || !claims.ExpiresAt.After(now) {
 		return nil, domain.ErrInvalidToken
 	}
-	session := domain.Session{ID: id, AccountID: account.ID, CSRFToken: csrf,
+	session := domain.Session{AuthVersion: account.AuthVersion, ID: id, AccountID: account.ID, CSRFToken: csrf,
 		RefreshTokenHash: token.HashRefreshToken(pair.RefreshToken), CreatedAt: now, LastRefreshedAt: now, ExpiresAt: claims.ExpiresAt}
 	if err := v.Sessions.Create(ctx, session); err != nil {
 		failure := fmt.Errorf("verify: store session: %w", err)
@@ -50,7 +53,7 @@ func (r *UseCase) createSession(ctx context.Context, account *accounts.Account, 
 		return nil, r.revokeFailedSession(ctx, session, failure)
 	}
 	latest, err := r.authenticatableAccount(ctx, account.ID, email)
-	if err == nil && latest.Role != account.Role {
+	if err == nil && (latest.Role != account.Role || !session.MatchesAuthVersion(latest.AuthVersion)) {
 		err = ErrAccountUnavailable
 	}
 	if err != nil {

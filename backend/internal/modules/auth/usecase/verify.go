@@ -35,10 +35,13 @@ func (r *UseCase) Verify(ctx context.Context, input VerifyInput) (*VerifyOutput,
 	case domain.OTPPurposeRegister:
 		account, err = r.verifyRegistration(ctx, challenge.Email)
 	case domain.OTPPurposeLogin:
-		if challenge.AccountID == nil || *challenge.AccountID == uuid.Nil {
+		if challenge.AccountID == nil || *challenge.AccountID == uuid.Nil || challenge.AuthVersion <= 0 {
 			return nil, domain.ErrInvalidOTP
 		}
 		account, err = r.authenticatableAccount(ctx, *challenge.AccountID, challenge.Email)
+		if err == nil && account.AuthVersion != challenge.AuthVersion {
+			return nil, domain.ErrInvalidOTP
+		}
 	default:
 		return nil, domain.ErrInvalidOTP
 	}

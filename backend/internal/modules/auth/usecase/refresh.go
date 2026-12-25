@@ -58,6 +58,9 @@ func (r *UseCase) Refresh(ctx context.Context, input RefreshInput) (*domain.Toke
 		return nil, fmt.Errorf("refresh: read account: %w", err)
 	}
 
+	if !session.MatchesAuthVersion(account.AuthVersion) {
+		return nil, r.revokeFailedSession(ctx, *session, domain.ErrSessionNotFound)
+	}
 	issuedAt := time.Now().UTC().Truncate(time.Second)
 	role := account.Role
 	pair, err := v.Tokens.IssueTokenPair(account.ID, session.ID, role, issuedAt)
@@ -76,7 +79,7 @@ func (r *UseCase) Refresh(ctx context.Context, input RefreshInput) (*domain.Toke
 		return nil, domain.ErrInvalidToken
 	}
 	if err := v.Sessions.Rotate(ctx, SessionRotation{
-		SessionID: session.ID, AccountID: account.ID, CurrentHash: token.HashRefreshToken(input.RefreshToken),
+		SessionID: session.ID, AccountID: account.ID, AuthVersion: session.AuthVersion, CurrentHash: token.HashRefreshToken(input.RefreshToken),
 		NewHash: token.HashRefreshToken(pair.RefreshToken), CSRFToken: input.CSRFToken,
 		RefreshedAt: issuedAt, ExpiresAt: next.ExpiresAt,
 	}); err != nil {
@@ -93,7 +96,7 @@ func (r *UseCase) Refresh(ctx context.Context, input RefreshInput) (*domain.Toke
 	if err != nil {
 		return nil, r.revokeFailedSession(ctx, *session, fmt.Errorf("refresh: recheck account: %w", err))
 	}
-	if latest.Role != role {
+	if latest.Role != role || !session.MatchesAuthVersion(latest.AuthVersion) {
 		return nil, r.revokeFailedSession(ctx, *session, ErrAccountUnavailable)
 	}
 	if err := ctx.Err(); err != nil {

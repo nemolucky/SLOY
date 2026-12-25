@@ -399,7 +399,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 					must(t, err)
 					want = accountdomain.ErrAccountBlocked
 				case "soft deleted":
-					_, err = accountsrepo.NewPostgres(pool).SoftDelete(ctx, principal.AccountID, time.Now())
+					_, err = accountsrepo.NewPostgres(pool).SoftDelete(ctx, principal.AccountID, time.Now(), 1)
 					must(t, err)
 					want = auth.ErrAccountUnavailable
 				case "revoke all":
@@ -680,7 +680,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 				}
 				var profileID uuid.UUID
 				must(t, pool.QueryRow(ctx, "SELECT id FROM users.users WHERE id=$1", stored.ID).Scan(&profileID))
-				if err := accountsService.SoftDelete(ctx, stored.ID, time.Now().Add(time.Hour)); !errors.Is(err, accountdomain.ErrAccountDeleted) {
+				if err := accountsService.SoftDelete(ctx, stored.ID, time.Now().Add(time.Hour), stored.AuthVersion); !errors.Is(err, accountdomain.ErrAccountDeleted) {
 					t.Fatalf("repeat delete: %v", err)
 				}
 				again, err := accountsService.GetByID(ctx, stored.ID)
@@ -717,6 +717,86 @@ func TestAuthVerifyIntegration(t *testing.T) {
 				_, err = sessions.GetByID(ctx, sessionID(other))
 				must(t, err)
 			})
+		}
+	})
+	t.Run("auth version invalidates sessions and login OTP after restore", func(t *testing.T) {
+		const email = "auth-version@example.test"
+		ip := netip.MustParseAddr("192.0.2.90")
+		repo := accountsrepo.NewPostgres(pool)
+		out, err := r.Verify(ctx, seedChallenge(t, email, domain.OTPPurposeRegister))
+		must(t, err)
+		if out.Account.AuthVersion != 1 {
+			t.Fatal("account must start at version 1")
+		}
+		other, err := r.Verify(ctx, seedChallenge(t, "auth-version-other@example.test", domain.OTPPurposeRegister))
+		must(t, err)
+		login, err := r.Login(ctx, auth.LoginInput{Email: email, IP: ip})
+		must(t, err)
+		pending, err := otpRepo.GetByID(ctx, login.ChallengeID)
+		must(t, err)
+		if pending.AuthVersion != out.Account.AuthVersion {
+			t.Fatal("login OTP did not capture the account version")
+		}
+
+		rotated, err := r.Refresh(ctx, auth.RefreshInput{RefreshToken: out.RefreshToken, CSRFToken: out.CSRFToken})
+		must(t, err)
+		claims, err := manager.ValidateRefreshToken(rotated.RefreshToken, time.Now())
+		must(t, err)
+		stored, err := sessions.GetByID(ctx, claims.SessionID)
+		must(t, err)
+		if stored.AuthVersion != 1 {
+			t.Fatal("refresh must retain the authorization version")
+		}
+
+		stale := *pending
+		stale.ID = uuid.New()
+		stale.CodeHash = hasher.Hash(stale.ID, "012345")
+		must(t, otpRepo.Create(ctx, stale, time.Minute))
+
+		// Pause Verify after reading the old account, then perform deletion and restoration.
+		racing := newWithSessions(profiles, tx, deleteRaceSessions{SessionsRepository: sessions, beforeCreate: func() {
+			now := time.Now().UTC()
+			deleted, err := repo.SoftDelete(ctx, out.Account.ID, now, out.Account.AuthVersion)
+			must(t, err)
+			restored, err := repo.Restore(ctx, deleted.ID, now.Add(time.Second), now.Add(-time.Hour), deleted.AuthVersion)
+			must(t, err)
+			if deleted.AuthVersion != 2 || restored.AuthVersion != 3 {
+				t.Fatal("incorrect account version transitions")
+			}
+		}})
+		raced, err := racing.Verify(ctx, auth.VerifyInput{ChallengeID: login.ChallengeID, Code: "012345"})
+		if raced != nil || !errors.Is(err, auth.ErrAccountUnavailable) {
+			t.Fatalf("concurrent restore returned a session: %v", err)
+		}
+		if _, err := repo.SoftDelete(ctx, out.Account.ID, time.Now(), out.Account.AuthVersion); !errors.Is(err, accountdomain.ErrAccountStateConflict) {
+			t.Fatalf("stale confirmation changed restored account: %v", err)
+		}
+		if _, err := r.Authenticate(ctx, rotated.AccessToken); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Fatalf("old access accepted after restore: %v", err)
+		}
+		for _, raw := range []struct{ access, refresh domain.Secret }{{rotated.AccessToken, ""}, {"", rotated.RefreshToken}} {
+			if _, err := r.GetCSRFToken(ctx, raw.access, raw.refresh); !errors.Is(err, domain.ErrSessionNotFound) {
+				t.Fatalf("old session gave out CSRF after restore: %v", err)
+			}
+		}
+		if err := r.ValidateCSRF(ctx, out.Account.ID, claims.SessionID, out.CSRFToken); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Fatalf("old CSRF accepted after restore: %v", err)
+		}
+		if _, err := r.Refresh(ctx, auth.RefreshInput{RefreshToken: rotated.RefreshToken, CSRFToken: out.CSRFToken}); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Fatalf("old refresh accepted after restore: %v", err)
+		}
+
+		if _, err := r.Verify(ctx, auth.VerifyInput{ChallengeID: stale.ID, Code: "012345"}); !errors.Is(err, domain.ErrInvalidOTP) {
+			t.Fatalf("login OTP from the old version accepted: %v", err)
+		}
+
+		otherClaims, err := manager.ValidateRefreshToken(other.RefreshToken, time.Now())
+		must(t, err)
+		_, err = r.Authenticate(ctx, other.AccessToken)
+		must(t, err)
+		must(t, client.HDel(ctx, "auth:session:"+otherClaims.SessionID.String(), "auth_version").Err())
+		if _, err := r.Authenticate(ctx, other.AccessToken); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Fatalf("legacy session authenticated: %v", err)
 		}
 	})
 	t.Run("Redis closed after commit", func(t *testing.T) {

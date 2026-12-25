@@ -100,14 +100,14 @@ func (r *Postgres) GetByEmail(ctx context.Context, email string) (*domain.Accoun
 	return accountResult("get by email", account, err)
 }
 
-func (r *Postgres) SoftDelete(ctx context.Context, id uuid.UUID, now time.Time) (*domain.Account, error) {
+func (r *Postgres) SoftDelete(ctx context.Context, id uuid.UUID, now time.Time, authVersion int64) (*domain.Account, error) {
 	return r.update(ctx, "soft delete", id, domain.ErrAccountDeleted, domain.ErrAccountBlocked,
-		softDeleteAccountSQL, now)
+		softDeleteAccountSQL, now, authVersion)
 }
 
-func (r *Postgres) Restore(ctx context.Context, id uuid.UUID, now, cutoff time.Time) (*domain.Account, error) {
+func (r *Postgres) Restore(ctx context.Context, id uuid.UUID, now, cutoff time.Time, authVersion int64) (*domain.Account, error) {
 	return r.update(ctx, "restore", id, domain.ErrRestorePeriodExpired, nil,
-		restoreAccountSQL, now, cutoff)
+		restoreAccountSQL, now, cutoff, authVersion)
 }
 
 func (r *Postgres) ListPendingAnonymization(ctx context.Context, cutoff time.Time, limit int) ([]domain.Account, error) {
@@ -138,15 +138,12 @@ func (r *Postgres) Anonymize(ctx context.Context, id uuid.UUID, now, cutoff time
 		anonymizeAccountSQL, now, cutoff)
 }
 
-func (r *Postgres) update(ctx context.Context, operation string, id uuid.UUID, deletedError, blockedError error, query string, times ...time.Time) (*domain.Account, error) {
+func (r *Postgres) update(ctx context.Context, operation string, id uuid.UUID, deletedError, blockedError error, query string, params ...any) (*domain.Account, error) {
 	db, release, err := r.acquireExecutor(ctx)
 	if err != nil {
 		return accountResult(operation, nil, err)
 	}
-	args := []any{id}
-	for _, timestamp := range times {
-		args = append(args, timestamp)
-	}
+	args := append([]any{id}, params...)
 	account, err := scanAccount(db.QueryRow(ctx, query, args...))
 	release()
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -176,7 +173,7 @@ func scanAccount(row pgx.Row) (*domain.Account, error) {
 }
 
 func scanAccountFields(row pgx.Row, account *domain.Account) error {
-	return row.Scan(&account.ID, &account.Email, &account.Role, &account.Status, &account.CreatedAt, &account.UpdatedAt, &account.DeletedAt, &account.AnonymizedAt)
+	return row.Scan(&account.ID, &account.Email, &account.Role, &account.Status, &account.CreatedAt, &account.UpdatedAt, &account.DeletedAt, &account.AnonymizedAt, &account.AuthVersion)
 }
 
 func accountResult(operation string, account *domain.Account, err error) (*domain.Account, error) {

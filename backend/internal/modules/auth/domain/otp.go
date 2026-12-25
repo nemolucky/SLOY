@@ -27,15 +27,16 @@ func (p OTPPurpose) IsValid() bool {
 }
 
 type OTPChallenge struct {
-	ID        uuid.UUID
-	Email     string
-	Purpose   OTPPurpose
-	AccountID *uuid.UUID
-	SessionID *uuid.UUID
-	CodeHash  Secret
-	Attempts  int
-	CreatedAt time.Time
-	ExpiresAt time.Time
+	AuthVersion int64
+	ID          uuid.UUID
+	Email       string
+	Purpose     OTPPurpose
+	AccountID   *uuid.UUID
+	SessionID   *uuid.UUID
+	CodeHash    Secret
+	Attempts    int
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
 }
 
 func (c OTPChallenge) IsExpired(now time.Time) bool {

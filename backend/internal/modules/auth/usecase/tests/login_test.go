@@ -24,7 +24,7 @@ func (d *registerDouble) GetByEmail(_ context.Context, email string) (*accounts.
 
 func TestLogin(t *testing.T) {
 	id := uuid.MustParse("33a392bc-661e-4da9-892a-a4cdab080882")
-	active := &accounts.Account{ID: id, Status: accounts.StatusActive}
+	active := &accounts.Account{AuthVersion: 1, ID: id, Status: accounts.StatusActive}
 	now := time.Unix(1, 0)
 	failure := errors.New("dependency unavailable")
 	lookup := []string{"reserve", "get account"}

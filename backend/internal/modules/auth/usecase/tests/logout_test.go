@@ -67,7 +67,7 @@ func TestLogout(t *testing.T) {
 				t.Fatal(err)
 			}
 			input := usecase.LogoutInput{RefreshToken: pair.RefreshToken, CSRFToken: "test-csrf"}
-			s := &logoutSessions{session: &domain.Session{ID: sid, AccountID: id, CSRFToken: input.CSRFToken, RefreshTokenHash: token.HashRefreshToken(pair.RefreshToken)}}
+			s := &logoutSessions{session: &domain.Session{AuthVersion: 1, ID: sid, AccountID: id, CSRFToken: input.CSRFToken, RefreshTokenHash: token.HashRefreshToken(pair.RefreshToken)}}
 			var want error
 			reads, revokes := 1, 0
 			switch name {

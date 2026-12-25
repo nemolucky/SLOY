@@ -123,7 +123,7 @@ func TestPostgresRepository(t *testing.T) {
 		wantError(t, err, domain.ErrAccountNotFound)
 		_, err = repo.GetByEmail(ctx, "missing@example.test")
 		wantError(t, err, domain.ErrAccountNotFound)
-		_, err = repo.SoftDelete(ctx, uuid.Nil, now)
+		_, err = repo.SoftDelete(ctx, uuid.Nil, now, 1)
 		wantError(t, err, domain.ErrAccountNotFound)
 		canceled, stop := context.WithCancel(ctx)
 		stop()
@@ -150,28 +150,28 @@ func TestPostgresRepository(t *testing.T) {
 		a := create(t, "restore@example.test")
 		_, err := pool.Exec(ctx, "UPDATE auth.accounts SET role = 'admin' WHERE id = $1", a.ID)
 		must(t, err)
-		deleted, err := repo.SoftDelete(ctx, a.ID, now)
+		deleted, err := repo.SoftDelete(ctx, a.ID, now, 1)
 		must(t, err)
-		if deleted.DeletedAt == nil || !deleted.DeletedAt.Equal(now) || !deleted.UpdatedAt.Equal(now) {
+		if deleted.AuthVersion != 2 || deleted.DeletedAt == nil || !deleted.DeletedAt.Equal(now) || !deleted.UpdatedAt.Equal(now) {
 			t.Fatal("deletion timestamps were not set")
 		}
-		_, err = repo.SoftDelete(ctx, a.ID, now.Add(time.Hour))
+		_, err = repo.SoftDelete(ctx, a.ID, now.Add(time.Hour), 1)
 		wantError(t, err, domain.ErrAccountDeleted)
 		stored, err := repo.GetByEmail(ctx, *a.Email)
 		must(t, err)
-		if stored.DeletedAt == nil || !stored.DeletedAt.Equal(now) || !stored.UpdatedAt.Equal(now) {
+		if stored.AuthVersion != 2 || stored.DeletedAt == nil || !stored.DeletedAt.Equal(now) || !stored.UpdatedAt.Equal(now) {
 			t.Fatal("repeated delete modified timestamps")
 		}
 		_, err = pool.Exec(ctx, "UPDATE auth.accounts SET status = 'blocked' WHERE id = $1", a.ID)
 		must(t, err)
 		for _, at := range []time.Time{now.Add(grace), now.Add(grace + time.Second)} {
-			_, err = repo.Restore(ctx, a.ID, at, at.Add(-grace))
+			_, err = repo.Restore(ctx, a.ID, at, at.Add(-grace), 2)
 			wantError(t, err, domain.ErrRestorePeriodExpired)
 		}
 		before := now.Add(grace - time.Second)
-		restored, err := repo.Restore(ctx, a.ID, before, before.Add(-grace))
+		restored, err := repo.Restore(ctx, a.ID, before, before.Add(-grace), 2)
 		must(t, err)
-		if restored.IsDeleted() || !restored.IsBlocked() || restored.Role != domain.RoleAdmin || !restored.UpdatedAt.Equal(before) {
+		if restored.AuthVersion != 3 || restored.IsDeleted() || !restored.IsBlocked() || restored.Role != domain.RoleAdmin || !restored.UpdatedAt.Equal(before) {
 			t.Fatal("restore changed role/status or failed to update timestamps")
 		}
 	})
@@ -180,7 +180,7 @@ func TestPostgresRepository(t *testing.T) {
 		a := create(t, "blocked-delete@example.test")
 		_, err := pool.Exec(ctx, "UPDATE auth.accounts SET status = 'blocked' WHERE id = $1", a.ID)
 		must(t, err)
-		_, err = repo.SoftDelete(ctx, a.ID, now)
+		_, err = repo.SoftDelete(ctx, a.ID, now, 1)
 		wantError(t, err, domain.ErrAccountBlocked)
 	})
 
@@ -189,11 +189,11 @@ func TestPostgresRepository(t *testing.T) {
 		a := create(t, "erase@example.test")
 		b := create(t, "boundary@example.test")
 		recent := create(t, "recent@example.test")
-		_, err := repo.SoftDelete(ctx, a.ID, now.Add(-time.Second))
+		_, err := repo.SoftDelete(ctx, a.ID, now.Add(-time.Second), 1)
 		must(t, err)
-		_, err = repo.SoftDelete(ctx, b.ID, now)
+		_, err = repo.SoftDelete(ctx, b.ID, now, 1)
 		must(t, err)
-		_, err = repo.SoftDelete(ctx, recent.ID, now.Add(time.Second))
+		_, err = repo.SoftDelete(ctx, recent.ID, now.Add(time.Second), 1)
 		must(t, err)
 		batch, err := repo.ListPendingAnonymization(ctx, now, 1)
 		must(t, err)
@@ -207,9 +207,9 @@ func TestPostgresRepository(t *testing.T) {
 		if erased.ID != a.ID || erased.Email != nil || !erased.IsDeleted() || erased.AnonymizedAt == nil || !erased.AnonymizedAt.Equal(at) || !erased.UpdatedAt.Equal(at) {
 			t.Fatal("incorrect anonymization")
 		}
-		_, err = repo.Restore(ctx, a.ID, at, now)
+		_, err = repo.Restore(ctx, a.ID, at, now, 2)
 		wantError(t, err, domain.ErrAccountAnonymized)
-		_, err = repo.SoftDelete(ctx, a.ID, at)
+		_, err = repo.SoftDelete(ctx, a.ID, at, 1)
 		wantError(t, err, domain.ErrAccountAnonymized)
 		stored, err := repo.GetByID(ctx, a.ID)
 		must(t, err)
@@ -229,14 +229,14 @@ func TestPostgresRepository(t *testing.T) {
 
 	t.Run("concurrent restore and anonymize", func(t *testing.T) {
 		a := create(t, "race@example.test")
-		_, err := repo.SoftDelete(ctx, a.ID, now)
+		_, err := repo.SoftDelete(ctx, a.ID, now, 1)
 		must(t, err)
 		start := make(chan struct{})
 		restored, anonymized := make(chan error, 1), make(chan error, 1)
 		// Two overlapping requests use timestamps on opposite sides of the deadline.
 		go func() {
 			<-start
-			_, err := repo.Restore(ctx, a.ID, now.Add(grace-time.Second), now.Add(-time.Second))
+			_, err := repo.Restore(ctx, a.ID, now.Add(grace-time.Second), now.Add(-time.Second), 2)
 			restored <- err
 		}()
 		go func() { <-start; _, err := repo.Anonymize(ctx, a.ID, now.Add(grace), now); anonymized <- err }()
