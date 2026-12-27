@@ -1,0 +1,65 @@
+package app
+
+import (
+	"context"
+	"net/http"
+	"net/netip"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	chimiddleware "github.com/go-chi/chi/v5/middleware"
+	"github.com/nemolucky/SLOY/backend/internal/config"
+	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
+	accountshttp "github.com/nemolucky/SLOY/backend/internal/modules/accounts/transport/http"
+	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
+	"github.com/nemolucky/SLOY/backend/internal/transport/httprequest"
+)
+
+func newRouter(readiness func(context.Context) error, auth *authHTTP, accountHandler *accountshttp.Handler, trusted []netip.Prefix) *chi.Mux {
+	router := chi.NewRouter()
+	router.Use(chimiddleware.RequestID, chimiddleware.Recoverer)
+	router.Get("/health/live", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	router.Get("/health/ready", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if readiness(ctx) != nil {
+			http.Error(w, "dependency unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	router.Route("/api/v1", func(api chi.Router) {
+		api.Use(httprequest.TrustedClientIP(trusted))
+		api.Route("/auth", func(r chi.Router) {
+			r.Group(func(browser chi.Router) {
+				browser.Use(auth.requireOrigin)
+				auth.handler.RegisterRoutes(browser)
+			})
+		})
+		api.Route("/accounts", func(r chi.Router) {
+			r.Group(func(browser chi.Router) {
+				browser.Use(auth.requireOrigin)
+				accountHandler.RegisterPublicRoutes(browser)
+				browser.Group(func(protected chi.Router) {
+					protected.Use(auth.authenticate, middleware.RequireRole(accounts.RoleCustomer, accounts.RoleAdmin), auth.requireCSRF)
+					accountHandler.RegisterProtectedRoutes(protected)
+				})
+			})
+		})
+	})
+	return router
+}
+
+func newHTTPServer(cfg config.HTTPServerConfig, router http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           router,
+		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+		ReadTimeout:       cfg.ReadTimeout,
+		WriteTimeout:      cfg.WriteTimeout,
+		IdleTimeout:       cfg.IdleTimeout,
+		MaxHeaderBytes:    cfg.MaxHeaderBytes,
+	}
+}

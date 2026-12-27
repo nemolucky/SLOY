@@ -5,8 +5,6 @@ import (
 	"net"
 	"net/url"
 	"time"
-
-	"github.com/caarlos0/env/v11"
 )
 
 type PostgresConfig struct {
@@ -25,7 +23,7 @@ type PostgresConfig struct {
 
 func ReadPostgres() (PostgresConfig, error) {
 	var c PostgresConfig
-	if err := env.Parse(&c); err != nil {
+	if err := parseEnv(&c); err != nil {
 		return c, err
 	}
 	return c, c.validate()
