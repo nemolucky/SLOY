@@ -21,7 +21,7 @@ func TestRedisSessionsIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	client := disposableRedis(t, ctx)
-	repo := NewRedisSessions(client)
+	repo := NewRedisSessions(client, 10, 100)
 	now, err := client.Time(ctx).Result()
 	requireError(t, err, nil)
 	now = now.UTC().Truncate(time.Millisecond)

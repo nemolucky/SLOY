@@ -27,7 +27,7 @@ check_index(KEYS[2])
 if not matches then
     redis.call('DEL', KEYS[1])
     redis.call('ZREM', KEYS[2], ARGV[2])
-    trim_index(KEYS[2], redis_now)
+    update_index_ttl(KEYS[2])
     return 'reused'
 end
 
@@ -35,5 +35,5 @@ redis.call('HSET', KEYS[1], 'refresh_token_hash', ARGV[4], 'last_refreshed_at', 
     'expires_at', ARGV[7])
 redis.call('PEXPIREAT', KEYS[1], ARGV[7])
 redis.call('ZADD', KEYS[2], ARGV[7], ARGV[2])
-trim_index(KEYS[2], redis_now)
+update_index_ttl(KEYS[2])
 return 'ok'

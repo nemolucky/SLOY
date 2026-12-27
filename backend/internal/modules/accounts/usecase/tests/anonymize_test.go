@@ -59,7 +59,7 @@ func (f *anonymizationFixture) Anonymize(_ context.Context, _ uuid.UUID, now, cu
 
 func (f *anonymizationFixture) RevokeAccountSessions(_ context.Context, id uuid.UUID, version int64) error {
 	f.calls = append(f.calls, "cleanup")
-	if f.inTransaction || id != f.account.ID || version != f.account.AuthVersion {
+	if f.inTransaction || id != f.account.ID || version != f.account.AuthVersion-1 {
 		return errors.New("invalid cleanup transaction, account or version")
 	}
 	return f.cleanupErr

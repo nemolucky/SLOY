@@ -89,23 +89,6 @@ func (s closedRevocation) RevokeAll(ctx context.Context, id uuid.UUID, throughVe
 	return s.closed.RevokeAll(ctx, id, throughVersion)
 }
 
-type restoreRaceSessions struct {
-	auth.SessionsRepository
-	late        domain.Session
-	afterCreate func()
-}
-
-func (s restoreRaceSessions) RevokeAll(ctx context.Context, id uuid.UUID, throughVersion int64) error {
-	if err := s.SessionsRepository.RevokeAll(ctx, id, throughVersion); err != nil {
-		return err
-	}
-	if err := s.Create(ctx, s.late); err != nil {
-		return err
-	}
-	s.afterCreate()
-	return nil
-}
-
 type synchronizedAnonymization struct {
 	*accounts.Anonymizer
 	listed  *sync.WaitGroup
@@ -152,7 +135,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		GlobalMax: 1000, GlobalWindow: time.Minute, IPMax: 1000, IPWindow: time.Minute, EmailMax: 100, EmailWindow: time.Minute,
 	})
 	must(t, err)
-	sessions := authredis.NewRedisSessions(client)
+	sessions := authredis.NewRedisSessions(client, 10, 100)
 	secret := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
 	hasher, err := otp.NewHasher(secret(1))
 	must(t, err)
@@ -708,7 +691,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 					input := request(current)
 					conn := redis.NewClient(client.Options())
 					must(t, conn.Close())
-					unavailable := newWithSessions(profiles, tx, closedRevocation{SessionsRepository: sessions, closed: authredis.NewRedisSessions(conn)})
+					unavailable := newWithSessions(profiles, tx, closedRevocation{SessionsRepository: sessions, closed: authredis.NewRedisSessions(conn, 10, 100)})
 					must(t, unavailable.ConfirmDelete(ctx, input))
 					_, err := sessions.GetByID(ctx, input.SessionID)
 					must(t, err)
@@ -911,29 +894,17 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			err error
 		}
 		results := make(chan result, 2)
-		lateCreated, racingDone := make(chan struct{}), make(chan struct{})
-		racing := newWithSessions(profiles, tx, restoreRaceSessions{
-			SessionsRepository: sessions, late: *late, afterCreate: func() { close(lateCreated) },
-		})
+		// A stale request can write an old-generation session after Delete's batch.
+		must(t, sessions.Create(ctx, *late))
 		go func() {
-			defer close(racingDone)
-			out, err := racing.Verify(ctx, restoreInput)
+			out, err := r.Verify(ctx, restoreInput)
 			results <- result{out, err}
 		}()
 		go func() {
-			select {
-			case <-lateCreated:
-			case <-racingDone:
-			}
 			out, err := r.Verify(ctx, auth.VerifyInput{IP: verifyIP, ChallengeID: other.ID, Code: "012345"})
 			results <- result{out, err}
 		}()
 		first, second := <-results, <-results
-		select {
-		case <-lateCreated:
-		default:
-			t.Fatal("late old session was not written after revocation")
-		}
 		if first.err != nil {
 			first, second = second, first
 		}
@@ -955,10 +926,12 @@ func TestAuthVerifyIntegration(t *testing.T) {
 		if principal.SessionID == claims.SessionID {
 			t.Fatal("restore reused the old session")
 		}
-		// Reinsert if the competing cleanup removed the late write.
-		if err := sessions.Create(ctx, *late); err != nil && !errors.Is(err, domain.ErrSessionAlreadyExists) {
-			t.Fatal(err)
+		if err := sessions.Create(ctx, *late); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Fatalf("old creation after restore: %v", err)
 		}
+		must(t, sessions.RevokeAll(ctx, restored.Account.ID, challenge.AuthVersion))
+		_, err = r.Authenticate(ctx, restored.AccessToken)
+		must(t, err)
 		if _, err := r.Authenticate(ctx, original.AccessToken); !errors.Is(err, domain.ErrSessionNotFound) {
 			t.Fatalf("late old session authenticated: %v", err)
 		}

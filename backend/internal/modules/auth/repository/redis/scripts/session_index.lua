@@ -11,8 +11,7 @@ local function check_index(key)
     end
 end
 
-local function trim_index(key, now)
-    redis.call('ZREMRANGEBYSCORE', key, '-inf', now)
+local function update_index_ttl(key)
     local newest = redis.call('ZREVRANGE', key, 0, 0, 'WITHSCORES')
     if newest[2] then
         redis.call('PEXPIREAT', key, newest[2])
@@ -27,4 +26,9 @@ local function equal_secret(first, second)
         mismatch = bit.bor(mismatch, bit.bxor(string.byte(first, i), string.byte(second, i) or 0))
     end
     return mismatch == 0
+end
+
+-- Compare decimal strings to preserve BIGINT precision.
+local function version_le(first, second)
+    return #first < #second or (#first == #second and first <= second)
 end

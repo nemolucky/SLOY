@@ -53,7 +53,7 @@ Backend поддерживает явный список доверенных п
 - **Impact и evidence** Лимит одного challenge сохраняется, но общий бюджет проверок адреса может достигать 25 попыток вместо пяти в этом окне. Rate limit выдачи ограничивает число новых challenge, а не число Verify для отсутствующих ID. Это снижение устойчивости и разрыв в защите от нагрузки. Захват аккаунта подбором не демонстрировался.
 - **Recommended Fix и Regression Test** Ввести бюджет Verify на источнике и на нормализованной идентичности/назначении. Определить, заменяет ли resend предыдущий challenge, и гарантировать атомарность этой политики. Проверить, что выпуск нового challenge не восстанавливает исчерпанный общий бюджет, а проверки отсутствующих ID ограничиваются до обращения к рабочему хранилищу.
 
-### SA-04 — Неограниченный синхронный RevokeAll
+### SA-04 — Неограниченный синхронный RevokeAll (закрыт)
 
 - **Severity** Medium. **Confidence** High. **Category** availability и Redis. **Release Blocker** Yes.
 - **File** [create_session.go](../internal/modules/auth/usecase/create_session.go#L17-L48), [create_session.lua](../internal/modules/auth/repository/redis/scripts/create_session.lua#L1-L12), [revoke_all_sessions.lua](../internal/modules/auth/repository/redis/scripts/revoke_all_sessions.lua#L1-L25), [session_index.lua](../internal/modules/auth/repository/redis/scripts/session_index.lua#L14-L21).
@@ -143,7 +143,7 @@ Docker builder и GitHub Actions закреплены на Go 1.26.12 с `GOTOOL
 | Docker `server` | 0 | 8 | 37 |
 | Docker `migrate` | 0 | 0 | 0 |
 
-Блокер Go stdlib закрыт. В отчётах исходников и `server` пять ID из таблицы сохранились только в записях для отдельного модуля `golang.org/x/net` v0.42.0: GO-2026-7052, GO-2026-6617, GO-2026-6612, GO-2026-6611 и GO-2026-6603. Остальные блокеры проекта — SA-04, SA-06 и SA-07.
+Блокер Go stdlib закрыт. В отчётах исходников и `server` пять ID из таблицы сохранились только в записях для отдельного модуля `golang.org/x/net` v0.42.0: GO-2026-7052, GO-2026-6617, GO-2026-6612, GO-2026-6611 и GO-2026-6603. Остальные блокеры проекта — SA-06 и SA-07.
 
 На Go 1.26.12 прошли `make lint`, `go vet ./...`, `go mod verify`, базовый race-прогон (598 прошли, 9 пропущены), полный race-прогон с PostgreSQL и Redis (679 прошли, 0 упали, 0 пропущены) и `make test-e2e`. Docker build и smoke test прошли. `migrate up` применил миграции к временной PostgreSQL, `server` ответил на `/health/live` и `/health/ready`, экспорт OpenAPI содержал маршрут Auth.
 
@@ -173,6 +173,10 @@ Docker builder и GitHub Actions закреплены на Go 1.26.12 с `GOTOOL
 - **Recommended Fix и Regression Test** Валидировать обязательные поля, размеры и типы до первой записи, проверять сценарии отказа Redis ACL, несовместимых ключей и ошибок исполнения. Тест должен проверять остаточные данные и отказ аутентификации, а не только HTTP-статус. [Redis scripting](https://redis.io/docs/latest/develop/programmability/eval-intro/)
 
 ## Архитектурные компромиссы
+
+**Ремедиация SA-04.** Lua ограничивает выдачу 10 сессиями на аккаунт по умолчанию и вытесняет их по `created_at`. Delete и Anonymization выполняют один batch очистки на вызов: до 100 членов индекса по умолчанию, до 500 при максимальной конфигурации. Физически удаляются только записи до зафиксированной границы `auth_version`, отсутствующие и недействительные legacy-записи. Restore опирается на атомарное повышение версии в PostgreSQL. Новые версии переживают запоздавший batch, а остаток старых сессий больше не даёт доступ и истекает по TTL.
+
+Регрессии с Redis проверили 11-ю сессию, сохранение порядка после Refresh, конкурентную выдачу, TTL, повторные batches и индекс из 1000 старых записей. При batch 100 первый и второй вызовы удалили по 99 старых hash, сохранив более новую сессию в начале индекса. PostgreSQL/Redis-прогон проверил Delete, Restore, конкурентный Refresh и запоздавшую очистку. Полный race-прогон — 684 прошли, 0 упали, 0 пропущены. `make lint`, `go vet ./...`, `git diff --check` и `make test-e2e` прошли. Тесты проверяют предел обработанных записей. Задержка при production-нагрузке отдельно не измерялась.
 
 ### SA-05 — Sliding expiration без абсолютного срока
 

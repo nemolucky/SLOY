@@ -65,7 +65,7 @@ func newAuth(cfg config.AuthConfig, accountsCfg config.AccountsConfig, deps *sha
 				IPMax: cfg.OTPIPMax, IPWindow: cfg.OTPIPWindow, GlobalMax: cfg.OTPGlobalMax, GlobalWindow: cfg.OTPGlobalWindow},
 		}, usecase.Verification{
 			Accounts: accountService, Deletion: accountService, Restoration: accountService, DeletionGracePeriod: accountsCfg.DeletionGracePeriod, Transactions: postgres.NewTxManager(deps.Postgres), Tokens: manager,
-			Sessions: authredis.NewRedisSessions(deps.Redis), MaxAttempts: cfg.OTPMaxAttempts,
+			Sessions: authredis.NewRedisSessions(deps.Redis, cfg.SessionMaxPerAccount, cfg.SessionRevokeBatchSize), MaxAttempts: cfg.OTPMaxAttempts,
 			Profiles: profiles,
 		})
 	return &authHTTP{

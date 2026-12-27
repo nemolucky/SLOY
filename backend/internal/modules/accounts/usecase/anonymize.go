@@ -68,9 +68,9 @@ func (u *Anonymizer) AnonymizeAccount(ctx context.Context, id uuid.UUID, now tim
 		return false, err
 	}
 
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	cleanup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := u.sessions.RevokeAccountSessions(cleanup, id, anonymized.AuthVersion); err != nil {
+	if err := u.sessions.RevokeAccountSessions(cleanup, id, anonymized.AuthVersion-1); err != nil {
 		return true, fmt.Errorf("revoke anonymized account sessions: %w", err)
 	}
 	return true, nil

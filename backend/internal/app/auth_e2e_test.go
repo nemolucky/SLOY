@@ -314,7 +314,7 @@ func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
 	secret := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
 	cfg := config.Config{Environment: config.EnvironmentTest, Mail: config.MailConfig{Provider: "log"},
 		Accounts: config.AccountsConfig{DeletionGracePeriod: 168 * time.Hour},
-		Auth: config.AuthConfig{AccessSecret: secret(1), RefreshSecret: secret(2), OTPSecret: secret(3),
+		Auth: config.AuthConfig{SessionMaxPerAccount: 10, SessionRevokeBatchSize: 100, AccessSecret: secret(1), RefreshSecret: secret(2), OTPSecret: secret(3),
 			AccessTTL: 15 * time.Minute, RefreshTTL: 720 * time.Hour, OTPTTL: 5 * time.Minute, OTPLength: 6, OTPMaxAttempts: 5,
 			OTPResendInterval: time.Minute, OTPMaxSendsPerHour: 5,
 			OTPGlobalMax: 300, OTPGlobalWindow: time.Hour, OTPIPMax: 200, OTPIPWindow: time.Hour,

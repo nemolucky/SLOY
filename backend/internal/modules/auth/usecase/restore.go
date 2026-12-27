@@ -53,9 +53,6 @@ func (r *UseCase) verifyRestore(ctx context.Context, challenge *domain.OTPChalle
 		account.AuthVersion != challenge.AuthVersion || *account.Email != challenge.Email {
 		return nil, accounts.ErrAccountStateConflict
 	}
-	if err := v.Sessions.RevokeAll(ctx, id, account.AuthVersion); err != nil {
-		return nil, fmt.Errorf("restore: revoke old sessions: %w", err)
-	}
 	now := time.Now().UTC()
 	restored, err := v.Restoration.Restore(ctx, id, now, now.Add(-v.DeletionGracePeriod), challenge.AuthVersion)
 	if err != nil {

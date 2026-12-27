@@ -75,3 +75,27 @@ func TestReadRedactsConfigurationErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestSessionLimitsConfiguration(t *testing.T) {
+	cfg, err := parseAuthTestConfig(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Auth.SessionMaxPerAccount != 10 || cfg.Auth.SessionRevokeBatchSize != 100 {
+		t.Fatal("unexpected session defaults")
+	}
+	for _, tc := range []struct{ field, value string }{
+		{"AUTH_SESSION_MAX_PER_ACCOUNT", "0"},
+		{"AUTH_SESSION_MAX_PER_ACCOUNT", "101"},
+		{"AUTH_SESSION_REVOKE_BATCH_SIZE", "-1"},
+		{"AUTH_SESSION_REVOKE_BATCH_SIZE", "501"},
+	} {
+		cfg, err := parseAuthTestConfig(map[string]string{tc.field: tc.value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.validate(); err == nil || !strings.Contains(err.Error(), tc.field) {
+			t.Fatalf("expected validation error for %s", tc.field)
+		}
+	}
+}

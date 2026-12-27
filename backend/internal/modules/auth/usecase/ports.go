@@ -36,6 +36,7 @@ type SessionsRepository interface {
 	Rotate(context.Context, SessionRotation) error
 	Revoke(context.Context, uuid.UUID, uuid.UUID) error // session ID, account ID
 	RevokeAuthenticated(ctx context.Context, sessionID, accountID uuid.UUID, refreshHash, csrfToken domain.Secret) error
+	// RevokeAll performs one bounded physical cleanup batch. Account versions invalidate any remainder.
 	RevokeAll(ctx context.Context, accountID uuid.UUID, throughVersion int64) error
 }
 

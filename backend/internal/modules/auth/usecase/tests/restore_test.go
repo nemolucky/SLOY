@@ -22,15 +22,6 @@ func (f restoreFunc) Restore(ctx context.Context, id uuid.UUID, now, cutoff time
 	return f(ctx, id, now, cutoff, version)
 }
 
-type restoreSessions struct {
-	sessionStub
-	revokeAll func(uuid.UUID, int64) error
-}
-
-func (s restoreSessions) RevokeAll(_ context.Context, id uuid.UUID, version int64) error {
-	return s.revokeAll(id, version)
-}
-
 func TestRequestRestore(t *testing.T) {
 	const grace = 168 * time.Hour
 	for _, name := range []string{"deleted", "active", "missing", "blocked", "anonymized", "boundary", "expired"} {
@@ -83,13 +74,13 @@ func TestVerifyRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"success", "version mismatch", "expired after issuance", "revoke failure", "restore failure", "session failure"} {
+	for _, name := range []string{"success", "version mismatch", "expired after issuance", "restore failure", "session failure"} {
 		t.Run(name, func(t *testing.T) {
 			email, deleted, id := "owner@example.test", time.Now().Add(-time.Hour), uuid.New()
 			a := accounts.Account{ID: id, Email: &email, AuthVersion: 2, DeletedAt: &deleted, Status: accounts.StatusActive, Role: accounts.RoleCustomer}
 			f := &verifyFlow{account: &a, challenge: &domain.OTPChallenge{ID: uuid.New(), Email: email, AuthVersion: a.AuthVersion, AccountID: &id, Purpose: domain.OTPPurposeRestore}}
 			cid := f.challenge.ID
-			revokeCalls, restoreCalls := 0, 0
+			restoreCalls := 0
 			var want error
 			switch name {
 			case "version mismatch":
@@ -98,25 +89,16 @@ func TestVerifyRestore(t *testing.T) {
 			case "expired after issuance":
 				deleted = time.Now().Add(-grace)
 				want = accounts.ErrAccountStateConflict
-			case "revoke failure", "restore failure", "session failure":
+			case "restore failure", "session failure":
 				want = failure
 			}
 			if name == "session failure" {
 				f.errorSession = failure
 			}
-			s := restoreSessions{sessionStub: sessionStub{flow: f}, revokeAll: func(gotID uuid.UUID, version int64) error {
-				revokeCalls++
-				if gotID != id || version != 2 {
-					t.Fatal("wrong revocation target")
-				}
-				if name == "revoke failure" {
-					return failure
-				}
-				return nil
-			}}
+
 			repository := restoreFunc(func(_ context.Context, gotID uuid.UUID, now, cutoff time.Time, version int64) (*accounts.Account, error) {
 				restoreCalls++
-				if revokeCalls != 1 || gotID != id || version != 2 || now.Sub(cutoff) != grace {
+				if gotID != id || version != 2 || now.Sub(cutoff) != grace {
 					t.Fatal("wrong restore ordering or inputs")
 				}
 				if name == "restore failure" {
@@ -128,7 +110,7 @@ func TestVerifyRestore(t *testing.T) {
 				return &updated, nil
 			})
 			u := usecase.New(nil, nil, verifyOTPStub{flow: f}, nil, nil, func(uuid.UUID, string) domain.Secret { return "fixture" },
-				usecase.RegisterConfig{}, usecase.Verification{Accounts: f, Restoration: repository, DeletionGracePeriod: grace, Sessions: s, Tokens: manager, MaxAttempts: 5})
+				usecase.RegisterConfig{}, usecase.Verification{Accounts: f, Restoration: repository, DeletionGracePeriod: grace, Sessions: sessionStub{flow: f}, Tokens: manager, MaxAttempts: 5})
 			input := usecase.VerifyInput{ChallengeID: cid, Code: "012345"}
 			got, err := u.Verify(t.Context(), input)
 			if !errors.Is(err, want) || (got != nil) != (want == nil) {

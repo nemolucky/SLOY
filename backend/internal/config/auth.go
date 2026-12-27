@@ -12,34 +12,43 @@ import (
 )
 
 type AuthConfig struct {
-	AllowedOrigins     []string      `env:"AUTH_ALLOWED_ORIGINS"`
-	OTPIPMax           int           `env:"AUTH_OTP_IP_MAX" envDefault:"20"`
-	OTPIPWindow        time.Duration `env:"AUTH_OTP_IP_WINDOW" envDefault:"1h"`
-	OTPGlobalMax       int           `env:"AUTH_OTP_GLOBAL_MAX" envDefault:"300"`
-	OTPGlobalWindow    time.Duration `env:"AUTH_OTP_GLOBAL_WINDOW" envDefault:"1h"`
-	VerifyEmailMax     int           `env:"AUTH_VERIFY_EMAIL_MAX" envDefault:"15"`
-	VerifyEmailWindow  time.Duration `env:"AUTH_VERIFY_EMAIL_WINDOW" envDefault:"15m"`
-	VerifyIPMax        int           `env:"AUTH_VERIFY_IP_MAX" envDefault:"60"`
-	VerifyIPWindow     time.Duration `env:"AUTH_VERIFY_IP_WINDOW" envDefault:"15m"`
-	VerifyGlobalMax    int           `env:"AUTH_VERIFY_GLOBAL_MAX" envDefault:"3000"`
-	VerifyGlobalWindow time.Duration `env:"AUTH_VERIFY_GLOBAL_WINDOW" envDefault:"15m"`
-	JWTIssuer          string        `env:"AUTH_JWT_ISSUER" envDefault:"sloy"`
-	JWTAudience        string        `env:"AUTH_JWT_AUDIENCE" envDefault:"sloy-api"`
-	AccessSecret       string        `env:"AUTH_ACCESS_SECRET"`
-	RefreshSecret      string        `env:"AUTH_REFRESH_SECRET"`
-	OTPSecret          string        `env:"AUTH_OTP_SECRET"`
-	AccessTTL          time.Duration `env:"AUTH_ACCESS_TTL" envDefault:"15m"`
-	RefreshTTL         time.Duration `env:"AUTH_REFRESH_TTL" envDefault:"720h"`
-	OTPTTL             time.Duration `env:"AUTH_OTP_TTL" envDefault:"5m"`
-	OTPLength          int           `env:"AUTH_OTP_LENGTH" envDefault:"6"`
-	OTPMaxAttempts     int           `env:"AUTH_OTP_MAX_ATTEMPTS" envDefault:"5"`
-	OTPResendInterval  time.Duration `env:"AUTH_OTP_RESEND_INTERVAL" envDefault:"60s"`
-	OTPMaxSendsPerHour int           `env:"AUTH_OTP_MAX_SENDS_PER_HOUR" envDefault:"5"`
-	CookieSecure       bool          `env:"AUTH_COOKIE_SECURE" envDefault:"false"`
-	CookieSameSite     string        `env:"AUTH_COOKIE_SAME_SITE" envDefault:"lax"`
+	SessionMaxPerAccount   int           `env:"AUTH_SESSION_MAX_PER_ACCOUNT" envDefault:"10"`
+	SessionRevokeBatchSize int           `env:"AUTH_SESSION_REVOKE_BATCH_SIZE" envDefault:"100"`
+	AllowedOrigins         []string      `env:"AUTH_ALLOWED_ORIGINS"`
+	OTPIPMax               int           `env:"AUTH_OTP_IP_MAX" envDefault:"20"`
+	OTPIPWindow            time.Duration `env:"AUTH_OTP_IP_WINDOW" envDefault:"1h"`
+	OTPGlobalMax           int           `env:"AUTH_OTP_GLOBAL_MAX" envDefault:"300"`
+	OTPGlobalWindow        time.Duration `env:"AUTH_OTP_GLOBAL_WINDOW" envDefault:"1h"`
+	VerifyEmailMax         int           `env:"AUTH_VERIFY_EMAIL_MAX" envDefault:"15"`
+	VerifyEmailWindow      time.Duration `env:"AUTH_VERIFY_EMAIL_WINDOW" envDefault:"15m"`
+	VerifyIPMax            int           `env:"AUTH_VERIFY_IP_MAX" envDefault:"60"`
+	VerifyIPWindow         time.Duration `env:"AUTH_VERIFY_IP_WINDOW" envDefault:"15m"`
+	VerifyGlobalMax        int           `env:"AUTH_VERIFY_GLOBAL_MAX" envDefault:"3000"`
+	VerifyGlobalWindow     time.Duration `env:"AUTH_VERIFY_GLOBAL_WINDOW" envDefault:"15m"`
+	JWTIssuer              string        `env:"AUTH_JWT_ISSUER" envDefault:"sloy"`
+	JWTAudience            string        `env:"AUTH_JWT_AUDIENCE" envDefault:"sloy-api"`
+	AccessSecret           string        `env:"AUTH_ACCESS_SECRET"`
+	RefreshSecret          string        `env:"AUTH_REFRESH_SECRET"`
+	OTPSecret              string        `env:"AUTH_OTP_SECRET"`
+	AccessTTL              time.Duration `env:"AUTH_ACCESS_TTL" envDefault:"15m"`
+	RefreshTTL             time.Duration `env:"AUTH_REFRESH_TTL" envDefault:"720h"`
+	OTPTTL                 time.Duration `env:"AUTH_OTP_TTL" envDefault:"5m"`
+	OTPLength              int           `env:"AUTH_OTP_LENGTH" envDefault:"6"`
+	OTPMaxAttempts         int           `env:"AUTH_OTP_MAX_ATTEMPTS" envDefault:"5"`
+	OTPResendInterval      time.Duration `env:"AUTH_OTP_RESEND_INTERVAL" envDefault:"60s"`
+	OTPMaxSendsPerHour     int           `env:"AUTH_OTP_MAX_SENDS_PER_HOUR" envDefault:"5"`
+	CookieSecure           bool          `env:"AUTH_COOKIE_SECURE" envDefault:"false"`
+	CookieSameSite         string        `env:"AUTH_COOKIE_SAME_SITE" envDefault:"lax"`
 }
 
 func (c AuthConfig) validate(production bool) error {
+	if c.SessionMaxPerAccount < 1 || c.SessionMaxPerAccount > 100 {
+		return fmt.Errorf("AUTH_SESSION_MAX_PER_ACCOUNT must be between 1 and 100")
+	}
+	if c.SessionRevokeBatchSize < 1 || c.SessionRevokeBatchSize > 500 {
+		return fmt.Errorf("AUTH_SESSION_REVOKE_BATCH_SIZE must be between 1 and 500")
+	}
+
 	if strings.TrimSpace(c.JWTIssuer) == "" || strings.TrimSpace(c.JWTAudience) == "" {
 		return fmt.Errorf("AUTH_JWT_ISSUER and AUTH_JWT_AUDIENCE must not be blank")
 	}

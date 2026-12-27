@@ -16,14 +16,17 @@ const sessionPrefix = "auth:session:"
 
 type RedisSessions struct {
 	client                                                 *redis.Client
+	maxSessions, revokeBatchSize                           int
 	create, rotate, revoke, revokeAll, revokeAuthenticated *redis.Script
 }
 
 var _ usecase.SessionsRepository = (*RedisSessions)(nil)
 
-func NewRedisSessions(client *redis.Client) *RedisSessions {
+func NewRedisSessions(client *redis.Client, maxSessions, revokeBatchSize int) *RedisSessions {
 	return &RedisSessions{
 		client:              client,
+		maxSessions:         maxSessions,
+		revokeBatchSize:     revokeBatchSize,
 		create:              redis.NewScript(sessionIndexLua + "\n" + createSessionLua),
 		rotate:              redis.NewScript(sessionIndexLua + "\n" + rotateSessionLua),
 		revoke:              redis.NewScript(sessionIndexLua + "\n" + revokeSessionLua),
@@ -36,12 +39,12 @@ func sessionKey(id uuid.UUID) string      { return sessionPrefix + id.String() }
 func sessionIndexKey(id uuid.UUID) string { return "auth:account_sessions:" + id.String() }
 
 func (r *RedisSessions) Create(ctx context.Context, s domain.Session) error {
-	if !validSession(s) {
+	if !validSession(s) || r.maxSessions < 1 || r.maxSessions > 100 || !r.validBatchSize() {
 		return fmt.Errorf("auth: invalid session parameters")
 	}
 	return r.run(ctx, "create", r.create, []string{sessionKey(s.ID), sessionIndexKey(s.AccountID)},
 		s.AccountID.String(), string(s.RefreshTokenHash), string(s.CSRFToken), s.CreatedAt.UnixMilli(),
-		s.LastRefreshedAt.UnixMilli(), s.ID.String(), s.ExpiresAt.UnixMilli(), strconv.FormatInt(s.AuthVersion, 10))
+		s.LastRefreshedAt.UnixMilli(), s.ID.String(), s.ExpiresAt.UnixMilli(), strconv.FormatInt(s.AuthVersion, 10), sessionPrefix, r.maxSessions, r.revokeBatchSize)
 }
 
 func (r *RedisSessions) GetByID(ctx context.Context, id uuid.UUID) (*domain.Session, error) {
@@ -104,10 +107,17 @@ func (r *RedisSessions) RevokeAuthenticated(ctx context.Context, sessionID, acco
 }
 
 func (r *RedisSessions) RevokeAll(ctx context.Context, accountID uuid.UUID, throughVersion int64) error {
-	if accountID == uuid.Nil || throughVersion <= 0 {
-		return fmt.Errorf("auth: invalid session account ID")
+	if accountID == uuid.Nil || throughVersion <= 0 || !r.validBatchSize() {
+		return fmt.Errorf("auth: invalid session batch parameters")
 	}
-	return r.run(ctx, "revoke all", r.revokeAll, []string{sessionIndexKey(accountID)}, accountID.String(), sessionPrefix, strconv.FormatInt(throughVersion, 10))
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return r.run(ctx, "revoke batch", r.revokeAll, []string{sessionIndexKey(accountID)}, accountID.String(), sessionPrefix, strconv.FormatInt(throughVersion, 10), r.revokeBatchSize)
+}
+
+func (r *RedisSessions) validBatchSize() bool {
+	return r.revokeBatchSize >= 1 && r.revokeBatchSize <= 500
 }
 
 func (r *RedisSessions) run(ctx context.Context, op string, script *redis.Script, keys []string, args ...any) error {
@@ -132,6 +142,8 @@ func (r *RedisSessions) run(ctx context.Context, op string, script *redis.Script
 		return domain.ErrRefreshTokenMismatch
 	case "reused":
 		return domain.ErrRefreshTokenReused
+	case "capacity":
+		return fmt.Errorf("%w: session index exceeds admission scan limit", usecase.ErrDependencyUnavailable)
 	case "corrupt":
 		return fmt.Errorf("auth: invalid stored session")
 	case "deadline":
