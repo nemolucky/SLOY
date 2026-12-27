@@ -81,7 +81,7 @@ Access JWT действует 15 минут, Refresh JWT — 30 дней (`720h`
 Token Manager использует HS256 и отдельные ключи. Оба JWT содержат `sub`, `sid`, `type`, `iss`, `aud`, `iat` и `exp`.
 Access дополнительно содержит `role`, Refresh — случайный UUID в `jti`. Issuer и audience сверяются с
 `AUTH_JWT_ISSUER` и `AUTH_JWT_AUDIENCE`. Даты JWT задаются целыми секундами и проверяются без clock skew. При наличии проверяется `nbf`.
-В Redis планируется хранить SHA-256 полного подписанного refresh в нижнем hex.
+Redis хранит SHA-256 полного подписанного refresh-токена в нижнем регистре hex.
 
 JWT передаются только в двух отдельных `Set-Cookie` заголовках. JSON может содержать CSRF-токен,
 а access и refresh JWT в JSON не возвращаются. `access_token` имеет `Path=/api/v1`,
@@ -156,7 +156,7 @@ Verify и ConfirmDelete используют отдельный Lua-скрипт
 Пары `AUTH_OTP_IP_MAX/WINDOW`, `AUTH_OTP_GLOBAL_MAX/WINDOW`, `AUTH_VERIFY_EMAIL_MAX/WINDOW`,
 `AUTH_VERIFY_IP_MAX/WINDOW` и `AUTH_VERIFY_GLOBAL_MAX/WINDOW` включены по умолчанию. Production отклоняет
 отключённые или неполные пары. Для отключения любого IP-бюджета в development укажите одновременно
-`MAX=0` и `WINDOW=0s`. IP берётся из адреса непосредственного соединения. При развёртывании уже выданные
+`MAX=0` и `WINDOW=0s`. IP определяет middleware по правилам раздела «Развёртывание». При развёртывании уже выданные
 challenges без сохранённого HMAC email отклоняются как `invalid_otp`; пользователь может запросить новый код.
 
 **Лимит сессий.** `AUTH_SESSION_MAX_PER_ACCOUNT` по умолчанию равен 10, допустимый диапазон 1–100.

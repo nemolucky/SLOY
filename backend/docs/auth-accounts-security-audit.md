@@ -2,6 +2,107 @@
 
 Ветка `feature/auth-accounts`, 25 декабря 2026 года. Проверен текущий рабочий снимок, включая исправление отключаемого IP-лимита из предыдущего прогона. Аудит охватывает исходный код, SQL, все Lua-скрипты Auth, шаблон конфигурации, Compose, контракт HTTP и штатные тесты. Производственная инфраструктура и внешние почтовые сервисы не тестировались. Production code, миграции и зависимости не изменялись.
 
+## Итоговый аудит от 27 декабря 2026 года
+
+Проверен `feature/auth-accounts` на коммите `a1f4813`. До обновления отчёта рабочее дерево было чистым. Сопоставлены изменения с `origin/main` и два локальных коммита поверх `origin/feature/auth-accounts`. В репозитории основная ветка называется `main`. Предыдущий [отчёт о тестировании](auth-accounts-test-report.md) использован как перечень сценариев. Текущие результаты проверок приведены ниже. Исторический аудит сохранён для сравнения.
+
+### Статусы первичных findings
+
+Previous Status отражает первый аудит. Текущий статус опирается на код, проверки и условия развёртывания. Из 16 исходных findings 5 закрыты, 2 исправлены частично, 9 открыты. Риски от имени владельца проекта не приняты. Предложения об отложенных задачах перечислены отдельно.
+
+| ID | Severity | Previous Status | Current Status | Evidence | Release Blocker | Next Action |
+| --- | --- | --- | --- | --- | --- | --- |
+| SA-01 | High | Open | Partially Resolved | Lua атомарно резервирует global/IP/email и cooldown. Production запрещает отключение IP/global. Resolver привязан к доверенному TCP peer. Redis и HTTP E2E проверяют независимость IP-бюджетов. Реальный proxy и входное ограничение не проверены. | Да, на стороне развёртывания | Проверить заголовки, прямой доступ, edge limits и политику IPv6. [Redis](../internal/modules/auth/repository/redis/rate_limit_test.go), [E2E](../internal/app/auth_e2e_test.go) |
+| SA-02 | Medium | Open | Resolved | Verify и ConfirmDelete разделяют атомарные global/IP/email budgets. Неизвестные и истёкшие ID расходуют global/IP, новый challenge не сбрасывает лимит email. Внешний ответ на исчерпание email-бюджета нейтрален. | Нет | Наблюдать глобальные отказы и работу fail-closed. [Verify tests](../internal/modules/auth/repository/redis/verify_budget_test.go) |
+| SA-03 | Medium | Open | Open | Нейтральная ветка возвращает успешный DTO, реальная ветка зависит от записи challenge и синхронной доставки. Отказ доставки различим по HTTP. Почтовый timing в production не измерен. | В рамках SA-07 | Проверить единообразие ответов и задержек с production-провайдером. [Выдача OTP](../internal/modules/auth/usecase/issue_otp.go) |
+| SA-04 | Medium | Open | Resolved | Один bounded batch, без обхода всего индекса или цикла в Go. Реальный Redis проверяет 1000 legacy-записей, TTL и сохранение новой версии. Legacy admission выделен в SA-17. | Нет | Измерить задержки под реальной нагрузкой и наблюдать остаток. [Redis limits tests](../internal/modules/auth/repository/redis/session_limits_test.go) |
+| SA-05 | Medium | Open | Open | Ротация сохраняет `created_at` и продлевает expiration. Абсолютной границы срока сессии нет. | Нет | Согласовать абсолютный срок и требования повторной аутентификации. [Refresh](../internal/modules/auth/usecase/refresh.go) |
+| SA-06 | High | Open | Open | Compose публикует порты на loopback, но профиль разработки оставляет Redis без аутентификации на общей сети. Реальные TLS, ACL, сетевые границы и отдельные права хранилищ не проверены. | Да | Проверить отдельную production-топологию с секретами, TLS, ACL и изоляцией. [Compose](../compose.yaml), [Redis client](../pkg/redis/redis.go) |
+| SA-07 | High | Open | Open | Config запрещает LogProvider вне development/test. Composition Root создаёт только LogProvider, поэтому production startup блокируется. | Да | Подключить реальную доставку и проверить запуск, обработку отказов и логи. [Config](../internal/config/mail.go), [Provider](../internal/app/mail.go) |
+| SA-08 | Low | Open | Open | Декодер ограничивает тело, отклоняет неизвестные поля и лишний JSON, но отдельной проверки на повторяющиеся ключи нет. | Нет | Отклонять дубликаты ключей до вызова usecase. [DecodeJSON](../internal/transport/httprequest/request.go) |
+| SA-09 | Low | Open | Open | Redis и E2E проверяют reuse и гонку Refresh/Logout. При потере ответа или смене порядка `Set-Cookie` остаётся риск повторного входа. | Нет | Проверить поведение нескольких вкладок и потерю ответа. [Logout](../internal/modules/auth/usecase/logout.go), [HTTP rotation](../internal/modules/auth/transport/http/session.go) |
+| SA-10 | Medium | Open | Open | LogProvider выводит письмо с OTP и email. Ограничение сред проверено, конфигурация внешнего сбора логов недоступна. | Нет при изоляции dev/test | Изолировать журналы OTP и запретить экспорт тестовых писем. [LogProvider](../pkg/mail/mail.go) |
+| SA-11 | Medium | Open | Open | Профиль и email очищаются, история заказов, переписки и изображений сохраняется. Integration подтверждает такие границы анонимизации. | До согласования политики хранения | Согласовать сроки и обязательства по данным остальных модулей. [Анонимизация](../internal/modules/accounts/usecase/anonymize.go), [Integration](../internal/modules/accounts/repository/tests/auth_verify_test.go) |
+| SA-12 | Low | Open | Open | Delete/Anonymization чистят Redis после COMMIT. При ошибке или остановке процесса устойчивая очередь отсутствует. Проверка версии блокирует оставшиеся записи, в том числе после Restore. | Нет | Оценить необходимость отдельной фоновой очистки и метрик. [Delete](../internal/modules/auth/usecase/confirm_delete.go), [Анонимизация](../internal/modules/accounts/usecase/anonymize.go) |
+| SA-13 | High | Open | Resolved | `pgx/v5 v5.9.2`, GO-2026-5004 отсутствует в свежих исходном и binary scans. PostgreSQL integration прошёл. | Нет | Сохранять скан в release-процессе. [go.mod](../go.mod), [GO-2026-5004](https://pkg.go.dev/vuln/GO-2026-5004) |
+| SA-14 | Medium | Open | Resolved | `x/text v0.41.0`, GO-2026-6629 и GO-2026-5970 отсутствуют в свежих исходном и binary scans. | Нет | Отслеживать обновления транзитивных зависимостей. [go.mod](../go.mod), [GO-2026-6629](https://pkg.go.dev/vuln/GO-2026-6629), [GO-2026-5970](https://pkg.go.dev/vuln/GO-2026-5970) |
+| SA-15 | Low | Open | Partially Resolved | Скрипты предварительно проверяют счётчики, индекс и просмотренные записи. Redis Lua не откатывает уже выполненные записи при runtime error. Тесты повреждённых записей есть, сбои ACL и отдельных записей после первой мутации не проверялись. | Нет при проверенном профиле Redis | Проверить повреждённые типы и частичные отказы под реальным ACL. [Session script](../internal/modules/auth/repository/redis/scripts/create_session.lua), [Redis tests](../internal/modules/auth/repository/redis/session_test.go) |
+| SA-16 | Low | Open | Resolved | ENV и `.env` возвращают безопасные ошибки. Маркер в ошибочном вводе отсутствует в диагностике regression tests. Некорректный DSN отбрасывается без исходной строки. | Нет | Сохранять проверки при расширении startup. [Config](../internal/config/config.go), [Redaction tests](../internal/config/hardening_test.go) |
+
+### Новые findings и сессии
+
+**SA-17 · Medium · Open · условный блокер rollout.** При размере legacy-индекса выше `max + batch` по непросроченным score `Create` возвращает ошибку, отображаемую как 503. По умолчанию граница равна 110. Это подтверждённая деградация доступа для уже существующего oversized-аккаунта. Refresh может отдалять естественную очистку. Verify потребляет OTP до записи сессии. При Restore состояние аккаунта уже может быть зафиксировано к моменту отказа выдачи сессии. Условие требует большого существующего индекса. Текущий штатный Create с лимитом 10 сам такой индекс не наращивает. Перед раскаткой на существующие данные нужно проверить размер индексов и согласовать ограниченную процедуру их очистки. [Session limits](../internal/modules/auth/repository/redis/session_limits_test.go), [Verify](../internal/modules/auth/usecase/verify.go), [Create Lua](../internal/modules/auth/repository/redis/scripts/create_session.lua)
+
+Новых подтверждённых путей обхода аутентификации, повторной активации старых сессий или межаккаунтного доступа не обнаружено. Новых Critical, High и Low findings нет.
+
+- Create проверяет состояние и атомарно обновляет hash и Sorted Set. Вытеснение по `created_at` сохраняет порядок после Refresh. Равные timestamps упорядочены по UUID. Lua читает до `max + batch` непросроченных записей и до `batch` истёкших. Это 110 + 100 по умолчанию и 600 + 500 при максимальной конфигурации. Фактическое состояние ключей проверено в тестах конкурентной выдачи, вытеснения и TTL. [Create Lua](../internal/modules/auth/repository/redis/scripts/create_session.lua), [Tests](../internal/modules/auth/repository/redis/session_limits_test.go)
+- RevokeAll проверяет до 100 членов по умолчанию и до 500 при максимальной настройке. Delete и Worker вызывают один batch на аккаунт с таймаутом 5 секунд и контекстом родителя. Клиент Redis может повторить сетевую команду. Go не обходит индекс циклом. Rotate и Logout обновляют только затронутую запись и TTL индекса без глобальной чистки. Новые версии пропускаются. Если они занимают начало индекса, устаревшие ключи дальше по индексу могут дожить до TTL. [Revoke Lua](../internal/modules/auth/repository/redis/scripts/revoke_all_sessions.lua), [Rotate Lua](../internal/modules/auth/repository/redis/scripts/rotate_session.lua)
+- В гонке Refresh/Logout Lua проверяет текущий хеш и CSRF. Для Delete/Restore PostgreSQL условно повышает версию, Auth повторно сверяет её после выпуска сессии или Refresh. Redis-отзыв использует старую границу. Integration проверяет отдельные гонки и фактическую доступность восстановленной сессии после запоздалой очистки. [Integration](../internal/modules/accounts/repository/tests/auth_verify_test.go), [Redis races](../internal/modules/auth/repository/redis/session_test.go)
+- Production guards проверяют Secure, SameSite, явные HTTPS origins, секреты и OTP-бюджеты. У прокси проверяется доверенный TCP peer и доверенный суффикс XFF. Широкий allowlist или ошибочный ingress всё ещё разрушат границу доверия. Доступность под распределённой нагрузкой и исчерпание общего бюджета относятся к развёртыванию. [Config tests](../internal/config/auth_test.go), [IP resolver tests](../internal/transport/httprequest/client_ip_test.go)
+
+### Проверки и актуальные advisory
+
+`make lint` (0 issues), `go vet ./...`, `go mod verify`, `git diff --check` и `make test-e2e` прошли. Счётчики включают тесты и подтесты.
+
+| Прогон | Прошли | Упали | Пропущены |
+| --- | ---: | ---: | ---: |
+| Базовый `go test -race -count=1 ./...` | 598 | 0 | 10 |
+| Полный race suite, PostgreSQL + Redis + HTTP E2E | 684 | 0 | 0 |
+
+Для полного suite установлены `SLOY_MIGRATION_TEST=1`, `SLOY_REDIS_TEST=1`, `SLOY_E2E_TEST=1`.
+
+`govulncheck` v1.8.0 использовал актуальную Go Vulnerability Database. Docker build выполнен с `--no-cache`. `go version -m` подтвердил Go 1.26.12, `linux/amd64`, `CGO_ENABLED=0` и `-trimpath` для `server` и `migrate`. Все сканы завершились с кодом 0. Повторный скан подтвердил отсутствие прежних stdlib findings. Часть тех же ID относится отдельно к модулю `golang.org/x/net`.
+
+| Артефакт | Затронутые символы | Пакеты | Модули |
+| --- | ---: | ---: | ---: |
+| Исходники на Go 1.26.12 | 0 | 8 | 38 |
+| Свежий Docker `server` | 0 | 8 | 37 |
+| Свежий Docker `migrate` | 0 | 0 | 0 |
+
+Пакетные advisory совпали у исходников и `server`.
+
+| Advisory | Условие применимости |
+| --- | --- |
+| [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051), [GO-2026-5026](https://pkg.go.dev/vuln/GO-2026-5026) | Вызов затронутой обработки IDNA/Punycode для внешнего имени. Скан не показал вызывающий путь SLOY. |
+| [GO-2026-6824](https://pkg.go.dev/vuln/GO-2026-6824) | Использование Chi `SuppressNotFound`. Текущий router его не подключает. |
+| [GO-2026-5777](https://pkg.go.dev/vuln/GO-2026-5777), [GO-2026-5775](https://pkg.go.dev/vuln/GO-2026-5775), [GO-2026-5774](https://pkg.go.dev/vuln/GO-2026-5774) | Использование Chi `RealIP`. Router подключает собственный resolver доверенного proxy. |
+| [GO-2026-4316](https://pkg.go.dev/vuln/GO-2026-4316) | Использование Chi `RedirectSlashes`. В текущем router middleware отсутствует. |
+| [GO-2026-5841](https://pkg.go.dev/vuln/GO-2026-5841) | Вызов затронутого декодирования S2. Присутствие зависимости не подтверждает путь декодирования внешнего ввода в Auth/Accounts. |
+
+Остаток на уровне модулей перечислен ниже. Для применимости нужен затронутый пакет и его условия вызова. Перед включением новых middleware, обработки HTTP/2 и имён, компрессии, SSH/PKI или низкоуровневых API выполнить повторную проверку вызывающих путей.
+
+| Модуль | Исходники и Docker `server`, если не указано иначе |
+| --- | --- |
+| `golang.org/x/net` | `GO-2026-7052`, `GO-2026-6866`, `GO-2026-6860`, `GO-2026-6617`, `GO-2026-6612`, `GO-2026-6611`, `GO-2026-6610`, `GO-2026-6603`, `GO-2026-5942`, `GO-2026-5030`, `GO-2026-5029`, `GO-2026-5028`, `GO-2026-5027`, `GO-2026-5025`, `GO-2026-4918`, `GO-2026-4441`, `GO-2026-4440` |
+| `github.com/klauspost/compress` | `GO-2026-6865` |
+| `golang.org/x/crypto` | `GO-2026-6355`, `GO-2026-6354`, `GO-2026-6303`, `GO-2026-5932`, `GO-2026-5033`, `GO-2026-5021`, `GO-2026-5020`, `GO-2026-5019`, `GO-2026-5018`, `GO-2026-5017`, `GO-2026-5016`, `GO-2026-5015`, `GO-2026-5014`, `GO-2026-5013`, `GO-2026-5006`, `GO-2026-5005`, `GO-2025-4135`, `GO-2025-4134`, `GO-2025-4116` |
+| `golang.org/x/sys` | `GO-2026-5024` (только исходники) |
+
+### Готовность и ограничения
+
+| Этап | Решение |
+| --- | --- |
+| Local Development | Готов для изолированной среды с тестовыми данными, loopback и ограниченным доступом к логам. |
+| Merge to master | По результатам локального аудита блокеров merge в `main` не выявлено. Требуются штатный review и зелёный CI на фактическом merge-кандидате. Условие SA-17 применяется к rollout на существующие данные. |
+| Production Release | Заблокирован SA-06, SA-07 и эксплуатационной частью SA-01. До запуска подтвердить политику хранения SA-11 и проверить наличие oversized legacy-индексов по SA-17. |
+
+Архитектурные компромиссы — sliding TTL, strict rotation, общий бюджет OTP, атомарность PostgreSQL и Redis в отдельных операциях, best-effort физическая очистка и однокомпонентный Redis-профиль разработки. Предлагаемые отдельные задачи — абсолютный TTL, обработка запоздавших cookies, строгая проверка повторяющихся JSON-полей, наблюдаемость лимитов и устойчивая cleanup при подтверждённой необходимости. Решение о принятии этих рисков остаётся за владельцем проекта.
+
+Аудит охватывает исходники, читаемый Git diff, тестовые PostgreSQL/Redis и локально собранные Docker-бинарники по текущему Dockerfile. Production CI, внешний Mail Provider, TLS/ACL на инфраструктуре, нагрузка, сетевые сбои между Redis и PostgreSQL, браузерный порядок ответов, системные пакеты Alpine и полный secret scan не проверялись. Статический анализ зависимостей ограничен отчётами Go Vulnerability Database и видимостью вызовов/символов.
+
+### Release backlog
+
+| Срок | Findings | Условие завершения |
+| --- | --- | --- |
+| До production | SA-01, SA-06 | Проверить ingress, передачу клиентского IP и ограничения нагрузки, сетевую изоляцию, TLS и ACL хранилищ. |
+| До production | SA-03, SA-07 | Проверить реальный почтовый провайдер, startup, нейтральность внешних ошибок, время ответа и вывод в логи. |
+| До production | SA-11 | Согласовать политику хранения заказов, переписки и медиа, проверить обязательства по анонимизации. |
+| До rollout на существующие данные | SA-17 | Проверить размеры legacy-индексов. При превышении предела подготовить ограниченную процедуру очистки. |
+| Отдельное решение по сессиям | SA-05, SA-09, SA-12 | Определить абсолютный TTL, поведение клиента при ротации и потере ответа, требования к повторной физической очистке. |
+| Контроль входных данных и эксплуатации | SA-08, SA-10, SA-15 | Проверить дубликаты JSON-полей, изоляцию журналов OTP и сценарии частичных отказов Redis. |
+
+## Исторический аудит и ремедиации
+
 ## Ремедиация SA-01 и SA-02
 
 Исторические выводы и счётчики аудита ниже сохраняются как снимок до исправления. В текущем коде

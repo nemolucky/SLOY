@@ -187,14 +187,15 @@ func (r *Postgres) update(ctx context.Context, operation string, id uuid.UUID, d
 
 func scanAccount(row pgx.Row) (*domain.Account, error) {
 	var account domain.Account
-	if err := scanAccountFields(row, &account); err != nil {
+	err := row.Scan(
+		&account.ID, &account.Email, &account.Role, &account.Status,
+		&account.CreatedAt, &account.UpdatedAt, &account.DeletedAt, &account.AnonymizedAt,
+		&account.AuthVersion,
+	)
+	if err != nil {
 		return nil, err
 	}
 	return &account, nil
-}
-
-func scanAccountFields(row pgx.Row, account *domain.Account) error {
-	return row.Scan(&account.ID, &account.Email, &account.Role, &account.Status, &account.CreatedAt, &account.UpdatedAt, &account.DeletedAt, &account.AnonymizedAt, &account.AuthVersion)
 }
 
 func accountResult(operation string, account *domain.Account, err error) (*domain.Account, error) {

@@ -12,7 +12,7 @@ Docker и CI используют Go `1.26.12` с `GOTOOLCHAIN=local`. Для в
 
 ```bash
 make init
-# Замените демонстрационные пароли в .env
+# Заполните AUTH_*_SECRET, AUTH_ALLOWED_ORIGINS и локальные пароли в .env
 make up
 make migrate-up
 make run
@@ -29,7 +29,7 @@ curl -i http://127.0.0.1:8080/health/ready
 `/health/live` возвращает 200, пока HTTP-сервер обрабатывает запросы.
 `/health/ready` проверяет PostgreSQL с таймаутом 2 секунды и возвращает 200 или 503.
 Redis и MinIO пока не проверяются при запуске и в readiness.
-Бизнес-маршруты модулей пока не подключены.
+Маршруты Auth и Accounts доступны под `/api/v1`.
 
 ## Структура и зависимости
 
@@ -65,6 +65,8 @@ HTTP-таймауты, `STARTUP_TIMEOUT` и обе длительности Post
 | Переменная | По умолчанию | Назначение |
 | --- | --- | --- |
 | HTTP_ADDR | 127.0.0.1:8080 | Адрес HTTP-сервера |
+| HTTP_TRUSTED_PROXIES | пусто | Доверенные IP и CIDR reverse proxy |
+| HTTP_MAX_HEADER_BYTES | 16384 | Лимит заголовков HTTP |
 | HTTP_READ_HEADER_TIMEOUT | 5s | Чтение заголовков |
 | HTTP_READ_TIMEOUT | 10s | Чтение запроса |
 | HTTP_WRITE_TIMEOUT | 10s | Запись ответа |
@@ -97,7 +99,7 @@ PostgreSQL использует нативный `pgxpool`. `POSTGRES_DSN` им�
 [Архитектура Auth и Accounts](docs/auth-accounts.md): границы модулей, OTP, сессии, CSRF и жизненный цикл аккаунта.
 [REST-контракты](docs/auth-accounts-api.md): DTO, HTTP errors, cookies и security requirements.
 
-Инфраструктура JWT, OTP и локальной почты готова. Бизнес-маршруты Auth и Accounts ещё не подключены.
+Auth и Accounts используют OTP, JWT и Redis-сессии. В development письма доставляются в локальный лог.
 `APP_ENV` задаёт окружение: `development` (по умолчанию), `test`, `staging` или `production`.
 В production `AUTH_COOKIE_SECURE` должен быть `true`, а `MAIL_PROVIDER` не может быть `log`.
 Compose передаёт эти настройки через существующий `env_file: .env`; дублировать их в `environment` не нужно.
@@ -111,6 +113,8 @@ Compose передаёт эти настройки через существую
 | AUTH_JWT_AUDIENCE | sloy-api | Ожидаемая аудитория обоих JWT |
 | AUTH_ACCESS_TTL | 15m | Срок жизни access-токена |
 | AUTH_REFRESH_TTL | 720h | Срок жизни refresh-токена |
+| AUTH_SESSION_MAX_PER_ACCOUNT | 10 | Максимум сессий на аккаунт, от 1 до 100 |
+| AUTH_SESSION_REVOKE_BATCH_SIZE | 100 | Размер пакета отзыва сессий, от 1 до 500 |
 | AUTH_OTP_TTL | 5m | Срок жизни OTP |
 | AUTH_OTP_LENGTH | 6 | Длина OTP, допускается только 6 |
 | AUTH_OTP_MAX_ATTEMPTS | 5 | Положительное число попыток |
@@ -128,11 +132,12 @@ Compose передаёт эти настройки через существую
 | ACCOUNTS_ANONYMIZATION_ENABLED | true | Запускает фоновую анонимизацию |
 | ACCOUNTS_ANONYMIZATION_INTERVAL | 1h | Интервал обработки пакетов |
 | ACCOUNTS_ANONYMIZATION_BATCH_SIZE | 100 | Максимум кандидатов за итерацию |
-| MAIL_PROVIDER | log | Имя будущего почтового провайдера |
+| MAIL_PROVIDER | log | Локальный провайдер для development и test |
 
-Для Register настройте оба параметра IP-лимита. Пустая пара сохраняет запуск сервера,
-но лимитер отклоняет попытку регистрации до отправки письма. IP передаёт вызывающий слой
-из доверенного источника. HTTP-маршрут регистрации пока не подключён.
+Для браузерных запросов укажите точный Origin клиента в `AUTH_ALLOWED_ORIGINS`, например
+`http://localhost:5173`. В development и test IP-бюджет можно отключить, установив `MAX=0` и `WINDOW=0s`
+в соответствующей паре. Production требует включённых бюджетов и явного списка HTTPS origins.
+За reverse proxy настройте `HTTP_TRUSTED_PROXIES` по [документации Auth и Accounts](docs/auth-accounts.md#развёртывание).
 
 TTL JWT должен быть не меньше секунды, TTL OTP — строго положительным. SameSite `none` требует Secure даже вне production.
 `MAIL_PROVIDER=log` доступен в development и test. При запуске сервер отклоняет неизвестные провайдеры. Для запуска в staging и production требуется добавить почтовый адаптер.
@@ -210,7 +215,7 @@ make build
 
 `make fmt` форматирует код. `make fmt-check` проверяет `cmd`, `internal` и `pkg`.
 `make ci` также запускает golangci-lint; первый запуск скачивает линтер.
-GitHub Actions выполняет проверки при push и pull request. `make help` выводит команды.
+GitHub Actions выполняет `make ci` при push и pull request. Контейнерные интеграционные тесты, E2E и Docker build запускаются отдельными командами ниже. `make help` выводит команды.
 
 ## Docker
 

@@ -32,18 +32,9 @@ func (r *UseCase) Refresh(ctx context.Context, input RefreshInput) (*domain.Toke
 		return nil, domain.ErrTokenExpired
 	}
 
-	session, err := v.Sessions.GetByID(ctx, claims.SessionID)
+	session, err := r.sessionForAccount(ctx, claims.AccountID, claims.SessionID)
 	if err != nil {
-		return nil, fmt.Errorf("refresh: read session: %w", err)
-	}
-	if session == nil {
-		return nil, domain.ErrSessionNotFound
-	}
-	if session.ID != claims.SessionID || session.AccountID != claims.AccountID {
-		return nil, domain.ErrSessionAccountMismatch
-	}
-	if session.IsExpired(time.Now()) {
-		return nil, domain.ErrSessionExpired
+		return nil, err
 	}
 	if input.CSRFToken == "" || session.CSRFToken == "" ||
 		subtle.ConstantTimeCompare([]byte(input.CSRFToken), []byte(session.CSRFToken)) != 1 {

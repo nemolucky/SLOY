@@ -63,12 +63,12 @@ func NewRootTxManager(pool *pgxpool.Pool) *TxManager {
 }
 
 func (m *TxManager) WithTx(ctx context.Context, fn func(context.Context) error) (err error) {
-	if _, ok := extractTx(ctx); ok {
+	if current, ok := extractTx(ctx); ok {
 		if m.rootOnly {
 			return ErrNestedTransaction
 		}
-		if _, err := Executor(ctx, m.pool); err != nil {
-			return err
+		if current.pool != m.pool {
+			return ErrTxPoolMismatch
 		}
 		return fn(ctx)
 	}

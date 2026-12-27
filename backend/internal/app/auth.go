@@ -58,16 +58,28 @@ func newAuth(cfg config.AuthConfig, accountsCfg config.AccountsConfig, deps *sha
 	if err != nil {
 		return nil, err
 	}
-	authUseCase := usecase.New(accountService, limiter, otpRepository, authmail.NewOTPMailer(provider, cfg.OTPTTL),
-		otp.Generate, hasher.Hash, usecase.RegisterConfig{
-			OTPLength: cfg.OTPLength, OTPTTL: cfg.OTPTTL,
-			Limits: usecase.OTPRateLimits{Cooldown: cfg.OTPResendInterval, EmailPerHour: cfg.OTPMaxSendsPerHour,
-				IPMax: cfg.OTPIPMax, IPWindow: cfg.OTPIPWindow, GlobalMax: cfg.OTPGlobalMax, GlobalWindow: cfg.OTPGlobalWindow},
-		}, usecase.Verification{
-			Accounts: accountService, Deletion: accountService, Restoration: accountService, DeletionGracePeriod: accountsCfg.DeletionGracePeriod, Transactions: postgres.NewTxManager(deps.Postgres), Tokens: manager,
-			Sessions: authredis.NewRedisSessions(deps.Redis, cfg.SessionMaxPerAccount, cfg.SessionRevokeBatchSize), MaxAttempts: cfg.OTPMaxAttempts,
-			Profiles: profiles,
-		})
+	issuance := usecase.RegisterConfig{
+		OTPLength: cfg.OTPLength,
+		OTPTTL:    cfg.OTPTTL,
+		Limits: usecase.OTPRateLimits{
+			Cooldown: cfg.OTPResendInterval, EmailPerHour: cfg.OTPMaxSendsPerHour,
+			IPMax: cfg.OTPIPMax, IPWindow: cfg.OTPIPWindow,
+			GlobalMax: cfg.OTPGlobalMax, GlobalWindow: cfg.OTPGlobalWindow,
+		},
+	}
+	verification := usecase.Verification{
+		Accounts:            accountService,
+		Deletion:            accountService,
+		Restoration:         accountService,
+		DeletionGracePeriod: accountsCfg.DeletionGracePeriod,
+		Transactions:        postgres.NewTxManager(deps.Postgres),
+		Tokens:              manager,
+		Sessions:            authredis.NewRedisSessions(deps.Redis, cfg.SessionMaxPerAccount, cfg.SessionRevokeBatchSize),
+		MaxAttempts:         cfg.OTPMaxAttempts,
+		Profiles:            profiles,
+	}
+	mailer := authmail.NewOTPMailer(provider, cfg.OTPTTL)
+	authUseCase := usecase.New(accountService, limiter, otpRepository, mailer, otp.Generate, hasher.Hash, issuance, verification)
 	return &authHTTP{
 		cookies:       cookies,
 		usecase:       authUseCase,

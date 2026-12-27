@@ -52,21 +52,25 @@ func testTransactions(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	})
 
 	callbackErr := errors.New("stop transaction")
-	for _, name := range []string{"error", "nested error", "panic", "cancel", "commit failure"} {
-		t.Run(name, func(t *testing.T) {
-			email := map[string]string{
-				"error": "tx-error@example.test", "nested error": "tx-nested@example.test",
-				"panic": "tx-panic@example.test", "cancel": "tx-cancel@example.test",
-				"commit failure": "tx-commit-failure@example.test",
-			}[name]
+	for _, tc := range []struct {
+		name, email string
+		want        error
+	}{
+		{"error", "tx-error@example.test", callbackErr},
+		{"nested error", "tx-nested@example.test", callbackErr},
+		{"panic", "tx-panic@example.test", nil},
+		{"cancel", "tx-cancel@example.test", context.Canceled},
+		{"commit failure", "tx-commit-failure@example.test", pgx.ErrTxCommitRollback},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			callbackCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			run := func() error {
 				return manager.WithTx(callbackCtx, func(txCtx context.Context) error {
-					if _, err := repo.Create(txCtx, email); err != nil {
+					if _, err := repo.Create(txCtx, tc.email); err != nil {
 						return err
 					}
-					switch name {
+					switch tc.name {
 					case "nested error":
 						return manager.WithTx(txCtx, func(context.Context) error { return callbackErr })
 					case "panic":
@@ -88,8 +92,7 @@ func testTransactions(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 					}
 				})
 			}
-			switch name {
-			case "panic":
+			if tc.name == "panic" {
 				func() {
 					defer func() {
 						if got := recover(); got != callbackErr {
@@ -98,14 +101,10 @@ func testTransactions(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 					}()
 					_ = run()
 				}()
-			case "cancel":
-				requireError(t, run(), context.Canceled)
-			case "commit failure":
-				requireError(t, run(), pgx.ErrTxCommitRollback)
-			default:
-				requireError(t, run(), callbackErr)
+			} else {
+				requireError(t, run(), tc.want)
 			}
-			_, err := repo.GetByEmail(ctx, email)
+			_, err := repo.GetByEmail(ctx, tc.email)
 			requireError(t, err, domain.ErrAccountNotFound)
 		})
 	}
