@@ -99,7 +99,7 @@ func (s restoreRaceSessions) RevokeAll(ctx context.Context, id uuid.UUID, throug
 	if err := s.SessionsRepository.RevokeAll(ctx, id, throughVersion); err != nil {
 		return err
 	}
-	if err := s.SessionsRepository.Create(ctx, s.late); err != nil {
+	if err := s.Create(ctx, s.late); err != nil {
 		return err
 	}
 	s.afterCreate()

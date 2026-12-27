@@ -157,7 +157,9 @@ func (e *e2eAPI) send(c *http.Client, method, path string, body any, csrf, origi
 	if err != nil {
 		return e2eResponse{}, err
 	}
-	defer res.Body.Close()
+	defer func() {
+		_ = res.Body.Close()
+	}()
 	out := e2eResponse{status: res.StatusCode, header: res.Header, cookies: res.Cookies()}
 	if out.status != http.StatusNoContent {
 		if err := json.NewDecoder(res.Body).Decode(&out.body); err != nil {
@@ -302,7 +304,9 @@ func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
 	}
 	db, err := sql.Open("pgx", dsn)
 	mustE2E(t, err)
-	defer db.Close()
+	defer func() {
+		_ = db.Close()
+	}()
 	mustE2E(t, goose.SetDialect("postgres"))
 	mustE2E(t, goose.UpContext(ctx, db, "../../migrations"))
 
