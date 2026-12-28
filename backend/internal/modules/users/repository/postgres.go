@@ -61,7 +61,7 @@ func (r *Postgres) GetByID(ctx context.Context, id uuid.UUID) (*domain.Profile, 
 }
 
 func (r *Postgres) UpdateProfile(ctx context.Context, id uuid.UUID, update usecase.ProfileUpdate) (*domain.Profile, error) {
-	if !update.FirstName.Set && !update.LastName.Set && !update.MiddleName.Set && !update.Phone.Set && !update.Telegram.Set {
+	if update.Empty() {
 		return r.GetByID(ctx, id)
 	}
 	db, err := postgres.Executor(ctx, r.pool)
