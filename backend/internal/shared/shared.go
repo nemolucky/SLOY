@@ -28,7 +28,7 @@ func New(ctx context.Context, cfg config.Config) (*Shared, error) {
 		return nil, err
 	}
 	shared := &Shared{Postgres: pool, Redis: newRedis(cfg.Redis)}
-	shared.Minio, err = newMinio(cfg.S3)
+	shared.Minio, err = newMinio(ctx, cfg.S3)
 	if err != nil {
 		_ = shared.Close()
 		return nil, err

@@ -22,6 +22,8 @@ func fixtureSecret(seed byte) string {
 
 func authTestEnv() map[string]string {
 	return map[string]string{
+		"S3_ACCESS_KEY":       "s3-test-access",
+		"S3_SECRET_KEY":       "s3-test-secret",
 		"AUTH_ACCESS_SECRET":  fixtureSecret(1),
 		"AUTH_REFRESH_SECRET": fixtureSecret(51),
 		"AUTH_OTP_SECRET":     fixtureSecret(101),
@@ -30,6 +32,9 @@ func authTestEnv() map[string]string {
 
 func parseAuthTestConfig(overrides map[string]string) (Config, error) {
 	values := authTestEnv()
+	if overrides["APP_ENV"] == "production" {
+		values["S3_TLS"] = "true"
+	}
 	for key, value := range overrides {
 		values[key] = value
 	}
@@ -235,7 +240,7 @@ func prepareReadTest(t *testing.T) {
 	t.Helper()
 	t.Chdir(t.TempDir())
 	keys := []string{
-		"APP_ENV", "AUTH_ACCESS_SECRET", "AUTH_REFRESH_SECRET", "AUTH_OTP_SECRET",
+		"APP_ENV", "S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_TLS", "S3_ENDPOINT", "S3_BUCKET", "S3_AUTO_CREATE_BUCKET", "S3_OPERATION_TIMEOUT", "AUTH_ACCESS_SECRET", "AUTH_REFRESH_SECRET", "AUTH_OTP_SECRET",
 		"AUTH_ACCESS_TTL", "AUTH_REFRESH_TTL", "AUTH_OTP_TTL", "AUTH_OTP_LENGTH",
 		"AUTH_OTP_MAX_ATTEMPTS", "AUTH_OTP_RESEND_INTERVAL", "AUTH_OTP_MAX_SENDS_PER_HOUR",
 		"AUTH_COOKIE_SECURE", "AUTH_COOKIE_SAME_SITE", "ACCOUNTS_DELETION_GRACE_PERIOD", "MAIL_PROVIDER",
@@ -284,6 +289,7 @@ func TestReadProductionGuards(t *testing.T) {
 				t.Setenv(key, value)
 			}
 			t.Setenv("APP_ENV", "production")
+			t.Setenv("S3_TLS", "true")
 			t.Setenv("AUTH_ALLOWED_ORIGINS", "https://app.example.test")
 			t.Setenv("AUTH_COOKIE_SECURE", tc.secure)
 			t.Setenv("MAIL_PROVIDER", tc.provider)

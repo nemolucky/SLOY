@@ -1,8 +1,6 @@
 package minio
 
 import (
-	"fmt"
-
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
@@ -20,7 +18,7 @@ func New(cfg Config) (*minio.Client, error) {
 		Secure: cfg.TLS,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrCreateClient, err)
+		return nil, ErrCreateClient
 	}
 	return client, nil
 }

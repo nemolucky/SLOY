@@ -68,4 +68,4 @@ db-shell:
 
 .PHONY: test-e2e
 test-e2e:
-	SLOY_E2E_TEST=1 go test -race -count=1 -run '^TestAuthAccountsE2E$$' ./internal/app
+	SLOY_E2E_TEST=1 go test -race -count=1 -run '^(TestAuthAccountsE2E|TestS3BucketIntegration)$$' ./internal/app

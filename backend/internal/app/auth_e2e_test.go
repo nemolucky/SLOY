@@ -269,13 +269,12 @@ func (e *e2eAPI) me(t *testing.T, c *http.Client, want uuid.UUID) {
 	}
 }
 
-func startE2EContainer(t *testing.T, ctx context.Context, port, image string, args ...string) string {
+func startE2EContainer(t *testing.T, ctx context.Context, port string, args ...string) string {
 	t.Helper()
 	run := append([]string{"run", "--detach", "--rm", "--publish", "127.0.0.1::" + port}, args...)
-	run = append(run, image)
 	output, err := exec.CommandContext(ctx, "docker", run...).CombinedOutput()
 	if err != nil {
-		t.Fatalf("start disposable %s: %v: %s", image, err, output)
+		t.Fatalf("start disposable container on port %s: %v: %s", port, err, output)
 	}
 	id := strings.TrimSpace(string(output))
 	t.Cleanup(func() {
@@ -294,28 +293,40 @@ func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
-	pg := startE2EContainer(t, ctx, "5432", "postgres:18-alpine", "-e", "POSTGRES_USER=e2e", "-e", "POSTGRES_PASSWORD=e2e-only", "-e", "POSTGRES_DB=e2e")
+	pg := startE2EContainer(t, ctx, "5432", "-e", "POSTGRES_USER=e2e", "-e", "POSTGRES_PASSWORD=e2e-only", "-e", "POSTGRES_DB=e2e", "postgres:18-alpine")
 	addr := startE2EContainer(t, ctx, "6379", "redis:7-alpine")
 	dsn := "postgres://e2e:e2e-only@" + pg + "/e2e?sslmode=disable"
-	pool, err := pgxpool.New(ctx, dsn)
+	db, err := sql.Open("pgx", dsn)
 	mustE2E(t, err)
-	t.Cleanup(pool.Close)
-	client := redis.NewClient(&redis.Options{Addr: addr, ContextTimeoutEnabled: true})
-	t.Cleanup(func() { _ = client.Close() })
-	for pool.Ping(ctx) != nil || client.Ping(ctx).Err() != nil {
+	defer func() {
+		_ = db.Close()
+	}()
+	for db.PingContext(ctx) != nil {
 		select {
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	db, err := sql.Open("pgx", dsn)
-	mustE2E(t, err)
-	defer func() {
-		_ = db.Close()
-	}()
 	mustE2E(t, goose.SetDialect("postgres"))
 	mustE2E(t, goose.UpContext(ctx, db, "../../migrations"))
+	s3 := startE2ES3(t, ctx)
+	deps, err := shared.New(ctx, config.Config{
+		StartupTimeout: 30 * time.Second,
+		Postgres:       config.PostgresConfig{DSN: dsn, MaxConns: 20, ConnMaxLifetime: time.Minute, ConnMaxIdleTime: time.Minute},
+		Redis:          config.RedisConfig{Addr: addr},
+		S3:             s3,
+	})
+	mustE2E(t, err)
+	t.Cleanup(func() { _ = deps.Close() })
+	pool, client := deps.Postgres, deps.Redis
+	for client.Ping(ctx).Err() != nil {
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 
 	e := &e2eAPI{ctx: ctx, pool: pool, redis: client, mail: &mailCapture{}, otpKey: bytes.Repeat([]byte{3}, 32)}
 	secret := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
@@ -331,7 +342,6 @@ func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
 	cfg.Auth.CookieSecure = true
 	provider, err := newMailProvider(&cfg, slog.New(slog.NewJSONHandler(e.mail, nil)))
 	mustE2E(t, err)
-	deps := &shared.Shared{Postgres: pool, Redis: client}
 	accountService := accounts.New(accountsrepo.NewPostgres(pool))
 	profiles := users.New(usersrepo.NewPostgres(pool))
 	auth, err := newAuth(cfg.Auth, cfg.Accounts, deps, provider, accountService, profiles)

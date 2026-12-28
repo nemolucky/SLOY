@@ -70,6 +70,9 @@ func (c Config) validate() error {
 	if err := c.Accounts.validate(); err != nil {
 		return err
 	}
+	if err := c.S3.validate(production); err != nil {
+		return err
+	}
 	if err := c.Mail.validate(c.Environment); err != nil {
 		return err
 	}
