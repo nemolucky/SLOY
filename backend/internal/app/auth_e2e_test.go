@@ -326,7 +326,7 @@ func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
 	mustE2E(t, err)
 	deps := &shared.Shared{Postgres: pool, Redis: client}
 	accountService := accounts.New(accountsrepo.NewPostgres(pool))
-	profiles := users.NewProfiles(usersrepo.NewPostgres(pool))
+	profiles := users.New(usersrepo.NewPostgres(pool))
 	auth, err := newAuth(cfg.Auth, cfg.Accounts, deps, provider, accountService, profiles)
 	mustE2E(t, err)
 	e.server = httptest.NewTLSServer(newRouter(pool.Ping, auth, newAccountsHandler(accountService, auth), []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}))

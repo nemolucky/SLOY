@@ -49,7 +49,7 @@ func Run(ctx context.Context) error {
 	}()
 
 	accountService := accounts.New(accountsrepo.NewPostgres(deps.Postgres))
-	profiles := users.NewProfiles(usersrepo.NewPostgres(deps.Postgres))
+	profiles := users.New(usersrepo.NewPostgres(deps.Postgres))
 	auth, err := newAuth(cfg.Auth, cfg.Accounts, deps, provider, accountService, profiles)
 	if err != nil {
 		return err

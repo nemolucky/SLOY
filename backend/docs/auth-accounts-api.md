@@ -120,8 +120,7 @@ Verify и confirm delete используют один DTO с сохранени
 
 ## Ошибки
 
-В текущем демонстрационном transport ошибки — `http.Error` с plain text; единого JSON envelope нет.
-Ни старые handlers, ни health этим заданием не меняются. Для будущих Auth/Accounts принят простой JSON-контракт:
+Auth и Accounts возвращают JSON-ошибки через общий `httpresponse.Error`. Новые контракты Users и Images используют тот же формат. [Users и Images](users-images-api.md)
 
 ```json
 {"code":"invalid_otp","message":"Invalid or expired verification code"}
