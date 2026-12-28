@@ -334,3 +334,33 @@ func TestAccountEnumsMatchSQLAndTimingMatchesConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestUsersProfileSchemas(t *testing.T) {
+	spec, _ := generatedSpec(t)
+	schemas := spec["components"].(object)["schemas"].(object)
+	for _, tc := range []struct {
+		name     string
+		response bool
+	}{
+		{"PatchProfileRequest", false}, {"ProfileResponse", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schema := schemas[tc.name].(object)
+			properties := schema["properties"].(object)
+			required, _ := schema["required"].([]any)
+			if tc.response {
+				if len(required) != 8 || len(properties) != 8 {
+					t.Fatal("profile response must declare all eight fields")
+				}
+			} else if len(required) != 0 || len(properties) != 5 || schema["minProperties"] != float64(1) || schema["additionalProperties"] != false {
+				t.Fatal("PATCH must accept any non-empty subset of the five fields")
+			}
+			for _, field := range []string{"first_name", "last_name", "middle_name", "phone", "telegram"} {
+				property, ok := properties[field].(object)
+				if !ok || property["type"] != "string" || property["nullable"] != true {
+					t.Fatalf("%s must be a nullable string", field)
+				}
+			}
+		})
+	}
+}

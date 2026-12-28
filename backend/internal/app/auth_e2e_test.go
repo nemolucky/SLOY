@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
 	"log/slog"
@@ -33,6 +34,7 @@ import (
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/token"
+	usersdomain "github.com/nemolucky/SLOY/backend/internal/modules/users/domain"
 	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
 	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/shared"
@@ -138,11 +140,15 @@ func (e *e2eAPI) send(c *http.Client, method, path string, body any, csrf, origi
 			return e2eResponse{}, err
 		}
 	}
+	return e.sendJSON(c, method, path, raw, csrf, origin, tokens...)
+}
+
+func (e *e2eAPI) sendJSON(c *http.Client, method, path string, raw []byte, csrf, origin string, tokens ...*http.Cookie) (e2eResponse, error) {
 	req, err := http.NewRequestWithContext(e.ctx, method, e.server.URL+"/api/v1"+path, bytes.NewReader(raw))
 	if err != nil {
 		return e2eResponse{}, err
 	}
-	if body != nil {
+	if raw != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if origin != "" {
@@ -561,6 +567,8 @@ func TestAuthAccountsE2E(t *testing.T) {
 		first, second, raw := e.client(t, true), e.client(t, true), e.client(t, false)
 		id, code := e.challenge(t, first, "/auth/register", email, "")
 		a := e.verify(t, first, id, code)
+		savedProfile := e.request(t, first, "PATCH", "/users/me", map[string]string{"first_name": "Lifecycle", "phone": "+79991234567"}, a.csrf, allowedOrigin)
+		expectHTTP(t, savedProfile, 200, "")
 		e.clearCooldown(t, email)
 		id, code = e.challenge(t, second, "/auth/login", email, "")
 		b := e.verify(t, second, id, code)
@@ -595,7 +603,30 @@ func TestAuthAccountsE2E(t *testing.T) {
 		expectHTTP(t, e.request(t, first, "DELETE", "/accounts/me", otherPurpose, a.csrf, allowedOrigin), 400, "invalid_otp")
 		del := httpdto.OTPVerificationRequest{ChallengeID: deleteID, Code: deleteCode}
 		expectHTTP(t, e.request(t, second, "DELETE", "/accounts/me", del, b.csrf, allowedOrigin), 400, "invalid_otp")
+		type concurrentPatchResult struct {
+			response e2eResponse
+			err      error
+		}
+		patchDone := make(chan concurrentPatchResult, 1)
+		go func() {
+			response, patchErr := e.send(first, "PATCH", "/users/me", map[string]string{"first_name": "Lifecycle"}, a.csrf, allowedOrigin)
+			patchDone <- concurrentPatchResult{response, patchErr}
+		}()
 		expectHTTP(t, e.request(t, first, "DELETE", "/accounts/me", del, a.csrf, allowedOrigin), 204, "")
+		racedPatch := <-patchDone
+		mustE2E(t, racedPatch.err)
+		if racedPatch.response.status == 200 {
+			savedProfile = racedPatch.response
+		} else {
+			expectHTTP(t, racedPatch.response, 401, "unauthorized")
+		}
+		expectHTTP(t, e.request(t, raw, "GET", "/users/me", nil, "", "", a.access), 401, "unauthorized")
+		expectHTTP(t, e.request(t, raw, "PATCH", "/users/me", map[string]string{"first_name": "Rejected"}, a.csrf, allowedOrigin, a.access), 401, "unauthorized")
+		var name *string
+		mustE2E(t, e.pool.QueryRow(e.ctx, "SELECT first_name FROM users.users WHERE id=$1", a.account.ID).Scan(&name))
+		if name == nil || *name != "Lifecycle" {
+			t.Fatal("soft delete changed profile")
+		}
 		var epoch int64
 		var deletedAt time.Time
 		var keptEmail string
@@ -656,13 +687,34 @@ func TestAuthAccountsE2E(t *testing.T) {
 			t.Fatal("restore did not reset deletion or increment version")
 		}
 		checkProfile(1)
+		afterRestore := e.request(t, first, "GET", "/users/me", nil, "", "")
+		expectHTTP(t, afterRestore, 200, "")
+		if !bytes.Equal(afterRestore.body, savedProfile.body) {
+			t.Fatal("restore changed profile")
+		}
 		expectHTTP(t, e.request(t, raw, "GET", "/accounts/me", nil, "", "", a.access), 401, "unauthorized")
 		expectHTTP(t, e.request(t, raw, "POST", "/auth/verify", otherPurpose, "", allowedOrigin), 400, "invalid_otp")
 
 		// Age a deleted account through the fixture rather than waiting seven days.
 		_, err = e.pool.Exec(e.ctx, "UPDATE auth.accounts SET deleted_at=now()-interval '8 days', auth_version=auth_version+1 WHERE id=$1", a.account.ID)
 		mustE2E(t, err)
+		// Race the repository-backed use case as if an update had already passed HTTP authentication.
+		updateDone := make(chan error, 1)
+		start := make(chan struct{})
+		go func() {
+			<-start
+			value := "In flight"
+			_, updateErr := users.New(usersrepo.NewPostgres(e.pool)).UpdateProfile(e.ctx, a.account.ID, users.ProfileUpdate{
+				FirstName: users.FieldUpdate{Set: true, Value: &value},
+			})
+			updateDone <- updateErr
+		}()
+		close(start)
 		changed, err := anonymizer.AnonymizeAccount(e.ctx, a.account.ID, time.Now().UTC())
+		updateErr := <-updateDone
+		if updateErr != nil && !errors.Is(updateErr, usersdomain.ErrProfileNotFound) {
+			t.Fatal(updateErr)
+		}
 		mustE2E(t, err)
 		if !changed {
 			t.Fatal("eligible account did not anonymize")
@@ -674,6 +726,12 @@ func TestAuthAccountsE2E(t *testing.T) {
 			t.Fatal("anonymization did not clear email")
 		}
 		checkProfile(0)
+		value := "Cannot recreate"
+		_, err = users.New(usersrepo.NewPostgres(e.pool)).UpdateProfile(e.ctx, a.account.ID, users.ProfileUpdate{FirstName: users.FieldUpdate{Set: true, Value: &value}})
+		if !errors.Is(err, usersdomain.ErrProfileNotFound) {
+			t.Fatalf("update after anonymization: %v", err)
+		}
+		expectHTTP(t, e.request(t, raw, "GET", "/users/me", nil, "", "", restored.access), 401, "unauthorized")
 		e.clearCooldown(t, email)
 		before = e.mail.snapshot()
 		expectHTTP(t, e.request(t, raw, "POST", "/accounts/restore", httpdto.EmailRequest{Email: email}, "", allowedOrigin), 202, "")
@@ -681,8 +739,11 @@ func TestAuthAccountsE2E(t *testing.T) {
 			t.Fatal("anonymized email received restore OTP")
 		}
 		e.clearCooldown(t, email)
-		id, code = e.challenge(t, raw, "/auth/register", email, "")
-		replacement := e.verify(t, raw, id, code)
+		newBrowser := e.client(t, true)
+		id, code = e.challenge(t, newBrowser, "/auth/register", email, "")
+		replacement := e.verify(t, newBrowser, id, code)
+		expectEmptyUsersProfile(t, e.request(t, newBrowser, "GET", "/users/me?account_id="+a.account.ID.String(), nil, "", ""), replacement.account.ID)
+		expectHTTP(t, e.request(t, raw, "PATCH", "/users/me", map[string]string{"first_name": "Old session"}, restored.csrf, allowedOrigin, restored.access), 401, "unauthorized")
 		if replacement.account.ID == a.account.ID {
 			t.Fatal("registration reused old UUID")
 		}
@@ -772,6 +833,8 @@ func TestAuthAccountsE2E(t *testing.T) {
 			t.Fatal("refresh replay left a session in the account index")
 		}
 	})
+
+	t.Run("Users profiles", func(t *testing.T) { testUsersProfiles(t, e) })
 
 	t.Run("reject dependency failures at the HTTP boundary", func(t *testing.T) {
 		c := e.client(t, false)
