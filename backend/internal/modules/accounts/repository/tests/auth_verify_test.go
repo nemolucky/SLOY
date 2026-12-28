@@ -36,6 +36,7 @@ import (
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
 	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
 	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpdto"
@@ -119,7 +120,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	pool := disposablePostgres(t, ctx)
+	pool := testutil.DisposablePostgres(t, ctx)
 	client := verifyRedis(t, ctx)
 	must := func(t *testing.T, err error) {
 		t.Helper()

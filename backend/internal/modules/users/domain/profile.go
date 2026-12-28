@@ -22,7 +22,10 @@ type Profile struct {
 	UpdatedAt  time.Time
 }
 
-var ErrInvalidProfile = errors.New("invalid profile")
+var (
+	ErrInvalidProfile  = errors.New("invalid profile")
+	ErrProfileNotFound = errors.New("profile not found")
+)
 
 var (
 	phonePattern    = regexp.MustCompile("^[+][1-9][0-9]{1,14}$")
