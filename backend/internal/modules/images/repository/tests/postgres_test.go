@@ -1,0 +1,298 @@
+package repository_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/nemolucky/SLOY/backend/internal/modules/images/domain"
+	"github.com/nemolucky/SLOY/backend/internal/modules/images/repository"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
+	"github.com/nemolucky/SLOY/backend/pkg/postgres"
+)
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wantError(t *testing.T, got, want error) {
+	t.Helper()
+	if !errors.Is(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func wantSQL(t *testing.T, err error, code, constraint string) {
+	t.Helper()
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != code || pgErr.ConstraintName != constraint {
+		t.Fatalf("expected %s (%s), got %v", constraint, code, err)
+	}
+}
+
+func TestImagesPostgres(t *testing.T) {
+	if os.Getenv("SLOY_MIGRATION_TEST") != "1" {
+		t.Skip("set SLOY_MIGRATION_TEST=1 for disposable PostgreSQL")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	pool := testutil.DisposablePostgres(t, ctx)
+	repo := repository.NewPostgres(pool)
+	var uploader uuid.UUID
+	must(t, pool.QueryRow(ctx, "INSERT INTO auth.accounts (email) VALUES ('images@example.test') RETURNING id").Scan(&uploader))
+	create := func(t *testing.T) *domain.Image {
+		t.Helper()
+		id := uuid.New()
+		image, err := repo.CreatePending(ctx, id, uploader, "images/"+id.String(), domain.VisibilityPrivate)
+		must(t, err)
+		return image
+	}
+	get := func(t *testing.T, id uuid.UUID) *domain.Image {
+		t.Helper()
+		image, err := repo.GetByID(ctx, id)
+		must(t, err)
+		return image
+	}
+
+	t.Run("pending, scan and database constraints", func(t *testing.T) {
+		image := create(t)
+		if image.ID == uuid.Nil || image.UploadedBy != uploader || image.ObjectKey != "images/"+image.ID.String() ||
+			image.Visibility != domain.VisibilityPrivate || image.Status != domain.StatusPending || image.ContentType != nil || image.SizeBytes != nil ||
+			image.CreatedAt.IsZero() || !image.CreatedAt.Equal(image.UpdatedAt) || !reflect.DeepEqual(image, get(t, image.ID)) {
+			t.Fatalf("unexpected pending record: %+v", image)
+		}
+		id := uuid.New()
+		_, err := repo.GetByID(ctx, id)
+		wantError(t, err, domain.ErrImageNotFound)
+		_, err = repo.MarkReady(ctx, id, "image/png", 1)
+		wantError(t, err, domain.ErrImageNotFound)
+		_, err = repo.MarkDeleted(ctx, id)
+		wantError(t, err, domain.ErrImageNotFound)
+		_, err = repo.CreatePending(ctx, id, uploader, image.ObjectKey, domain.VisibilityPublic)
+		wantSQL(t, err, "23505", "images_object_key_uq")
+		_, err = repo.CreatePending(ctx, id, uuid.New(), "images/missing-uploader", domain.VisibilityPublic)
+		wantSQL(t, err, "23503", "images_uploaded_by_fk")
+	})
+
+	t.Run("incoming references restrict physical deletion", func(t *testing.T) {
+		productImage, attachment := create(t), create(t)
+		_, err := pool.Exec(ctx, `WITH product AS (
+    INSERT INTO catalog.products(title,description,price,unit) VALUES ('Item','Description',1,'piece') RETURNING id
+   ) INSERT INTO catalog.product_images(product_id,image_id) SELECT id,$1 FROM product`, productImage.ID)
+		must(t, err)
+		var message uuid.UUID
+		must(t, pool.QueryRow(ctx, `WITH new_order AS (
+    INSERT INTO orders.orders(user_id,order_number,type,recipient_name,recipient_phone,description,idempotency_key,request_hash)
+    VALUES ($1,'image-order','custom','Name','Phone','Description',uuidv7(),'hash') RETURNING id
+   ), new_chat AS (
+    INSERT INTO chat.chats(order_id) SELECT id FROM new_order RETURNING id
+   )
+   INSERT INTO chat.messages(chat_id,sender_id,content,client_message_id)
+   SELECT id,$1,'Attachment',uuidv7() FROM new_chat RETURNING id`, uploader).Scan(&message))
+		_, err = pool.Exec(ctx, "INSERT INTO chat.message_attachments(message_id,image_id) VALUES ($1,$2)", message, attachment.ID)
+		must(t, err)
+		for _, fixture := range []struct {
+			image      *domain.Image
+			constraint string
+		}{
+			{productImage, "product_images_image_id_fk"}, {attachment, "message_attachments_image_id_fk"},
+		} {
+			_, err = pool.Exec(ctx, "DELETE FROM media.images WHERE id=$1", fixture.image.ID)
+			wantSQL(t, err, "23001", fixture.constraint)
+		}
+	})
+
+	t.Run("lifecycle and idempotence", func(t *testing.T) {
+		pending := create(t)
+		_, err := repo.MarkReady(ctx, pending.ID, "image/webp", 1)
+		wantError(t, err, domain.ErrInvalidImage)
+		_, err = repo.MarkReady(ctx, pending.ID, "image/png", 0)
+		wantError(t, err, domain.ErrInvalidImage)
+		if !reflect.DeepEqual(pending, get(t, pending.ID)) {
+			t.Fatal("invalid metadata mutated pending record")
+		}
+		ready, err := repo.MarkReady(ctx, pending.ID, "image/png", 42)
+		must(t, err)
+		if ready.Status != domain.StatusReady || ready.ContentType == nil || *ready.ContentType != "image/png" ||
+			ready.SizeBytes == nil || *ready.SizeBytes != 42 || !ready.UpdatedAt.After(pending.UpdatedAt) ||
+			!ready.CreatedAt.Equal(pending.CreatedAt) || !reflect.DeepEqual(ready, get(t, ready.ID)) {
+			t.Fatalf("unexpected ready image: %+v", ready)
+		}
+		_, err = repo.MarkReady(ctx, ready.ID, "image/jpeg", 43)
+		wantError(t, err, domain.ErrInvalidImageTransition)
+		for _, original := range []*domain.Image{ready, create(t)} {
+			deleted, err := repo.MarkDeleted(ctx, original.ID)
+			must(t, err)
+			want := *original
+			want.Status = domain.StatusDeleted
+			want.UpdatedAt = deleted.UpdatedAt
+			if !deleted.UpdatedAt.After(original.UpdatedAt) || !reflect.DeepEqual(deleted, &want) {
+				t.Fatalf("unexpected deleted image: %+v", deleted)
+			}
+			again, err := repo.MarkDeleted(ctx, original.ID)
+			must(t, err)
+			_, err = repo.MarkReady(ctx, original.ID, "image/png", 1)
+			wantError(t, err, domain.ErrInvalidImageTransition)
+			if !reflect.DeepEqual(again, deleted) || !reflect.DeepEqual(deleted, get(t, original.ID)) {
+				t.Fatal("repeated delete or forbidden transition changed the row")
+			}
+		}
+	})
+
+	t.Run("concurrent transitions", func(t *testing.T) {
+		for _, raceDelete := range []bool{false, true} {
+			image := create(t)
+			start := make(chan struct{})
+			result := make(chan error, 2)
+			go func() {
+				<-start
+				_, err := repo.MarkReady(ctx, image.ID, "image/png", 1)
+				result <- err
+			}()
+			go func() {
+				<-start
+				var err error
+				if raceDelete {
+					_, err = repo.MarkDeleted(ctx, image.ID)
+				} else {
+					_, err = repo.MarkReady(ctx, image.ID, "image/jpeg", 2)
+				}
+				result <- err
+			}()
+			close(start)
+			first, second := <-result, <-result
+			if first != nil {
+				first, second = second, first
+			}
+			must(t, first)
+			persisted := get(t, image.ID)
+			if raceDelete {
+				if second != nil {
+					wantError(t, second, domain.ErrInvalidImageTransition)
+				}
+				if persisted.Status != domain.StatusDeleted {
+					t.Fatal("image survived concurrent deletion")
+				}
+			} else {
+				wantError(t, second, domain.ErrInvalidImageTransition)
+				sizes := map[string]int64{"image/png": 1, "image/jpeg": 2}
+				if persisted.Status != domain.StatusReady || persisted.ContentType == nil || persisted.SizeBytes == nil || sizes[*persisted.ContentType] != *persisted.SizeBytes {
+					t.Fatal("ready metadata did not come from a single transition")
+				}
+			}
+		}
+	})
+
+	t.Run("rollback", func(t *testing.T) {
+		image := create(t)
+		newID := uuid.New()
+		rollback := errors.New("rollback")
+		err := postgres.NewTxManager(pool).WithTx(ctx, func(txCtx context.Context) error {
+			if _, err := repo.CreatePending(txCtx, newID, uploader, "images/rollback", domain.VisibilityPublic); err != nil {
+				return err
+			}
+			if _, err := repo.MarkReady(txCtx, image.ID, "image/jpeg", 1); err != nil {
+				return err
+			}
+			if _, err := repo.MarkDeleted(txCtx, image.ID); err != nil {
+				return err
+			}
+			inside, err := repo.GetByID(txCtx, image.ID)
+			if err != nil {
+				return err
+			}
+			if inside.Status != domain.StatusDeleted {
+				return errors.New("transaction did not see deletion")
+			}
+			return rollback
+		})
+		wantError(t, err, rollback)
+		_, err = repo.GetByID(ctx, newID)
+		wantError(t, err, domain.ErrImageNotFound)
+		if !reflect.DeepEqual(image, get(t, image.ID)) {
+			t.Fatal("rollback changed original row")
+		}
+	})
+
+	t.Run("cleanup candidate ordering and cursor", func(t *testing.T) {
+		cutoff := time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond)
+		older := cutoff.Add(-time.Hour)
+		oldest := cutoff.Add(-2 * time.Hour)
+		fixture := func(status domain.Status, at time.Time) *domain.Image {
+			t.Helper()
+			image := create(t)
+			switch status {
+			case domain.StatusReady:
+				_, err := repo.MarkReady(ctx, image.ID, "image/png", 1)
+				must(t, err)
+			case domain.StatusDeleted:
+				_, err := repo.MarkDeleted(ctx, image.ID)
+				must(t, err)
+			}
+			_, err := pool.Exec(ctx, "UPDATE media.images SET updated_at=$2 WHERE id=$1", image.ID, at)
+			must(t, err)
+			return image
+		}
+		checkIDs := func(images []domain.Image, want ...uuid.UUID) {
+			t.Helper()
+			if len(images) != len(want) {
+				t.Fatalf("got %d candidates, want %d", len(images), len(want))
+			}
+			for i, id := range want {
+				if images[i].ID != id {
+					t.Fatalf("candidate %d = %v, want %v", i, images[i].ID, id)
+				}
+			}
+		}
+		first := fixture(domain.StatusPending, oldest)
+		a, b := fixture(domain.StatusPending, older), fixture(domain.StatusPending, older)
+		if a.ID.String() > b.ID.String() {
+			a, b = b, a
+		}
+		fixture(domain.StatusPending, cutoff)
+		fixture(domain.StatusPending, cutoff.Add(time.Second))
+		fixture(domain.StatusReady, oldest)
+		deletedFirst := fixture(domain.StatusDeleted, oldest)
+		deletedA, deletedB := fixture(domain.StatusDeleted, older), fixture(domain.StatusDeleted, older)
+		if deletedA.ID.String() > deletedB.ID.String() {
+			deletedA, deletedB = deletedB, deletedA
+		}
+		pending, err := repo.ListStalePending(ctx, cutoff, 2)
+		must(t, err)
+		checkIDs(pending, first.ID, a.ID)
+		pending, err = repo.ListStalePending(ctx, cutoff, 10)
+		must(t, err)
+		checkIDs(pending, first.ID, a.ID, b.ID)
+		page, err := repo.ListDeleted(ctx, nil, 2)
+		must(t, err)
+		checkIDs(page, deletedFirst.ID, deletedA.ID)
+		cursor := repository.DeletedCursor{UpdatedAt: page[1].UpdatedAt, ID: page[1].ID}
+		page, err = repo.ListDeleted(ctx, &cursor, 1)
+		must(t, err)
+		checkIDs(page, deletedB.ID)
+		// Earlier lifecycle cases left deleted rows newer than the pagination fixtures.
+		cursor = repository.DeletedCursor{UpdatedAt: page[0].UpdatedAt, ID: page[0].ID}
+		page, err = repo.ListDeleted(ctx, &cursor, 20)
+		must(t, err)
+		for _, image := range page {
+			if image.Status != domain.StatusDeleted || !image.UpdatedAt.After(cursor.UpdatedAt) {
+				t.Fatal("cursor repeated a candidate or returned another status")
+			}
+		}
+		if len(page) > 0 {
+			last := page[len(page)-1]
+			cursor = repository.DeletedCursor{UpdatedAt: last.UpdatedAt, ID: last.ID}
+		}
+		page, err = repo.ListDeleted(ctx, &cursor, 20)
+		must(t, err)
+		checkIDs(page)
+	})
+}

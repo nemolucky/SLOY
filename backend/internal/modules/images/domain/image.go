@@ -61,8 +61,18 @@ func (i Image) Validate() error {
 	if i.SizeBytes != nil && *i.SizeBytes <= 0 {
 		return ErrInvalidImage
 	}
-	if i.Status == StatusReady && (i.ContentType == nil || i.SizeBytes == nil ||
-		(*i.ContentType != "image/jpeg" && *i.ContentType != "image/png")) {
+	if i.Status == StatusReady {
+		if i.ContentType == nil || i.SizeBytes == nil {
+			return ErrInvalidImage
+		}
+		return ValidateReadyMetadata(*i.ContentType, *i.SizeBytes)
+	}
+	return nil
+}
+
+// ValidateReadyMetadata checks the persisted metadata of a ready image.
+func ValidateReadyMetadata(contentType string, sizeBytes int64) error {
+	if sizeBytes <= 0 || (contentType != "image/jpeg" && contentType != "image/png") {
 		return ErrInvalidImage
 	}
 	return nil
