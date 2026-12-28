@@ -204,6 +204,29 @@
           }
         }
       },
+      "InvalidProfileRequest": {
+        "content": {
+          "application/json": {
+            "examples": {
+              "invalidRequest": {
+                "value": {
+                  "code": "invalid_request",
+                  "message": "Invalid request"
+                }
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "Некорректный запрос профиля, пустой PATCH или превышен предел тела.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
       "OriginForbidden": {
         "content": {
           "application/json": {
@@ -221,6 +244,29 @@
           }
         },
         "description": "Origin не разрешён. Никакой информации о состоянии аккаунта.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "ProfileNotFound": {
+        "content": {
+          "application/json": {
+            "examples": {
+              "notFound": {
+                "value": {
+                  "code": "not_found",
+                  "message": "Profile not found"
+                }
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "Профиль отсутствует.",
         "headers": {
           "Cache-Control": {
             "$ref": "#/components/headers/NoStore"
@@ -293,6 +339,29 @@
           }
         },
         "description": "Зависимость недоступна. Детали PostgreSQL, Redis и почты не раскрываются.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "UnsupportedMediaType": {
+        "content": {
+          "application/json": {
+            "examples": {
+              "unsupported": {
+                "value": {
+                  "code": "unsupported_media_type",
+                  "message": "Expected application/json"
+                }
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "Требуется application/json.",
         "headers": {
           "Cache-Control": {
             "$ref": "#/components/headers/NoStore"
@@ -461,6 +530,8 @@
           "code": {
             "enum": [
               "invalid_request",
+              "not_found",
+              "unsupported_media_type",
               "invalid_otp",
               "unauthorized",
               "origin_not_allowed",
@@ -508,6 +579,109 @@
         "required": [
           "challenge_id",
           "code"
+        ],
+        "type": "object"
+      },
+      "PatchProfileRequest": {
+        "additionalProperties": false,
+        "example": {
+          "first_name": "Анна",
+          "middle_name": null,
+          "phone": "+79991234567"
+        },
+        "minProperties": 1,
+        "properties": {
+          "first_name": {
+            "description": "Необязательное поле. null очищает значение. Ограничения применяются после удаления внешних пробелов.",
+            "maxLength": 100,
+            "minLength": 1,
+            "nullable": true,
+            "type": "string"
+          },
+          "last_name": {
+            "description": "Необязательное поле. null очищает значение. Ограничения применяются после удаления внешних пробелов.",
+            "maxLength": 100,
+            "minLength": 1,
+            "nullable": true,
+            "type": "string"
+          },
+          "middle_name": {
+            "description": "Необязательное поле. null очищает значение. Ограничения применяются после удаления внешних пробелов.",
+            "maxLength": 100,
+            "minLength": 1,
+            "nullable": true,
+            "type": "string"
+          },
+          "phone": {
+            "description": "Необязательное поле. null очищает значение. Ограничения применяются после удаления внешних пробелов.",
+            "nullable": true,
+            "pattern": "^\\+[1-9][0-9]{1,14}$",
+            "type": "string"
+          },
+          "telegram": {
+            "description": "Необязательное поле. null очищает значение. Ограничения применяются после удаления внешних пробелов.",
+            "nullable": true,
+            "pattern": "^[A-Za-z0-9_]{5,32}$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ProfileResponse": {
+        "additionalProperties": false,
+        "example": {
+          "created_at": "2026-12-23T09:00:00Z",
+          "first_name": "Анна",
+          "id": "019b4870-7c00-7000-8000-000000000001",
+          "last_name": null,
+          "middle_name": null,
+          "phone": "+79991234567",
+          "telegram": null,
+          "updated_at": "2026-12-28T10:00:00Z"
+        },
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "first_name": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "last_name": {
+            "nullable": true,
+            "type": "string"
+          },
+          "middle_name": {
+            "nullable": true,
+            "type": "string"
+          },
+          "phone": {
+            "nullable": true,
+            "type": "string"
+          },
+          "telegram": {
+            "nullable": true,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "first_name",
+          "last_name",
+          "middle_name",
+          "phone",
+          "telegram",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -562,7 +736,7 @@
     }
   },
   "info": {
-    "description": "Health реализован. Auth и Accounts — планируемые REST-контракты; handlers ещё не подключены.",
+    "description": "REST API Auth, Accounts и Users.",
     "title": "backend",
     "version": "0.1.0"
   },
@@ -1148,6 +1322,128 @@
         "x-implementation-status": "implemented"
       }
     },
+    "/api/v1/users/me": {
+      "get": {
+        "description": "Все ответы имеют Cache-Control: no-store.",
+        "operationId": "usersMe",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileResponse"
+                }
+              }
+            },
+            "description": "Полный профиль пользователя.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidProfileRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ProfileNotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "accessCookie": []
+          }
+        ],
+        "summary": "Получить собственный профиль",
+        "tags": [
+          "Users"
+        ],
+        "x-implementation-status": "implemented"
+      },
+      "patch": {
+        "description": "Пропущенные поля сохраняются, null очищает поле. Требуется хотя бы одно поле. Лимит тела 4096 байт. Все ответы имеют Cache-Control: no-store.",
+        "operationId": "usersPatchMe",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileResponse"
+                }
+              }
+            },
+            "description": "Полный профиль пользователя.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidProfileRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/ProfileNotFound"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "accessCookie": [],
+            "csrfToken": []
+          }
+        ],
+        "summary": "Обновить собственный профиль",
+        "tags": [
+          "Users"
+        ],
+        "x-implementation-status": "implemented"
+      }
+    },
     "/health/live": {
       "get": {
         "responses": {
@@ -1172,12 +1468,16 @@
   },
   "tags": [
     {
-      "description": "OTP, JWT, сессии и CSRF — план",
+      "description": "OTP, JWT, сессии и CSRF",
       "name": "Auth"
     },
     {
-      "description": "Учётные записи и их жизненный цикл — план",
+      "description": "Учётные записи и их жизненный цикл",
       "name": "Accounts"
+    },
+    {
+      "description": "Профиль пользователя",
+      "name": "Users"
     }
   ]
 }

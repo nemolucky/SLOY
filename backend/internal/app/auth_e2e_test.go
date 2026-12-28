@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
@@ -329,7 +330,7 @@ func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
 	profiles := users.New(usersrepo.NewPostgres(pool))
 	auth, err := newAuth(cfg.Auth, cfg.Accounts, deps, provider, accountService, profiles)
 	mustE2E(t, err)
-	e.server = httptest.NewTLSServer(newRouter(pool.Ping, auth, newAccountsHandler(accountService, auth), []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}))
+	e.server = httptest.NewTLSServer(newRouter(pool.Ping, auth, newAccountsHandler(accountService, auth), usershttp.NewHandler(profiles), []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}))
 	t.Cleanup(e.server.Close)
 	e.jwt, err = token.NewManager(cfg.Auth.AccessSecret, cfg.Auth.RefreshSecret, cfg.Auth.JWTIssuer, cfg.Auth.JWTAudience, cfg.Auth.AccessTTL, cfg.Auth.RefreshTTL)
 	mustE2E(t, err)

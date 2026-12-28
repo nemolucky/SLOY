@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
 	"log/slog"
 	"net/http"
 
@@ -60,7 +61,7 @@ func Run(ctx context.Context) error {
 	stopAnonymization := startAnonymization(ctx, cfg.Accounts.AnonymizationEnabled, anonymization.Run, log)
 	defer stopAnonymization()
 
-	router := newRouter(deps.Postgres.Ping, auth, newAccountsHandler(accountService, auth), cfg.Server.TrustedProxies)
+	router := newRouter(deps.Postgres.Ping, auth, newAccountsHandler(accountService, auth), usershttp.NewHandler(profiles), cfg.Server.TrustedProxies)
 	server := newHTTPServer(cfg.Server, router)
 
 	done := make(chan error, 1)

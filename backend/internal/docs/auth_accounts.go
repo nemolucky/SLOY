@@ -109,7 +109,7 @@ func responses(successCode string, success object, errors ...string) object {
 	result := object{successCode: success}
 	names := map[string]string{
 		"400": "BadRequest", "401": "Unauthorized", "403": "Forbidden", "409": "Conflict",
-		"429": "TooManyRequests", "500": "InternalError", "503": "Unavailable",
+		"404": "ProfileNotFound", "415": "UnsupportedMediaType", "429": "TooManyRequests", "500": "InternalError", "503": "Unavailable",
 	}
 	for _, code := range errors {
 		result[code] = ref("responses", names[code])

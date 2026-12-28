@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/users/domain"
@@ -27,3 +28,5 @@ type ProfileRepository interface {
 	CreateProfile(context.Context, uuid.UUID) error
 	DeleteProfile(context.Context, uuid.UUID) error
 }
+
+var ErrRepositoryUnavailable = errors.New("users repository unavailable")

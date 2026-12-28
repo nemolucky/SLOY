@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
 	"net/http"
 	"net/netip"
 	"time"
@@ -15,7 +16,7 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/transport/httprequest"
 )
 
-func newRouter(readiness func(context.Context) error, auth *authHTTP, accountHandler *accountshttp.Handler, trusted []netip.Prefix) *chi.Mux {
+func newRouter(readiness func(context.Context) error, auth *authHTTP, accountHandler *accountshttp.Handler, usersHandler *usershttp.Handler, trusted []netip.Prefix) *chi.Mux {
 	router := chi.NewRouter()
 	router.Use(chimiddleware.RequestID, chimiddleware.Recoverer)
 	router.Get("/health/live", func(w http.ResponseWriter, _ *http.Request) {
@@ -37,6 +38,10 @@ func newRouter(readiness func(context.Context) error, auth *authHTTP, accountHan
 				browser.Use(auth.requireOrigin)
 				auth.handler.RegisterRoutes(browser)
 			})
+		})
+		api.Route("/users", func(r chi.Router) {
+			r.Use(auth.requireOrigin, auth.authenticate, middleware.RequireRole(accounts.RoleCustomer, accounts.RoleAdmin), auth.requireCSRF)
+			usersHandler.RegisterRoutes(r)
 		})
 		api.Route("/accounts", func(r chi.Router) {
 			r.Group(func(browser chi.Router) {

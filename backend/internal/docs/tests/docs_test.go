@@ -103,6 +103,8 @@ func TestOperationsSecurityAndResponses(t *testing.T) {
 		{"/api/v1/accounts/me/delete", "post", "accountsRequestDelete", "202", []object{{"accessCookie": []string{}, "csrfToken": []string{}}}, false},
 		{"/api/v1/accounts/me", "delete", "accountsConfirmDelete", "204", []object{{"accessCookie": []string{}, "csrfToken": []string{}}}, true},
 		{"/api/v1/accounts/restore", "post", "accountsRestore", "202", []object{}, true},
+		{"/api/v1/users/me", "get", "usersMe", "200", []object{{"accessCookie": []string{}}}, false},
+		{"/api/v1/users/me", "patch", "usersPatchMe", "200", []object{{"accessCookie": []string{}, "csrfToken": []string{}}}, true},
 	}
 	paths := spec["paths"].(map[string]any)
 	ids := map[string]bool{}
@@ -218,6 +220,9 @@ func TestExamplesMatchSchemas(t *testing.T) {
 func validateExample(t *testing.T, root object, schema object, value any) {
 	t.Helper()
 	schema = resolve(t, root, schema)
+	if value == nil && schema["nullable"] == true {
+		return
+	}
 	if choices, ok := schema["enum"].([]any); ok {
 		found := false
 		for _, choice := range choices {
@@ -233,7 +238,8 @@ func validateExample(t *testing.T, root object, schema object, value any) {
 		if !ok {
 			t.Fatal("example must be an object")
 		}
-		for _, required := range schema["required"].([]any) {
+		requiredFields, _ := schema["required"].([]any)
+		for _, required := range requiredFields {
 			if _, ok := v[required.(string)]; !ok {
 				t.Fatalf("example missing %s", required)
 			}

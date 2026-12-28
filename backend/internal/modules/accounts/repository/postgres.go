@@ -5,9 +5,6 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"io"
-	"net"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -201,20 +198,11 @@ func scanAccount(row pgx.Row) (*domain.Account, error) {
 func accountResult(operation string, account *domain.Account, err error) (*domain.Account, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = domain.ErrAccountNotFound
-	} else if connectionUnavailable(err) {
+	} else if postgres.ConnectionUnavailable(err) {
 		err = fmt.Errorf("%w: %w", usecase.ErrRepositoryUnavailable, err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("accounts: %s: %w", operation, err)
 	}
 	return account, nil
-}
-
-func connectionUnavailable(err error) bool {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		return strings.HasPrefix(pgErr.Code, "08") || pgErr.Code == "57P01" || pgErr.Code == "57P02" || pgErr.Code == "57P03"
-	}
-	var networkErr *net.OpError
-	return errors.As(err, &networkErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
