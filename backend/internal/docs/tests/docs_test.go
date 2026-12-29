@@ -105,6 +105,7 @@ func TestOperationsSecurityAndResponses(t *testing.T) {
 		{"/api/v1/accounts/restore", "post", "accountsRestore", "202", []object{}, true},
 		{"/api/v1/users/me", "get", "usersMe", "200", []object{{"accessCookie": []string{}}}, false},
 		{"/api/v1/users/me", "patch", "usersPatchMe", "200", []object{{"accessCookie": []string{}, "csrfToken": []string{}}}, true},
+		{"/api/v1/images/{id}", "get", "imagesGet", "200", []object{}, false},
 	}
 	paths := spec["paths"].(map[string]any)
 	ids := map[string]bool{}
@@ -362,5 +363,34 @@ func TestUsersProfileSchemas(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestImagesBinaryOpenAPI(t *testing.T) {
+	spec, _ := generatedSpec(t)
+	op := spec["paths"].(object)["/api/v1/images/{id}"].(object)["get"].(object)
+	params := op["parameters"].([]any)
+	if len(params) != 1 {
+		t.Fatal("expected one image path parameter")
+	}
+	id := params[0].(object)
+	if id["name"] != "id" || id["in"] != "path" || id["required"] != true || id["schema"].(object)["format"] != "uuid" {
+		t.Fatalf("unexpected UUID parameter: %v", id)
+	}
+	success := op["responses"].(object)["200"].(object)
+	content := success["content"].(object)
+	if len(content) != 2 {
+		t.Fatal("expected exactly two binary response types")
+	}
+	for _, mime := range []string{"image/jpeg", "image/png"} {
+		schema := content[mime].(object)["schema"].(object)
+		if schema["type"] != "string" || schema["format"] != "binary" {
+			t.Fatalf("unexpected %s schema: %v", mime, schema)
+		}
+	}
+	headers := success["headers"].(object)
+	if headers["X-Content-Type-Options"].(object)["example"] != "nosniff" ||
+		headers["Content-Length"].(object)["schema"].(object)["type"] != "integer" {
+		t.Fatal("missing binary response headers")
 	}
 }

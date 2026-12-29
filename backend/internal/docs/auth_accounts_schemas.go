@@ -139,6 +139,7 @@ func authAccountsErrors() object {
 			"account": example("account_forbidden", "Account access is forbidden"),
 		}),
 		"InvalidProfileRequest":   errorResponse("Некорректный запрос профиля, пустой PATCH или превышен предел тела.", object{"invalidRequest": example("invalid_request", "Invalid request")}),
+		"ImageNotFound":           errorResponse("Изображение недоступно.", object{"notFound": example("not_found", "Image not found")}),
 		"ProfileNotFound":         errorResponse("Профиль отсутствует.", object{"notFound": example("not_found", "Profile not found")}),
 		"UnsupportedMediaType":    errorResponse("Требуется application/json.", object{"unsupported": example("unsupported_media_type", "Expected application/json")}),
 		"Conflict":                errorResponse("Конфликт состояния после подтверждения владения аккаунтом/авторизации: например, восстановление уже недопустимо или параллельно изменился lifecycle. Не используется для публичного запроса challenge.", object{"conflict": example("account_state_conflict", "Account state does not allow this operation")}),

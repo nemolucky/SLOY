@@ -11,6 +11,7 @@ import (
 	accountsrepo "github.com/nemolucky/SLOY/backend/internal/modules/accounts/repository"
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/accounts/worker"
+	imageshttp "github.com/nemolucky/SLOY/backend/internal/modules/images/transport/http"
 	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
 	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/shared"
@@ -67,7 +68,7 @@ func Run(ctx context.Context) error {
 	stopAnonymization := startAnonymization(ctx, cfg.Accounts.AnonymizationEnabled, anonymization.Run, log)
 	defer stopAnonymization()
 
-	router := newRouter(deps.Postgres.Ping, auth, newAccountsHandler(accountService, auth), usershttp.NewHandler(profiles), cfg.Server.TrustedProxies)
+	router := newRouter(deps.Postgres.Ping, auth, newAccountsHandler(accountService, auth), usershttp.NewHandler(profiles), imageshttp.NewHandler(images, log), cfg.Server.TrustedProxies)
 	server := newHTTPServer(cfg.Server, router)
 
 	done := make(chan error, 1)

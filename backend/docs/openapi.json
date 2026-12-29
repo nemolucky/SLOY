@@ -152,6 +152,29 @@
           }
         }
       },
+      "ImageNotFound": {
+        "content": {
+          "application/json": {
+            "examples": {
+              "notFound": {
+                "value": {
+                  "code": "not_found",
+                  "message": "Image not found"
+                }
+              }
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "Изображение недоступно.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
       "InternalError": {
         "content": {
           "application/json": {
@@ -736,7 +759,7 @@
     }
   },
   "info": {
-    "description": "REST API Auth, Accounts и Users.",
+    "description": "REST API Auth, Accounts, Users и Images.",
     "title": "backend",
     "version": "0.1.0"
   },
@@ -1322,6 +1345,83 @@
         "x-implementation-status": "implemented"
       }
     },
+    "/api/v1/images/{id}": {
+      "get": {
+        "description": "Публичное изображение со статусом ready доступно анонимно. Отсутствующее, приватное, pending или deleted изображение возвращает 404. Все ответы имеют Cache-Control: no-store.",
+        "operationId": "imagesGet",
+        "parameters": [
+          {
+            "description": "Ненулевой UUID изображения.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Обработанное изображение. При обрыве потока передача завершается без дополнительного JSON.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Content-Length": {
+                "description": "Размер обработанного изображения в байтах.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "X-Content-Type-Options": {
+                "example": "nosniff",
+                "schema": {
+                  "enum": [
+                    "nosniff"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/ImageNotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [],
+        "summary": "Получить публичное изображение",
+        "tags": [
+          "Images"
+        ],
+        "x-implementation-status": "implemented"
+      }
+    },
     "/api/v1/users/me": {
       "get": {
         "description": "Все ответы имеют Cache-Control: no-store.",
@@ -1478,6 +1578,10 @@
     {
       "description": "Профиль пользователя",
       "name": "Users"
+    },
+    {
+      "description": "Публичные изображения",
+      "name": "Images"
     }
   ]
 }

@@ -12,11 +12,12 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/config"
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 	accountshttp "github.com/nemolucky/SLOY/backend/internal/modules/accounts/transport/http"
+	imageshttp "github.com/nemolucky/SLOY/backend/internal/modules/images/transport/http"
 	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httprequest"
 )
 
-func newRouter(readiness func(context.Context) error, auth *authHTTP, accountHandler *accountshttp.Handler, usersHandler *usershttp.Handler, trusted []netip.Prefix) *chi.Mux {
+func newRouter(readiness func(context.Context) error, auth *authHTTP, accountHandler *accountshttp.Handler, usersHandler *usershttp.Handler, imagesHandler *imageshttp.Handler, trusted []netip.Prefix) *chi.Mux {
 	router := chi.NewRouter()
 	router.Use(chimiddleware.RequestID, chimiddleware.Recoverer)
 	router.Get("/health/live", func(w http.ResponseWriter, _ *http.Request) {
@@ -33,6 +34,7 @@ func newRouter(readiness func(context.Context) error, auth *authHTTP, accountHan
 	})
 	router.Route("/api/v1", func(api chi.Router) {
 		api.Use(httprequest.TrustedClientIP(trusted))
+		api.Route("/images", imagesHandler.RegisterRoutes)
 		api.Route("/auth", func(r chi.Router) {
 			r.Group(func(browser chi.Router) {
 				browser.Use(auth.requireOrigin)

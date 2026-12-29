@@ -9,6 +9,7 @@ import (
 	usersdomain "github.com/nemolucky/SLOY/backend/internal/modules/users/domain"
 	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
 	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/token"
 	authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
+	imageshttp "github.com/nemolucky/SLOY/backend/internal/modules/images/transport/http"
 	httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
 	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 )
@@ -46,7 +48,7 @@ func testRouter(t *testing.T, auth routeAuth, accounts accountshttp.UseCase, rea
 	return newRouter(readiness, &authHTTP{
 		handler: authhttp.NewHandler(auth, cookies), requireOrigin: middleware.RequireOrigin([]string{allowedOrigin}),
 		authenticate: middleware.Authenticate(auth, cookies), requireCSRF: middleware.RequireCSRF(auth),
-	}, accountshttp.NewHandler(accounts, auth, cookies), usershttp.NewHandler(&routeFixture{}), nil)
+	}, accountshttp.NewHandler(accounts, auth, cookies), usershttp.NewHandler(&routeFixture{}), imageshttp.NewHandler(nil, slog.Default()), nil)
 }
 
 type routeFixture struct {
@@ -248,7 +250,7 @@ func TestOpenAPIRoutesMatchApplication(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 0 || count != 12 {
+	if len(seen) != 0 || count != 13 {
 		t.Fatalf("unmatched routes: %v, business operations: %d", seen, count)
 	}
 }

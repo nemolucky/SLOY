@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"io"
 	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,26 @@ func testImagesUseCase(t *testing.T, e *e2eAPI) {
 	if metadata.ID != created.ID || decoded.Bounds() != pixels.Bounds() {
 		t.Fatal("stored image differs from upload")
 	}
+	// Exercise the public route over TLS without a CookieJar or CSRF header.
+	public := e.client(t, false)
+	req, err := http.NewRequestWithContext(e.ctx, http.MethodGet, e.server.URL+"/api/v1/images/"+created.ID.String(), nil)
+	mustE2E(t, err)
+	response, err := public.Do(req)
+	mustE2E(t, err)
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "image/jpeg" ||
+		response.Header.Get("Cache-Control") != "no-store" || response.Header.Get("X-Content-Type-Options") != "nosniff" ||
+		created.SizeBytes == nil || response.ContentLength != *created.SizeBytes {
+		t.Fatalf("unexpected public response: %d %v", response.StatusCode, response.Header)
+	}
+	served, err := jpeg.Decode(response.Body)
+	mustE2E(t, err)
+	if served.Bounds() != pixels.Bounds() {
+		t.Fatal("served image dimensions differ")
+	}
+	mustE2E(t, response.Body.Close())
+	expectHTTP(t, e.request(t, public, http.MethodGet, "/images/"+uuid.NewString(), nil, "", ""), 404, "not_found")
+
 	if _, err := e.images.Delete(e.ctx, created.ID); !errors.Is(err, domain.ErrInvalidImageTransition) {
 		t.Fatalf("ready image deletion: %v", err)
 	}

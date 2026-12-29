@@ -37,6 +37,7 @@ import (
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/token"
+	imageshttp "github.com/nemolucky/SLOY/backend/internal/modules/images/transport/http"
 	usersdomain "github.com/nemolucky/SLOY/backend/internal/modules/users/domain"
 	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
 	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
@@ -357,7 +358,7 @@ func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
 	profiles := users.New(usersrepo.NewPostgres(pool))
 	auth, err := newAuth(cfg.Auth, cfg.Accounts, deps, provider, accountService, profiles)
 	mustE2E(t, err)
-	e.server = httptest.NewTLSServer(newRouter(pool.Ping, auth, newAccountsHandler(accountService, auth), usershttp.NewHandler(profiles), []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}))
+	e.server = httptest.NewTLSServer(newRouter(pool.Ping, auth, newAccountsHandler(accountService, auth), usershttp.NewHandler(profiles), imageshttp.NewHandler(e.images, slog.Default()), []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}))
 	t.Cleanup(e.server.Close)
 	e.jwt, err = token.NewManager(cfg.Auth.AccessSecret, cfg.Auth.RefreshSecret, cfg.Auth.JWTIssuer, cfg.Auth.JWTAudience, cfg.Auth.AccessTTL, cfg.Auth.RefreshTTL)
 	mustE2E(t, err)
