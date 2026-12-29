@@ -191,6 +191,47 @@ func TestImagesPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("pending-only compensation races finalization", func(t *testing.T) {
+		pending := create(t)
+		type deletion struct {
+			changed bool
+			err     error
+		}
+		start := make(chan struct{})
+		ready := make(chan error, 1)
+		deleted := make(chan deletion, 1)
+		go func() {
+			<-start
+			_, err := repo.MarkReady(ctx, pending.ID, "image/png", 1)
+			ready <- err
+		}()
+		go func() {
+			<-start
+			_, changed, err := repo.MarkPendingDeleted(ctx, pending.ID)
+			deleted <- deletion{changed, err}
+		}()
+		close(start)
+		readyErr, deleteResult := <-ready, <-deleted
+		stored := get(t, pending.ID)
+		if readyErr == nil {
+			wantError(t, deleteResult.err, domain.ErrInvalidImageTransition)
+			if deleteResult.changed || stored.Status != domain.StatusReady {
+				t.Fatal("compensation changed a ready image")
+			}
+			return
+		}
+		wantError(t, readyErr, domain.ErrInvalidImageTransition)
+		must(t, deleteResult.err)
+		if !deleteResult.changed || stored.Status != domain.StatusDeleted {
+			t.Fatal("a confirmed deletion was resurrected")
+		}
+		again, changed, err := repo.MarkPendingDeleted(ctx, pending.ID)
+		must(t, err)
+		if changed || !reflect.DeepEqual(stored, again) {
+			t.Fatal("repeated delete changed the row")
+		}
+	})
+
 	t.Run("rollback", func(t *testing.T) {
 		image := create(t)
 		newID := uuid.New()

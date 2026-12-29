@@ -38,6 +38,14 @@ func extractTx(ctx context.Context) (transaction, bool) {
 	return tx, ok
 }
 
+// RequireNoTransaction guards operations that need independently committed writes.
+func RequireNoTransaction(ctx context.Context) error {
+	if _, ok := extractTx(ctx); ok {
+		return ErrNestedTransaction
+	}
+	return nil
+}
+
 func Executor(ctx context.Context, pool *pgxpool.Pool) (DBTX, error) {
 	if current, ok := extractTx(ctx); ok {
 		if current.pool != pool {

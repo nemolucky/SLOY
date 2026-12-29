@@ -26,6 +26,9 @@ var markReadySQL string
 //go:embed sql/mark_deleted.sql
 var markDeletedSQL string
 
+//go:embed sql/mark_pending_deleted.sql
+var markPendingDeletedSQL string
+
 //go:embed sql/list_stale_pending.sql
 var listStalePendingSQL string
 
@@ -80,6 +83,22 @@ func (r *Postgres) MarkDeleted(ctx context.Context, id uuid.UUID) (*domain.Image
 		return nil, domain.ErrInvalidImageTransition
 	}
 	return image, nil
+}
+
+// MarkPendingDeleted changes only a pending row. changed confirms that this call committed the transition outside a transaction.
+func (r *Postgres) MarkPendingDeleted(ctx context.Context, id uuid.UUID) (image *domain.Image, changed bool, err error) {
+	image, err = r.queryImage(ctx, "mark pending deleted", markPendingDeletedSQL, id)
+	if !errors.Is(err, domain.ErrImageNotFound) {
+		return image, err == nil, err
+	}
+	image, err = r.GetByID(ctx, id)
+	if err != nil {
+		return nil, false, err
+	}
+	if image.Status != domain.StatusDeleted {
+		return nil, false, domain.ErrInvalidImageTransition
+	}
+	return image, false, nil
 }
 
 // DeletedCursor identifies the last item from a page ordered by (UpdatedAt, ID).

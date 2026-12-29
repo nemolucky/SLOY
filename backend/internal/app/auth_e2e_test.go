@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	images "github.com/nemolucky/SLOY/backend/internal/modules/images/usecase"
 	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
 	"log/slog"
 	"net/http"
@@ -95,6 +96,7 @@ type e2eResponse struct {
 }
 
 type e2eAPI struct {
+	images *images.UseCase
 	ctx    context.Context
 	server *httptest.Server
 	pool   *pgxpool.Pool
@@ -339,6 +341,10 @@ func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
 			VerifyGlobalMax: 3000, VerifyGlobalWindow: 15 * time.Minute, VerifyIPMax: 200, VerifyIPWindow: 15 * time.Minute,
 			VerifyEmailMax: 15, VerifyEmailWindow: 15 * time.Minute,
 			JWTIssuer: "e2e", JWTAudience: "e2e-api", CookieSameSite: "lax", AllowedOrigins: []string{allowedOrigin}}}
+	cfg.S3 = s3
+	cfg.Images = config.ImagesConfig{MaxSizeBytes: 4096, MaxOutputSizeBytes: 4096, MaxWidth: 16, MaxHeight: 16, MaxPixels: 256, JPEGQuality: 85, MaxConcurrentProcessing: 2}
+	e.images, err = newImages(cfg, deps)
+	mustE2E(t, err)
 	cfg.Auth.CookieSecure = true
 	provider, err := newMailProvider(&cfg, slog.New(slog.NewJSONHandler(e.mail, nil)))
 	mustE2E(t, err)
@@ -845,6 +851,8 @@ func TestAuthAccountsE2E(t *testing.T) {
 	})
 
 	t.Run("Users profiles", func(t *testing.T) { testUsersProfiles(t, e) })
+
+	t.Run("Images use case", func(t *testing.T) { testImagesUseCase(t, e) })
 
 	t.Run("reject dependency failures at the HTTP boundary", func(t *testing.T) {
 		c := e.client(t, false)
