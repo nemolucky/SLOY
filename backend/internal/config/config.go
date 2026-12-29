@@ -31,6 +31,7 @@ type Config struct {
 	Postgres       PostgresConfig
 	Redis          RedisConfig
 	S3             S3Config
+	Images         ImagesConfig
 	StartupTimeout time.Duration `env:"STARTUP_TIMEOUT" envDefault:"6s"`
 }
 
@@ -76,7 +77,7 @@ func (c Config) validate() error {
 	if err := c.Mail.validate(c.Environment); err != nil {
 		return err
 	}
-	return nil
+	return c.Images.Validate()
 }
 
 func parseEnv(dst any) error {
