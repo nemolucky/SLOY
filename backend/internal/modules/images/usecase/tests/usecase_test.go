@@ -35,9 +35,12 @@ type trackedStream struct {
 
 func (s *trackedStream) Close() error { s.closed = true; return nil }
 
-func (f *fixture) Process(context.Context, io.Reader) (processing.Result, error) {
+func (f *fixture) ProcessAndUse(_ context.Context, _ io.Reader, use func(processing.Result) error) error {
 	f.calls = append(f.calls, "process")
-	return processing.Result{Data: []byte("encoded"), ContentType: "image/png", SizeBytes: 7, Width: 1, Height: 1}, f.processErr
+	if f.processErr != nil {
+		return f.processErr
+	}
+	return use(processing.Result{Data: []byte("encoded"), ContentType: "image/png", SizeBytes: 7, Width: 1, Height: 1})
 }
 
 func (f *fixture) CreatePending(_ context.Context, id, accountID uuid.UUID, key string, visibility domain.Visibility) (*domain.Image, error) {

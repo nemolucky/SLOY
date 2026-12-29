@@ -33,7 +33,7 @@ func (f FieldUpdate) valueIfSet() *string {
 	return f.Value
 }
 
-func (u *UseCase) UpdateProfile(ctx context.Context, accountID uuid.UUID, update ProfileUpdate) (*domain.Profile, error) {
+func (u *UseCase) UpdateProfile(ctx context.Context, accountID uuid.UUID, authVersion int64, update ProfileUpdate) (*domain.Profile, error) {
 	if accountID == uuid.Nil || update.Empty() {
 		return nil, domain.ErrInvalidProfile
 	}
@@ -55,5 +55,17 @@ func (u *UseCase) UpdateProfile(ctx context.Context, accountID uuid.UUID, update
 	update.MiddleName.Value = normalized.MiddleName
 	update.Phone.Value = normalized.Phone
 	update.Telegram.Value = normalized.Telegram
-	return u.profiles.UpdateProfile(ctx, accountID, update)
+	var profile *domain.Profile
+	err = u.tx.WithTx(ctx, func(txCtx context.Context) error {
+		if err := u.accounts.AuthorizeProfileUpdate(txCtx, accountID, authVersion); err != nil {
+			return err
+		}
+		updated, err := u.profiles.UpdateProfile(txCtx, accountID, update)
+		profile = updated
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return profile, nil
 }

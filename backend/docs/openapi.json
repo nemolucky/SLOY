@@ -1557,10 +1557,10 @@
       "get": {
         "responses": {
           "200": {
-            "description": "PostgreSQL is available"
+            "description": "PostgreSQL, Redis and the S3 bucket are available"
           },
           "503": {
-            "description": "PostgreSQL is unavailable"
+            "description": "A required dependency is unavailable"
           }
         }
       }

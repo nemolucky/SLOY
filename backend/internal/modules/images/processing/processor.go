@@ -46,16 +46,34 @@ func New(limits config.ImagesConfig) (*Processor, error) {
 }
 
 func (p *Processor) Process(ctx context.Context, input io.Reader) (Result, error) {
+	var result Result
+	err := p.ProcessAndUse(ctx, input, func(processed Result) error {
+		result = processed
+		return nil
+	})
+	return result, err
+}
+
+// ProcessAndUse holds the processing slot until use releases the output buffer.
+func (p *Processor) ProcessAndUse(ctx context.Context, input io.Reader, use func(Result) error) error {
 	if err := ctx.Err(); err != nil {
-		return Result{}, err
+		return err
 	}
 	if input == nil {
-		return Result{}, ErrInvalidImage
+		return ErrInvalidImage
 	}
 	if err := p.acquire(ctx); err != nil {
-		return Result{}, err
+		return err
 	}
 	defer func() { <-p.slots }()
+	result, err := p.process(ctx, input)
+	if err != nil {
+		return err
+	}
+	return use(result)
+}
+
+func (p *Processor) process(ctx context.Context, input io.Reader) (Result, error) {
 	data, err := io.ReadAll(io.LimitReader(contextReader{ctx: ctx, reader: input}, p.limits.MaxSizeBytes+1))
 	if ctx.Err() != nil {
 		return Result{}, ctx.Err()

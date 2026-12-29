@@ -135,7 +135,7 @@ func (f *routeFixture) GetProfile(_ context.Context, id uuid.UUID) (*usersdomain
 	return &usersdomain.Profile{ID: id}, nil
 }
 
-func (f *routeFixture) UpdateProfile(_ context.Context, id uuid.UUID, update users.ProfileUpdate) (*usersdomain.Profile, error) {
+func (f *routeFixture) UpdateProfile(_ context.Context, id uuid.UUID, _ int64, update users.ProfileUpdate) (*usersdomain.Profile, error) {
 	return &usersdomain.Profile{ID: id, FirstName: update.FirstName.Value}, nil
 }
 

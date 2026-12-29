@@ -22,6 +22,14 @@ type ProfileUpdate struct {
 	Telegram   FieldUpdate
 }
 
+type AccountGuard interface {
+	AuthorizeProfileUpdate(context.Context, uuid.UUID, int64) error
+}
+
+type TransactionManager interface {
+	WithTx(context.Context, func(context.Context) error) error
+}
+
 type ProfileRepository interface {
 	GetByID(context.Context, uuid.UUID) (*domain.Profile, error)
 	UpdateProfile(context.Context, uuid.UUID, ProfileUpdate) (*domain.Profile, error)

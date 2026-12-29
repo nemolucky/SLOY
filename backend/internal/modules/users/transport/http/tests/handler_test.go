@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/users/domain"
 	httpapi "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
@@ -19,9 +20,10 @@ import (
 )
 
 type profiles struct {
-	id     uuid.UUID
-	update usecase.ProfileUpdate
-	err    error
+	version int64
+	id      uuid.UUID
+	update  usecase.ProfileUpdate
+	err     error
 }
 
 func (p *profiles) GetProfile(_ context.Context, id uuid.UUID) (*domain.Profile, error) {
@@ -29,8 +31,9 @@ func (p *profiles) GetProfile(_ context.Context, id uuid.UUID) (*domain.Profile,
 	return &domain.Profile{ID: id}, p.err
 }
 
-func (p *profiles) UpdateProfile(ctx context.Context, id uuid.UUID, update usecase.ProfileUpdate) (*domain.Profile, error) {
+func (p *profiles) UpdateProfile(ctx context.Context, id uuid.UUID, version int64, update usecase.ProfileUpdate) (*domain.Profile, error) {
 	p.update = update
+	p.version = version
 	profile, err := p.GetProfile(ctx, id)
 	profile.FirstName = update.FirstName.Value
 	return profile, err
@@ -55,6 +58,7 @@ func TestProfileHandlers(t *testing.T) {
 		{name: "oversize", body: `{"first_name":"Анна"}` + strings.Repeat(" ", 4096), status: 400, code: "invalid_request"},
 		{name: "unsupported media", body: "{}", contentType: "text/plain", status: 415, code: "unsupported_media_type"},
 		{name: "unauthenticated", noPrincipal: true, status: 401, code: "unauthorized"},
+		{name: "stale profile principal", body: `{"first_name":"Анна"}`, err: accounts.ErrAccountStateConflict, status: 401, code: "unauthorized"},
 		{name: "invalid profile", body: `{"phone":"bad"}`, err: domain.ErrInvalidProfile, status: 400, code: "invalid_request"},
 		{name: "not found", method: http.MethodGet, err: fmt.Errorf("wrapped: %w", domain.ErrProfileNotFound), status: 404, code: "not_found"},
 		{name: "unavailable", method: http.MethodGet, err: usecase.ErrRepositoryUnavailable, status: 503, code: "service_unavailable"},
@@ -75,7 +79,7 @@ func TestProfileHandlers(t *testing.T) {
 			}
 			req.Header.Set("Content-Type", contentType)
 			if !tc.noPrincipal {
-				req = req.WithContext(middleware.WithPrincipal(req.Context(), auth.Principal{AccountID: id}))
+				req = req.WithContext(middleware.WithPrincipal(req.Context(), auth.Principal{AccountID: id, AuthVersion: 7}))
 			}
 			w := httptest.NewRecorder()
 			if method == http.MethodGet {
@@ -108,6 +112,9 @@ func TestProfileHandlers(t *testing.T) {
 				}
 			}
 			if method == http.MethodPatch {
+				if p.version != 7 {
+					t.Fatal("auth_version did not reach the use case")
+				}
 				if !p.update.FirstName.Set || p.update.FirstName.Value == nil || *p.update.FirstName.Value != "Анна" ||
 					!p.update.Phone.Set || p.update.Phone.Value != nil || p.update.LastName.Set || body["first_name"] != "Анна" {
 					t.Fatalf("unexpected patch: %+v response=%s", p.update, w.Body)

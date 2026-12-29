@@ -18,8 +18,8 @@ func WriteSpec(w io.Writer) error {
 		"paths": map[string]any{
 			"/health/live": map[string]any{"get": map[string]any{"responses": map[string]any{"200": map[string]string{"description": "Process is running"}}}},
 			"/health/ready": map[string]any{"get": map[string]any{"responses": map[string]any{
-				"200": map[string]string{"description": "PostgreSQL is available"},
-				"503": map[string]string{"description": "PostgreSQL is unavailable"},
+				"200": map[string]string{"description": "PostgreSQL, Redis and the S3 bucket are available"},
+				"503": map[string]string{"description": "A required dependency is unavailable"},
 			}}},
 		},
 	}

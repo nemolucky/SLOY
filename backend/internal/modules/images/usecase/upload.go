@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/domain"
+	"github.com/nemolucky/SLOY/backend/internal/modules/images/processing"
 	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 )
 
@@ -25,10 +27,16 @@ func (u *UseCase) Upload(ctx context.Context, accountID uuid.UUID, visibility do
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	processed, err := u.processor.Process(ctx, input)
-	if err != nil {
-		return nil, fmt.Errorf("process image: %w", err)
-	}
+	var image *domain.Image
+	err := u.processor.ProcessAndUse(ctx, input, func(processed processing.Result) error {
+		var err error
+		image, err = u.uploadProcessed(ctx, accountID, visibility, processed)
+		return err
+	})
+	return image, err
+}
+
+func (u *UseCase) uploadProcessed(ctx context.Context, accountID uuid.UUID, visibility domain.Visibility, processed processing.Result) (*domain.Image, error) {
 	if err := domain.ValidateReadyMetadata(processed.ContentType, processed.SizeBytes); err != nil {
 		return nil, err
 	}
@@ -63,7 +71,7 @@ func (u *UseCase) compensate(ctx context.Context, id uuid.UUID, key string, orig
 	if checkState {
 		image, err := u.images.GetByID(cleanup, id)
 		if err != nil {
-			return errors.Join(original, fmt.Errorf("reconcile image status: %w", err))
+			return compensationFailed(cleanup, id, "reconcile status", original, err)
 		}
 		if image.Status != domain.StatusPending || image.ObjectKey != key {
 			return original
@@ -71,16 +79,21 @@ func (u *UseCase) compensate(ctx context.Context, id uuid.UUID, key string, orig
 	}
 	deleted, changed, err := u.images.MarkPendingDeleted(cleanup, id)
 	if err != nil {
-		return errors.Join(original, fmt.Errorf("mark failed upload deleted: %w", err))
+		return compensationFailed(cleanup, id, "mark deleted", original, err)
 	}
 	if !changed {
 		return original
 	}
 	if deleted.Status != domain.StatusDeleted || deleted.ObjectKey != key {
-		return errors.Join(original, domain.ErrInvalidImageTransition)
+		return compensationFailed(cleanup, id, "verify transition", original, domain.ErrInvalidImageTransition)
 	}
 	if err := u.objects.Delete(cleanup, key); err != nil {
-		return errors.Join(original, fmt.Errorf("remove failed upload object: %w", err))
+		return compensationFailed(cleanup, id, "remove object", original, err)
 	}
 	return original
+}
+
+func compensationFailed(ctx context.Context, id uuid.UUID, stage string, original, failure error) error {
+	slog.WarnContext(ctx, "image upload compensation failed", "image_id", id, "stage", stage)
+	return errors.Join(original, fmt.Errorf("image compensation %s: %w", stage, failure))
 }

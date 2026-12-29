@@ -17,6 +17,7 @@ import (
 	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
 	"image"
 	"image/png"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
@@ -36,12 +37,12 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/minio/minio-go/v7"
 	"github.com/nemolucky/SLOY/backend/internal/config"
+	accountsdomain "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 	accountsrepo "github.com/nemolucky/SLOY/backend/internal/modules/accounts/repository"
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/token"
 	imageshttp "github.com/nemolucky/SLOY/backend/internal/modules/images/transport/http"
-	usersdomain "github.com/nemolucky/SLOY/backend/internal/modules/users/domain"
 	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
 	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/shared"
@@ -102,6 +103,8 @@ type e2eResponse struct {
 }
 
 type e2eAPI struct {
+	profiles     *users.UseCase
+	authenticate func(context.Context, domain.Secret) (*domain.Principal, error)
 	imageRouter  func(*images.UseCase) http.Handler
 	objectClient *minio.Client
 	objectBucket string
@@ -360,11 +363,12 @@ func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
 	provider, err := newMailProvider(&cfg, slog.New(slog.NewJSONHandler(e.mail, nil)))
 	mustE2E(t, err)
 	accountService := accounts.New(accountsrepo.NewPostgres(pool))
-	profiles := users.New(usersrepo.NewPostgres(pool))
+	profiles := users.New(usersrepo.NewPostgres(pool), accountService, postgres.NewTxManager(pool))
 	auth, err := newAuth(cfg.Auth, cfg.Accounts, deps, provider, accountService, profiles)
 	mustE2E(t, err)
+	e.profiles, e.authenticate = profiles, auth.usecase.Authenticate
 	e.imageRouter = func(service *images.UseCase) http.Handler {
-		return newRouter(pool.Ping, auth, newAccountsHandler(accountService, auth), usershttp.NewHandler(profiles),
+		return newRouter(func(ctx context.Context) error { return deps.Ready(ctx, s3.Bucket) }, auth, newAccountsHandler(accountService, auth), usershttp.NewHandler(profiles),
 			imageshttp.NewHandler(service, slog.Default()), []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
 	}
 	e.server = httptest.NewTLSServer(e.imageRouter(e.images))
@@ -379,6 +383,26 @@ func TestAuthAccountsE2E(t *testing.T) {
 		t.Skip("set SLOY_E2E_TEST=1 for disposable PostgreSQL and Redis and the TLS HTTP router")
 	}
 	e, anonymizer := newE2EAPI(t)
+
+	t.Run("readiness recovers after S3 bucket returns", func(t *testing.T) {
+		assertHealth(t, e, "ready", http.StatusOK)
+		redisProbe := redis.NewClient(e.redis.Options())
+		isolated := &shared.Shared{Postgres: e.pool, Redis: redisProbe, Minio: e.objectClient}
+		mustE2E(t, isolated.Ready(e.ctx, e.objectBucket))
+		mustE2E(t, redisProbe.Close())
+		if err := isolated.Ready(e.ctx, e.objectBucket); err == nil {
+			t.Fatal("ready with unavailable Redis")
+		}
+		restored := redis.NewClient(e.redis.Options())
+		defer func() { _ = restored.Close() }()
+		isolated.Redis = restored
+		mustE2E(t, isolated.Ready(e.ctx, e.objectBucket))
+		mustE2E(t, e.objectClient.RemoveBucket(e.ctx, e.objectBucket))
+		assertHealth(t, e, "ready", http.StatusServiceUnavailable)
+		assertHealth(t, e, "live", http.StatusOK)
+		mustE2E(t, e.objectClient.MakeBucket(e.ctx, e.objectBucket, minio.MakeBucketOptions{}))
+		assertHealth(t, e, "ready", http.StatusOK)
+	})
 
 	t.Run("proxy preserves independent issuance and verification IP budgets", func(t *testing.T) {
 		const limitedIP = "198.51.100.10"
@@ -598,6 +622,12 @@ func TestAuthAccountsE2E(t *testing.T) {
 		first, second, raw := e.client(t, true), e.client(t, true), e.client(t, false)
 		id, code := e.challenge(t, first, "/auth/register", email, "")
 		a := e.verify(t, first, id, code)
+		principal, err := e.authenticate(e.ctx, domain.Secret(a.access.Value))
+		mustE2E(t, err)
+		// Both writes retain the principal authenticated before deletion.
+		afterDelete := queueProfileWrite(t, e, principal)
+		afterRestoreWrite := queueProfileWrite(t, e, principal)
+
 		var historicalInput bytes.Buffer
 		mustE2E(t, png.Encode(&historicalInput, image.NewGray(image.Rect(0, 0, 1, 1))))
 		historical, err := e.images.Upload(e.ctx, a.account.ID, imagesdomain.VisibilityPrivate, &historicalInput)
@@ -681,6 +711,9 @@ func TestAuthAccountsE2E(t *testing.T) {
 			patchDone <- concurrentPatchResult{response, patchErr}
 		}()
 		expectHTTP(t, e.request(t, first, "DELETE", "/accounts/me", del, a.csrf, allowedOrigin), 204, "")
+		if err := afterDelete(); !errors.Is(err, accountsdomain.ErrAccountDeleted) {
+			t.Fatalf("stale write after delete: %v", err)
+		}
 		checkHistory()
 		racedPatch := <-patchDone
 		mustE2E(t, racedPatch.err)
@@ -756,6 +789,9 @@ func TestAuthAccountsE2E(t *testing.T) {
 			t.Fatal("restore did not reset deletion or increment version")
 		}
 		checkProfile(1)
+		if err := afterRestoreWrite(); !errors.Is(err, accountsdomain.ErrAccountStateConflict) {
+			t.Fatalf("stale write after restore: %v", err)
+		}
 		checkHistory()
 		afterRestore := e.request(t, first, "GET", "/users/me", nil, "", "")
 		expectHTTP(t, afterRestore, 200, "")
@@ -774,7 +810,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 		go func() {
 			<-start
 			value := "In flight"
-			_, updateErr := users.New(usersrepo.NewPostgres(e.pool)).UpdateProfile(e.ctx, a.account.ID, users.ProfileUpdate{
+			_, updateErr := e.profiles.UpdateProfile(e.ctx, a.account.ID, 3, users.ProfileUpdate{
 				FirstName: users.FieldUpdate{Set: true, Value: &value},
 			})
 			updateDone <- updateErr
@@ -782,7 +818,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 		close(start)
 		changed, err := anonymizer.AnonymizeAccount(e.ctx, a.account.ID, time.Now().UTC())
 		updateErr := <-updateDone
-		if updateErr != nil && !errors.Is(updateErr, usersdomain.ErrProfileNotFound) {
+		if !errors.Is(updateErr, accountsdomain.ErrAccountDeleted) && !errors.Is(updateErr, accountsdomain.ErrAccountAnonymized) {
 			t.Fatal(updateErr)
 		}
 		mustE2E(t, err)
@@ -798,8 +834,8 @@ func TestAuthAccountsE2E(t *testing.T) {
 		checkProfile(0)
 		checkHistory()
 		value := "Cannot recreate"
-		_, err = users.New(usersrepo.NewPostgres(e.pool)).UpdateProfile(e.ctx, a.account.ID, users.ProfileUpdate{FirstName: users.FieldUpdate{Set: true, Value: &value}})
-		if !errors.Is(err, usersdomain.ErrProfileNotFound) {
+		_, err = e.profiles.UpdateProfile(e.ctx, a.account.ID, 3, users.ProfileUpdate{FirstName: users.FieldUpdate{Set: true, Value: &value}})
+		if !errors.Is(err, accountsdomain.ErrAccountAnonymized) {
 			t.Fatalf("update after anonymization: %v", err)
 		}
 		expectHTTP(t, e.request(t, raw, "GET", "/users/me", nil, "", "", restored.access), 401, "unauthorized")
@@ -913,10 +949,46 @@ func TestAuthAccountsE2E(t *testing.T) {
 	t.Run("reject dependency failures at the HTTP boundary", func(t *testing.T) {
 		c := e.client(t, false)
 		e.pool.Close()
+		assertHealth(t, e, "ready", http.StatusServiceUnavailable)
+		assertHealth(t, e, "live", http.StatusOK)
 		expectHTTP(t, e.request(t, c, http.MethodGet, "/images/"+uuid.NewString(), nil, "", ""), 503, "service_unavailable")
 		expectHTTP(t, e.request(t, c, "POST", "/auth/register", httpdto.EmailRequest{Email: "pg-down@example.test"}, "", allowedOrigin), 503, "service_unavailable")
 		mustE2E(t, e.redis.Close())
 		expectHTTP(t, e.request(t, c, "POST", "/auth/register", httpdto.EmailRequest{Email: "redis-down@example.test"}, "", allowedOrigin), 503, "service_unavailable")
 		expectHTTP(t, e.request(t, c, "POST", "/auth/verify", httpdto.OTPVerificationRequest{ChallengeID: uuid.New(), Code: "012345"}, "", allowedOrigin), 503, "service_unavailable")
 	})
+}
+
+func assertHealth(t *testing.T, e *e2eAPI, path string, status int) {
+	t.Helper()
+	res, err := e.client(t, false).Get(e.server.URL + "/health/" + path)
+	mustE2E(t, err)
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != status {
+		t.Fatalf("health %s: got %d, want %d", path, res.StatusCode, status)
+	}
+	if status == http.StatusServiceUnavailable {
+		body, err := io.ReadAll(res.Body)
+		mustE2E(t, err)
+		if string(body) != "dependency unavailable\n" {
+			t.Fatalf("unexpected health error: %q", body)
+		}
+	}
+}
+
+func queueProfileWrite(t *testing.T, e *e2eAPI, principal *domain.Principal) func() error {
+	start, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		select {
+		case <-t.Context().Done():
+			done <- t.Context().Err()
+		case <-start:
+			value := "Stale write"
+			_, err := e.profiles.UpdateProfile(t.Context(), principal.AccountID, principal.AuthVersion, users.ProfileUpdate{
+				FirstName: users.FieldUpdate{Set: true, Value: &value},
+			})
+			done <- err
+		}
+	}()
+	return func() error { close(start); return <-done }
 }

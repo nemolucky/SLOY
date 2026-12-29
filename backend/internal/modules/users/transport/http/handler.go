@@ -8,6 +8,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
+	accountusecase "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/users/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
@@ -17,7 +19,7 @@ import (
 
 type UseCase interface {
 	GetProfile(context.Context, uuid.UUID) (*domain.Profile, error)
-	UpdateProfile(context.Context, uuid.UUID, usecase.ProfileUpdate) (*domain.Profile, error)
+	UpdateProfile(context.Context, uuid.UUID, int64, usecase.ProfileUpdate) (*domain.Profile, error)
 }
 
 type Handler struct {
@@ -74,7 +76,7 @@ func (h *Handler) PatchMe(w http.ResponseWriter, r *http.Request) {
 		httpresponse.Error(w, http.StatusBadRequest, "invalid_request", "Invalid request")
 		return
 	}
-	profile, err := h.usecase.UpdateProfile(r.Context(), principal.AccountID, update)
+	profile, err := h.usecase.UpdateProfile(r.Context(), principal.AccountID, principal.AuthVersion, update)
 	writeProfile(w, profile, err)
 }
 
@@ -84,7 +86,11 @@ func writeProfile(w http.ResponseWriter, profile *domain.Profile, err error) {
 		httpresponse.Error(w, http.StatusBadRequest, "invalid_request", "Invalid request")
 	case errors.Is(err, domain.ErrProfileNotFound):
 		httpresponse.Error(w, http.StatusNotFound, "not_found", "Profile not found")
-	case errors.Is(err, usecase.ErrRepositoryUnavailable):
+	case errors.Is(err, accounts.ErrAccountNotFound), errors.Is(err, accounts.ErrAccountDeleted), errors.Is(err, accounts.ErrAccountAnonymized), errors.Is(err, accounts.ErrAccountStateConflict):
+		httpresponse.AuthError(w, http.StatusUnauthorized)
+	case errors.Is(err, accounts.ErrAccountBlocked):
+		httpresponse.AuthError(w, http.StatusForbidden)
+	case errors.Is(err, usecase.ErrRepositoryUnavailable), errors.Is(err, accountusecase.ErrRepositoryUnavailable):
 		httpresponse.AuthError(w, http.StatusServiceUnavailable)
 	case err != nil || profile == nil:
 		httpresponse.Error(w, http.StatusInternalServerError, "internal_error", "Internal server error")

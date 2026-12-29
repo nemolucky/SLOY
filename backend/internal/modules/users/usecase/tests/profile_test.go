@@ -51,7 +51,7 @@ func TestGetProfile(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &profileRepo{profile: tc.result, err: tc.repoErr}
-			got, err := usecase.New(repo).GetProfile(t.Context(), tc.id)
+			got, err := usecase.New(repo, repo, repo).GetProfile(t.Context(), tc.id)
 			if got != tc.result || !errors.Is(err, tc.wantErr) || repo.reads != tc.reads || repo.writes != 0 || repo.id != tc.id {
 				t.Fatalf("profile=%v err=%v repo=%+v", got, err, repo)
 			}
@@ -84,7 +84,7 @@ func TestUpdateProfile(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &profileRepo{profile: &domain.Profile{ID: id}}
-			got, err := usecase.New(repo).UpdateProfile(t.Context(), id, tc.input)
+			got, err := usecase.New(repo, repo, repo).UpdateProfile(t.Context(), id, 1, tc.input)
 			if err != nil || got != repo.profile || repo.id != id || repo.reads != 0 || repo.writes != 1 || !reflect.DeepEqual(repo.update, tc.want) {
 				t.Fatalf("profile=%v err=%v repo=%+v", got, err, repo)
 			}
@@ -107,7 +107,7 @@ func TestInvalidUpdateSkipsRepository(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &profileRepo{}
-			got, err := usecase.New(repo).UpdateProfile(t.Context(), tc.id, tc.update)
+			got, err := usecase.New(repo, repo, repo).UpdateProfile(t.Context(), tc.id, 1, tc.update)
 			if got != nil || !errors.Is(err, domain.ErrInvalidProfile) || repo.reads != 0 || repo.writes != 0 {
 				t.Fatalf("profile=%v err=%v repo=%+v", got, err, repo)
 			}
@@ -118,9 +118,12 @@ func TestInvalidUpdateSkipsRepository(t *testing.T) {
 func TestUpdateProfileRepositoryErrors(t *testing.T) {
 	for _, failure := range []error{domain.ErrProfileNotFound, errors.New("write failed")} {
 		repo := &profileRepo{err: failure}
-		got, err := usecase.New(repo).UpdateProfile(t.Context(), uuid.New(), usecase.ProfileUpdate{FirstName: set("Анна")})
+		got, err := usecase.New(repo, repo, repo).UpdateProfile(t.Context(), uuid.New(), 1, usecase.ProfileUpdate{FirstName: set("Анна")})
 		if got != nil || !errors.Is(err, failure) || repo.reads != 0 || repo.writes != 1 {
 			t.Fatalf("profile=%v err=%v repo=%+v", got, err, repo)
 		}
 	}
 }
+
+func (*profileRepo) AuthorizeProfileUpdate(context.Context, uuid.UUID, int64) error   { return nil }
+func (*profileRepo) WithTx(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }

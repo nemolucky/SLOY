@@ -58,7 +58,7 @@ func (r *UseCase) authenticatedSession(ctx context.Context, claims *domain.Token
 	if !claims.ExpiresAt.After(now) {
 		return nil, nil, domain.ErrTokenExpired
 	}
-	return &domain.Principal{AccountID: account.ID, SessionID: session.ID, Role: account.Role}, session, nil
+	return &domain.Principal{AccountID: account.ID, SessionID: session.ID, Role: account.Role, AuthVersion: account.AuthVersion}, session, nil
 }
 
 func (r *UseCase) accountForSession(ctx context.Context, session *domain.Session) (*accounts.Account, error) {

@@ -26,5 +26,5 @@ type ObjectStorage interface {
 }
 
 type ImageProcessor interface {
-	Process(context.Context, io.Reader) (processing.Result, error)
+	ProcessAndUse(context.Context, io.Reader, func(processing.Result) error) error
 }

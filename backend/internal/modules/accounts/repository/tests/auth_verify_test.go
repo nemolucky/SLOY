@@ -161,7 +161,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			CreatedAt: now, ExpiresAt: now.Add(time.Minute)}, time.Minute))
 		return auth.VerifyInput{IP: verifyIP, ChallengeID: id, Code: "012345"}
 	}
-	profiles := users.New(usersrepo.NewPostgres(pool))
+	profiles := users.New(usersrepo.NewPostgres(pool), accountsService, postgres.NewTxManager(pool))
 	r := newUseCase(profiles, tx)
 	accountsHandler := accountshttp.NewHandler(accountsService, r, cookies)
 	t.Run("register then login", func(t *testing.T) {

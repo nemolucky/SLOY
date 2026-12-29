@@ -57,7 +57,7 @@ func Run(ctx context.Context) error {
 	defer startImagesCleanup(ctx, *cfg, images, imageRepo, log)()
 
 	accountService := accounts.New(accountsrepo.NewPostgres(deps.Postgres))
-	profiles := users.New(usersrepo.NewPostgres(deps.Postgres))
+	profiles := users.New(usersrepo.NewPostgres(deps.Postgres), accountService, postgres.NewTxManager(deps.Postgres))
 	auth, err := newAuth(cfg.Auth, cfg.Accounts, deps, provider, accountService, profiles)
 	if err != nil {
 		return err
@@ -68,7 +68,7 @@ func Run(ctx context.Context) error {
 	stopAnonymization := startAnonymization(ctx, cfg.Accounts.AnonymizationEnabled, anonymization.Run, log)
 	defer stopAnonymization()
 
-	router := newRouter(deps.Postgres.Ping, auth, newAccountsHandler(accountService, auth), usershttp.NewHandler(profiles), imageshttp.NewHandler(images, log), cfg.Server.TrustedProxies)
+	router := newRouter(func(ctx context.Context) error { return deps.Ready(ctx, cfg.S3.Bucket) }, auth, newAccountsHandler(accountService, auth), usershttp.NewHandler(profiles), imageshttp.NewHandler(images, log), cfg.Server.TrustedProxies)
 	server := newHTTPServer(cfg.Server, router)
 
 	done := make(chan error, 1)
