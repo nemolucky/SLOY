@@ -14,6 +14,7 @@ var (
 	ErrInvalidMinIdleConns       = errors.New("postgres: MinIdleConns must be between zero and MaxConns")
 	ErrInvalidConnectionDuration = errors.New("postgres: connection durations must be positive")
 	ErrInvalidDSN                = errors.New("postgres: invalid connection configuration")
+	ErrPoolUnavailable           = errors.New("postgres: pool unavailable")
 	ErrCreatePool                = errors.New("postgres: create pool")
 )
 
@@ -37,6 +38,9 @@ func (e *Error) Unwrap() error { return e.Cause }
 
 // ConnectionUnavailable reports PostgreSQL connection and network failures.
 func ConnectionUnavailable(err error) bool {
+	if errors.Is(err, ErrPoolUnavailable) {
+		return true
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		return strings.HasPrefix(pgErr.Code, "08") || pgErr.Code == "57P01" || pgErr.Code == "57P02" || pgErr.Code == "57P03"

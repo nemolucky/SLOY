@@ -11,9 +11,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	imagesdomain "github.com/nemolucky/SLOY/backend/internal/modules/images/domain"
 	imagesrepo "github.com/nemolucky/SLOY/backend/internal/modules/images/repository"
 	images "github.com/nemolucky/SLOY/backend/internal/modules/images/usecase"
 	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
+	"image"
+	"image/png"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
@@ -99,8 +102,10 @@ type e2eResponse struct {
 }
 
 type e2eAPI struct {
+	imageRouter  func(*images.UseCase) http.Handler
 	objectClient *minio.Client
 	objectBucket string
+	s3Timeout    time.Duration
 	imageRepo    *imagesrepo.Postgres
 	images       *images.UseCase
 	ctx          context.Context
@@ -336,7 +341,7 @@ func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
 		}
 	}
 
-	e := &e2eAPI{objectClient: deps.Minio, objectBucket: s3.Bucket, ctx: ctx, pool: pool, redis: client, mail: &mailCapture{}, otpKey: bytes.Repeat([]byte{3}, 32)}
+	e := &e2eAPI{objectClient: deps.Minio, objectBucket: s3.Bucket, s3Timeout: s3.OperationTimeout, ctx: ctx, pool: pool, redis: client, mail: &mailCapture{}, otpKey: bytes.Repeat([]byte{3}, 32)}
 	secret := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
 	cfg := config.Config{Environment: config.EnvironmentTest, Mail: config.MailConfig{Provider: "log"},
 		Accounts: config.AccountsConfig{DeletionGracePeriod: 168 * time.Hour},
@@ -358,7 +363,11 @@ func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
 	profiles := users.New(usersrepo.NewPostgres(pool))
 	auth, err := newAuth(cfg.Auth, cfg.Accounts, deps, provider, accountService, profiles)
 	mustE2E(t, err)
-	e.server = httptest.NewTLSServer(newRouter(pool.Ping, auth, newAccountsHandler(accountService, auth), usershttp.NewHandler(profiles), imageshttp.NewHandler(e.images, slog.Default()), []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}))
+	e.imageRouter = func(service *images.UseCase) http.Handler {
+		return newRouter(pool.Ping, auth, newAccountsHandler(accountService, auth), usershttp.NewHandler(profiles),
+			imageshttp.NewHandler(service, slog.Default()), []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
+	}
+	e.server = httptest.NewTLSServer(e.imageRouter(e.images))
 	t.Cleanup(e.server.Close)
 	e.jwt, err = token.NewManager(cfg.Auth.AccessSecret, cfg.Auth.RefreshSecret, cfg.Auth.JWTIssuer, cfg.Auth.JWTAudience, cfg.Auth.AccessTTL, cfg.Auth.RefreshTTL)
 	mustE2E(t, err)
@@ -589,6 +598,43 @@ func TestAuthAccountsE2E(t *testing.T) {
 		first, second, raw := e.client(t, true), e.client(t, true), e.client(t, false)
 		id, code := e.challenge(t, first, "/auth/register", email, "")
 		a := e.verify(t, first, id, code)
+		var historicalInput bytes.Buffer
+		mustE2E(t, png.Encode(&historicalInput, image.NewGray(image.Rect(0, 0, 1, 1))))
+		historical, err := e.images.Upload(e.ctx, a.account.ID, imagesdomain.VisibilityPrivate, &historicalInput)
+		mustE2E(t, err)
+		_, err = e.pool.Exec(e.ctx, `WITH product AS (
+   INSERT INTO catalog.products(title,price,unit) VALUES ('Historical image',1,'piece') RETURNING id
+  ) INSERT INTO catalog.product_images(product_id,image_id) SELECT id,$1 FROM product`, historical.ID)
+		mustE2E(t, err)
+		_, err = e.pool.Exec(e.ctx, `WITH new_order AS (
+   INSERT INTO orders.orders(user_id,order_number,type,recipient_name,recipient_phone,description,idempotency_key,request_hash)
+   VALUES ($1,'e2e-image-history','custom','Name','Phone','Description',uuidv7(),'hash') RETURNING id
+  ), new_chat AS (
+   INSERT INTO chat.chats(order_id) SELECT id FROM new_order RETURNING id
+  ), message AS (
+   INSERT INTO chat.messages(chat_id,sender_id,content,client_message_id)
+   SELECT id,$1,'Attachment',uuidv7() FROM new_chat RETURNING id
+  )
+  INSERT INTO chat.message_attachments(message_id,image_id) SELECT id,$2 FROM message`, a.account.ID, historical.ID)
+		mustE2E(t, err)
+		checkHistory := func() {
+			t.Helper()
+			row, err := e.imageRepo.GetByID(e.ctx, historical.ID)
+			mustE2E(t, err)
+			if row.Status != imagesdomain.StatusReady || row.UploadedBy != a.account.ID {
+				t.Fatal("historical attachment changed")
+			}
+			var refs int
+			mustE2E(t, e.pool.QueryRow(e.ctx, `SELECT
+    (SELECT count(*) FROM catalog.product_images WHERE image_id=$1)+
+    (SELECT count(*) FROM chat.message_attachments WHERE image_id=$1)`, historical.ID).Scan(&refs))
+			if refs != 2 {
+				t.Fatal("historical references disappeared")
+			}
+			_, err = e.objectClient.StatObject(e.ctx, e.objectBucket, historical.ObjectKey, minio.StatObjectOptions{})
+			mustE2E(t, err)
+		}
+
 		savedProfile := e.request(t, first, "PATCH", "/users/me", map[string]string{"first_name": "Lifecycle", "phone": "+79991234567"}, a.csrf, allowedOrigin)
 		expectHTTP(t, savedProfile, 200, "")
 		e.clearCooldown(t, email)
@@ -635,6 +681,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 			patchDone <- concurrentPatchResult{response, patchErr}
 		}()
 		expectHTTP(t, e.request(t, first, "DELETE", "/accounts/me", del, a.csrf, allowedOrigin), 204, "")
+		checkHistory()
 		racedPatch := <-patchDone
 		mustE2E(t, racedPatch.err)
 		if racedPatch.response.status == 200 {
@@ -709,6 +756,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 			t.Fatal("restore did not reset deletion or increment version")
 		}
 		checkProfile(1)
+		checkHistory()
 		afterRestore := e.request(t, first, "GET", "/users/me", nil, "", "")
 		expectHTTP(t, afterRestore, 200, "")
 		if !bytes.Equal(afterRestore.body, savedProfile.body) {
@@ -748,6 +796,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 			t.Fatal("anonymization did not clear email")
 		}
 		checkProfile(0)
+		checkHistory()
 		value := "Cannot recreate"
 		_, err = users.New(usersrepo.NewPostgres(e.pool)).UpdateProfile(e.ctx, a.account.ID, users.ProfileUpdate{FirstName: users.FieldUpdate{Set: true, Value: &value}})
 		if !errors.Is(err, usersdomain.ErrProfileNotFound) {
@@ -764,6 +813,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 		newBrowser := e.client(t, true)
 		id, code = e.challenge(t, newBrowser, "/auth/register", email, "")
 		replacement := e.verify(t, newBrowser, id, code)
+		checkHistory()
 		expectEmptyUsersProfile(t, e.request(t, newBrowser, "GET", "/users/me?account_id="+a.account.ID.String(), nil, "", ""), replacement.account.ID)
 		expectHTTP(t, e.request(t, raw, "PATCH", "/users/me", map[string]string{"first_name": "Old session"}, restored.csrf, allowedOrigin, restored.access), 401, "unauthorized")
 		if replacement.account.ID == a.account.ID {
@@ -863,6 +913,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 	t.Run("reject dependency failures at the HTTP boundary", func(t *testing.T) {
 		c := e.client(t, false)
 		e.pool.Close()
+		expectHTTP(t, e.request(t, c, http.MethodGet, "/images/"+uuid.NewString(), nil, "", ""), 503, "service_unavailable")
 		expectHTTP(t, e.request(t, c, "POST", "/auth/register", httpdto.EmailRequest{Email: "pg-down@example.test"}, "", allowedOrigin), 503, "service_unavailable")
 		mustE2E(t, e.redis.Close())
 		expectHTTP(t, e.request(t, c, "POST", "/auth/register", httpdto.EmailRequest{Email: "redis-down@example.test"}, "", allowedOrigin), 503, "service_unavailable")

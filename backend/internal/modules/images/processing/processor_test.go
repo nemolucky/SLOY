@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"image"
 	"image/color"
@@ -320,4 +321,21 @@ func FuzzProcess(f *testing.F) {
 			t.Fatal("unexpected output MIME")
 		}
 	})
+}
+
+func BenchmarkProcessPNG(b *testing.B) {
+	for _, side := range []int{256, 4096} {
+		b.Run(fmt.Sprintf("%dx%d", side, side), func(b *testing.B) {
+			src := fixtureImage(b, side, side, 255, false)
+			limits := config.ImagesConfig{MaxSizeBytes: 5242880, MaxOutputSizeBytes: 5242880, MaxWidth: 4096, MaxHeight: 4096, MaxPixels: 16777216, JPEGQuality: 85, MaxConcurrentProcessing: 2}
+			p := mustProcessor(b, limits)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				if _, err := p.Process(b.Context(), bytes.NewReader(src)); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }

@@ -78,13 +78,14 @@ func testImagesUseCase(t *testing.T, e *e2eAPI) {
 	}
 	mustE2E(t, stream.Close())
 	testImageCleanup(t, e, account.ID, created)
+	t.Run("pipeline", func(t *testing.T) { testImagesPipeline(t, e, account.ID, client) })
 }
 
 func testImageCleanup(t *testing.T, e *e2eAPI, uploader uuid.UUID, ready *domain.Image) {
 	ctx := e.ctx
 	// A pending upload may still complete after its row is logically deleted.
 	abandonedID := uuid.New()
-	pending, err := e.imageRepo.CreatePending(ctx, abandonedID, uploader, "images/"+abandonedID.String(), domain.VisibilityPrivate)
+	pending, err := e.imageRepo.CreatePending(ctx, abandonedID, uploader, "images/"+abandonedID.String(), domain.VisibilityPublic)
 	mustE2E(t, err)
 	_, err = e.pool.Exec(ctx, "UPDATE media.images SET updated_at=now()-interval '2 hours' WHERE id=$1", pending.ID)
 	mustE2E(t, err)
@@ -105,8 +106,11 @@ func testImageCleanup(t *testing.T, e *e2eAPI, uploader uuid.UUID, ready *domain
 			t.Fatal("worker path modified an unconfirmed upload")
 		}
 	}
+	anon := e.client(t, false)
+	expectHTTP(t, e.request(t, anon, http.MethodGet, "/images/"+pending.ID.String(), nil, "", ""), 404, "not_found")
 	_, err = e.images.Delete(ctx, pending.ID)
 	mustE2E(t, err)
+	expectHTTP(t, e.request(t, anon, http.MethodGet, "/images/"+pending.ID.String(), nil, "", ""), 404, "not_found")
 	changed, err := e.images.CleanupObject(ctx, pending.ID)
 	mustE2E(t, err)
 	if changed {
@@ -152,6 +156,15 @@ func testImageCleanup(t *testing.T, e *e2eAPI, uploader uuid.UUID, ready *domain
 
 	// Simulate a crash after S3 Delete and before recording its success.
 	mustE2E(t, e.objectClient.RemoveObject(ctx, e.objectBucket, ready.ObjectKey, minio.RemoveObjectOptions{}))
+	var liveInput bytes.Buffer
+	mustE2E(t, png.Encode(&liveInput, image.NewGray(image.Rect(0, 0, 1, 1))))
+	live, err := e.images.Upload(ctx, uploader, domain.VisibilityPublic, &liveInput)
+	mustE2E(t, err)
+	_, err = e.imageRepo.MarkDeleted(ctx, live.ID)
+	mustE2E(t, err)
+	_, err = e.objectClient.StatObject(ctx, e.objectBucket, live.ObjectKey, minio.StatObjectOptions{})
+	mustE2E(t, err)
+
 	settings := config.ImagesCleanupConfig{Interval: 10 * time.Millisecond, PendingTTL: time.Hour, DeletedRetention: time.Hour, BatchSize: 2}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	workersCtx, stop := context.WithTimeout(ctx, 5*time.Second)
@@ -165,7 +178,9 @@ func testImageCleanup(t *testing.T, e *e2eAPI, uploader uuid.UUID, ready *domain
 	for {
 		deleted, err = e.imageRepo.GetByID(workersCtx, ready.ID)
 		mustE2E(t, err)
-		if deleted.ObjectDeletedAt != nil {
+		confirmedLive, err := e.imageRepo.GetByID(workersCtx, live.ID)
+		mustE2E(t, err)
+		if deleted.ObjectDeletedAt != nil && confirmedLive.ObjectDeletedAt != nil {
 			break
 		}
 		select {
@@ -174,6 +189,11 @@ func testImageCleanup(t *testing.T, e *e2eAPI, uploader uuid.UUID, ready *domain
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+	_, err = e.objectClient.StatObject(ctx, e.objectBucket, live.ObjectKey, minio.StatObjectOptions{})
+	if minio.ToErrorResponse(err).Code != "NoSuchKey" {
+		t.Fatalf("cleanup left object: %v", err)
+	}
+
 	if !<-linkRejected {
 		t.Fatal("link contract allowed a deleted image")
 	}

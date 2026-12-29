@@ -127,6 +127,17 @@ func (r *Postgres) queryImage(ctx context.Context, operation, query string, args
 	if err != nil {
 		return nil, err
 	}
+	if db == r.pool {
+		conn, err := r.pool.Acquire(ctx)
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return nil, err
+			}
+			return nil, fmt.Errorf("images: %s: %w: %w", operation, postgres.ErrPoolUnavailable, err)
+		}
+		defer conn.Release()
+		db = conn
+	}
 	image, err := scanImage(db.QueryRow(ctx, query, args...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrImageNotFound
