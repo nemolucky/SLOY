@@ -46,16 +46,16 @@ func (u *UseCase) OpenPublic(ctx context.Context, id uuid.UUID) (*domain.Image, 
 		return nil, nil, err
 	}
 	stream, metadata, err := u.objects.Get(ctx, image.ObjectKey)
-	if err == nil && (stream == nil || metadata.SizeBytes != *image.SizeBytes || metadata.ContentType != *image.ContentType) {
+	if err == nil {
+		if stream != nil && metadata.SizeBytes == *image.SizeBytes && metadata.ContentType == *image.ContentType {
+			return image, stream, nil
+		}
 		err = ErrObjectMetadataMismatch
 	}
-	if err != nil {
-		if stream != nil {
-			err = errors.Join(err, stream.Close())
-		}
-		return nil, nil, fmt.Errorf("open image: %w", err)
+	if stream != nil {
+		err = errors.Join(err, stream.Close())
 	}
-	return image, stream, nil
+	return nil, nil, fmt.Errorf("open image: %w", err)
 }
 
 // Delete is an internal logical deletion. Ready images require the shared Catalog/Chat locking protocol.

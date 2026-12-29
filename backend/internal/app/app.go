@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
 	"log/slog"
 	"net/http"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/accounts/worker"
 	imageshttp "github.com/nemolucky/SLOY/backend/internal/modules/images/transport/http"
 	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
+	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
 	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/shared"
 	"github.com/nemolucky/SLOY/backend/pkg/logger"

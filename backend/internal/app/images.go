@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"log/slog"
+
 	"github.com/nemolucky/SLOY/backend/internal/config"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/processing"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/repository"
@@ -9,7 +11,6 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/worker"
 	"github.com/nemolucky/SLOY/backend/internal/shared"
-	"log/slog"
 )
 
 func newImages(cfg config.Config, deps *shared.Shared) (*usecase.UseCase, *repository.Postgres, error) {
@@ -32,6 +33,12 @@ func startImagesCleanup(ctx context.Context, cfg config.Config, images *usecase.
 	job := worker.NewCleanup(repo, images, log, cfg.ImagesCleanup, cfg.S3.OperationTimeout)
 	workerCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	go func() { defer close(done); job.Run(workerCtx) }()
-	return func() { cancel(); <-done }
+	go func() {
+		defer close(done)
+		job.Run(workerCtx)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
 	"net/http"
 	"net/netip"
 	"time"
@@ -13,6 +12,7 @@ import (
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 	accountshttp "github.com/nemolucky/SLOY/backend/internal/modules/accounts/transport/http"
 	imageshttp "github.com/nemolucky/SLOY/backend/internal/modules/images/transport/http"
+	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
 	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httprequest"
 )

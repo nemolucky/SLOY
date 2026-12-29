@@ -290,19 +290,15 @@ func TestImagesPostgres(t *testing.T) {
 		}
 	})
 
-	t.Run("cleanup candidate ordering and cursor", func(t *testing.T) {
+	t.Run("stale pending ordering and limit", func(t *testing.T) {
 		cutoff := time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond)
 		older := cutoff.Add(-time.Hour)
 		oldest := cutoff.Add(-2 * time.Hour)
 		fixture := func(status domain.Status, at time.Time) *domain.Image {
 			t.Helper()
 			image := create(t)
-			switch status {
-			case domain.StatusReady:
+			if status == domain.StatusReady {
 				_, err := repo.MarkReady(ctx, image.ID, "image/png", 1)
-				must(t, err)
-			case domain.StatusDeleted:
-				_, err := repo.MarkDeleted(ctx, image.ID)
 				must(t, err)
 			}
 			_, err := pool.Exec(ctx, "UPDATE media.images SET updated_at=$2 WHERE id=$1", image.ID, at)
@@ -328,39 +324,96 @@ func TestImagesPostgres(t *testing.T) {
 		fixture(domain.StatusPending, cutoff)
 		fixture(domain.StatusPending, cutoff.Add(time.Second))
 		fixture(domain.StatusReady, oldest)
-		deletedFirst := fixture(domain.StatusDeleted, oldest)
-		deletedA, deletedB := fixture(domain.StatusDeleted, older), fixture(domain.StatusDeleted, older)
-		if deletedA.ID.String() > deletedB.ID.String() {
-			deletedA, deletedB = deletedB, deletedA
-		}
 		pending, err := repo.ListStalePending(ctx, cutoff, 2)
 		must(t, err)
 		checkIDs(pending, first.ID, a.ID)
 		pending, err = repo.ListStalePending(ctx, cutoff, 10)
 		must(t, err)
 		checkIDs(pending, first.ID, a.ID, b.ID)
-		page, err := repo.ListDeleted(ctx, nil, 2)
-		must(t, err)
-		checkIDs(page, deletedFirst.ID, deletedA.ID)
-		cursor := repository.DeletedCursor{UpdatedAt: page[1].UpdatedAt, ID: page[1].ID}
-		page, err = repo.ListDeleted(ctx, &cursor, 1)
-		must(t, err)
-		checkIDs(page, deletedB.ID)
-		// Earlier lifecycle cases left deleted rows newer than the pagination fixtures.
-		cursor = repository.DeletedCursor{UpdatedAt: page[0].UpdatedAt, ID: page[0].ID}
-		page, err = repo.ListDeleted(ctx, &cursor, 20)
-		must(t, err)
-		for _, image := range page {
-			if image.Status != domain.StatusDeleted || !image.UpdatedAt.After(cursor.UpdatedAt) {
-				t.Fatal("cursor repeated a candidate or returned another status")
-			}
-		}
-		if len(page) > 0 {
-			last := page[len(page)-1]
-			cursor = repository.DeletedCursor{UpdatedAt: last.UpdatedAt, ID: last.ID}
-		}
-		page, err = repo.ListDeleted(ctx, &cursor, 20)
-		must(t, err)
-		checkIDs(page)
+
 	})
+	t.Run("object cleanup and purge pagination", func(t *testing.T) {
+		first := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+		second := first.Add(time.Hour)
+		fixture := func(at time.Time, uploaded, confirmed bool) uuid.UUID {
+			t.Helper()
+			image := create(t)
+			if uploaded {
+				_, err := repo.MarkReady(ctx, image.ID, "image/png", 1)
+				must(t, err)
+			}
+			_, err := repo.MarkDeleted(ctx, image.ID)
+			must(t, err)
+			var objectDeletedAt *time.Time
+			if confirmed {
+				objectDeletedAt = &at
+			}
+			_, err = pool.Exec(ctx, "UPDATE media.images SET deleted_at=$2, object_deleted_at=$3 WHERE id=$1", image.ID, at, objectDeletedAt)
+			must(t, err)
+			return image.ID
+		}
+		fixture(first.Add(-time.Hour), false, false)
+		objectFirst := fixture(first, true, false)
+		objectA, objectB := fixture(second, true, false), fixture(second, true, false)
+		if objectA.String() > objectB.String() {
+			objectA, objectB = objectB, objectA
+		}
+		purgeFirst := fixture(first, true, true)
+		purgeA, purgeB := fixture(second, true, true), fixture(second, true, true)
+		if purgeA.String() > purgeB.String() {
+			purgeA, purgeB = purgeB, purgeA
+		}
+		fixture(second.Add(time.Microsecond), true, true)
+
+		for _, tc := range []struct {
+			name       string
+			list       func(*repository.CleanupCursor, int) ([]domain.Image, error)
+			timestamp  func(domain.Image) *time.Time
+			want       []uuid.UUID
+			exhaustive bool
+		}{
+			{"objects", func(after *repository.CleanupCursor, limit int) ([]domain.Image, error) {
+				return repo.ListObjectsToDelete(ctx, after, limit)
+			}, func(image domain.Image) *time.Time { return image.DeletedAt }, []uuid.UUID{objectFirst, objectA, objectB}, false},
+			{"purge", func(after *repository.CleanupCursor, limit int) ([]domain.Image, error) {
+				return repo.ListMetadataToPurge(ctx, second, after, limit)
+			}, func(image domain.Image) *time.Time { return image.ObjectDeletedAt }, []uuid.UUID{purgeFirst, purgeA, purgeB}, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				page, err := tc.list(nil, 2)
+				must(t, err)
+				if len(page) != 2 || page[0].ID != tc.want[0] || page[1].ID != tc.want[1] {
+					t.Fatalf("first page: %v", page)
+				}
+				cursor := repository.CleanupCursor{At: *tc.timestamp(page[1]), ID: page[1].ID}
+				page, err = tc.list(&cursor, 1)
+				must(t, err)
+				if len(page) != 1 || page[0].ID != tc.want[2] {
+					t.Fatalf("second page: %v", page)
+				}
+				cursor = repository.CleanupCursor{At: *tc.timestamp(page[0]), ID: page[0].ID}
+				page, err = tc.list(&cursor, 100)
+				must(t, err)
+				if tc.exhaustive && len(page) != 0 {
+					t.Fatalf("purge exceeded cutoff: %v", page)
+				}
+				for _, image := range page {
+					if image.Status != domain.StatusDeleted || image.ObjectDeletedAt != nil || !image.UploadCompleted ||
+						image.DeletedAt == nil || !image.DeletedAt.After(second) {
+						t.Fatalf("unexpected remaining object candidate: %v", image)
+					}
+				}
+				if len(page) > 0 {
+					last := page[len(page)-1]
+					cursor = repository.CleanupCursor{At: *tc.timestamp(last), ID: last.ID}
+					page, err = tc.list(&cursor, 1)
+					must(t, err)
+					if len(page) != 0 {
+						t.Fatalf("unexpected rows at end of traversal: %v", page)
+					}
+				}
+			})
+		}
+	})
+
 }

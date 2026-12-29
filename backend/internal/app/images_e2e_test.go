@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/google/uuid"
-	"github.com/minio/minio-go/v7"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -17,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/minio/minio-go/v7"
 	"github.com/nemolucky/SLOY/backend/internal/config"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/worker"

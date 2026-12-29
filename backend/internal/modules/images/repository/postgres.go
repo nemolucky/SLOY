@@ -32,9 +32,6 @@ var markPendingDeletedSQL string
 //go:embed sql/list_stale_pending.sql
 var listStalePendingSQL string
 
-//go:embed sql/list_deleted.sql
-var listDeletedSQL string
-
 type Postgres struct {
 	pool *pgxpool.Pool
 }
@@ -70,27 +67,22 @@ func (r *Postgres) MarkReady(ctx context.Context, id uuid.UUID, contentType stri
 }
 
 func (r *Postgres) MarkDeleted(ctx context.Context, id uuid.UUID) (*domain.Image, error) {
-	image, err := r.queryImage(ctx, "mark deleted", markDeletedSQL, id)
-	if !errors.Is(err, domain.ErrImageNotFound) {
-		return image, err
-	}
-	// A repeated or concurrent deletion returns the existing row without writing it.
-	image, err = r.GetByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if image.Status != domain.StatusDeleted {
-		return nil, domain.ErrInvalidImageTransition
-	}
-	return image, nil
+	image, _, err := r.markDeleted(ctx, id, "mark deleted", markDeletedSQL)
+	return image, err
 }
 
-// MarkPendingDeleted changes only a pending row. changed confirms that this call committed the transition outside a transaction.
-func (r *Postgres) MarkPendingDeleted(ctx context.Context, id uuid.UUID) (image *domain.Image, changed bool, err error) {
-	image, err = r.queryImage(ctx, "mark pending deleted", markPendingDeletedSQL, id)
+// MarkPendingDeleted only transitions pending rows. A true result reports a
+// transition in this call, committed when there is no enclosing transaction.
+func (r *Postgres) MarkPendingDeleted(ctx context.Context, id uuid.UUID) (*domain.Image, bool, error) {
+	return r.markDeleted(ctx, id, "mark pending deleted", markPendingDeletedSQL)
+}
+
+func (r *Postgres) markDeleted(ctx context.Context, id uuid.UUID, operation, query string) (*domain.Image, bool, error) {
+	image, err := r.queryImage(ctx, operation, query, id)
 	if !errors.Is(err, domain.ErrImageNotFound) {
 		return image, err == nil, err
 	}
+	// Preserve timestamps if another operation already deleted the image.
 	image, err = r.GetByID(ctx, id)
 	if err != nil {
 		return nil, false, err
@@ -101,25 +93,8 @@ func (r *Postgres) MarkPendingDeleted(ctx context.Context, id uuid.UUID) (image 
 	return image, false, nil
 }
 
-// DeletedCursor identifies the last item from a page ordered by (UpdatedAt, ID).
-type DeletedCursor struct {
-	UpdatedAt time.Time
-	ID        uuid.UUID
-}
-
 func (r *Postgres) ListStalePending(ctx context.Context, cutoff time.Time, limit int) ([]domain.Image, error) {
 	return r.listImages(ctx, "list stale pending", listStalePendingSQL, limit, cutoff)
-}
-
-// ListDeleted returns the page strictly after after, or the first page when after is nil.
-func (r *Postgres) ListDeleted(ctx context.Context, after *DeletedCursor, limit int) ([]domain.Image, error) {
-	var updatedAt *time.Time
-	var id uuid.UUID
-	if after != nil {
-		updatedAt = &after.UpdatedAt
-		id = after.ID
-	}
-	return r.listImages(ctx, "list deleted", listDeletedSQL, limit, updatedAt, id)
 }
 
 func (r *Postgres) queryImage(ctx context.Context, operation, query string, args ...any) (*domain.Image, error) {
