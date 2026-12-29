@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	"net/netip"
 	"testing"
 	"time"
@@ -128,7 +129,11 @@ func TestVerify(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			v := usecase.Verification{Accounts: f, Profiles: f, Transactions: f, Tokens: manager, Sessions: sessionStub{flow: f}, MaxAttempts: 5}
+			deps, cfg := testutil.AuthFixture(t)
+			deps.AccountStore, deps.Profiles, deps.Transactions = f, f, f
+			deps.Tokens, deps.Sessions = manager, sessionStub{flow: f}
+			deps.Challenges = verifyOTPStub{flow: f}
+			deps.HashOTP = func(uuid.UUID, string) domain.Secret { return "fixture" }
 			var want error
 			if name == "register" || name == "conflict" || name == "create failure" || name == "profile failure" || name == "commit failure" || name == "no profile provider" {
 				f.challenge.Purpose = domain.OTPPurposeRegister
@@ -179,10 +184,10 @@ func TestVerify(t *testing.T) {
 				f.errorCommit = failure
 				want = failure
 			case "no profile provider":
-				v.Profiles = nil
+				deps.Profiles = nil
 				want = usecase.ErrVerificationUnavailable
 			case "JWT failure":
-				v.Tokens = failingTokens{err: failure}
+				deps.Tokens = failingTokens{err: failure}
 				want = failure
 			case "session failure":
 				f.errorSession = failure
@@ -191,7 +196,16 @@ func TestVerify(t *testing.T) {
 				f.errorAfterCreate = accounts.ErrAccountNotFound
 				want = usecase.ErrAccountUnavailable
 			}
-			r := usecase.New(nil, nil, verifyOTPStub{flow: f}, nil, nil, func(uuid.UUID, string) domain.Secret { return "fixture" }, usecase.RegisterConfig{}, v)
+			r, err := usecase.New(deps, cfg)
+			if name == "no profile provider" {
+				if !errors.Is(err, want) || r != nil || f.created != 0 || f.session.ID != uuid.Nil || f.revoked != 0 || f.challenge == nil {
+					t.Fatalf("incomplete assembly had side effects or returned the wrong result: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
 			input := usecase.VerifyInput{ChallengeID: cid, Code: "012345"}
 			output, err := r.Verify(t.Context(), input)
 			if !errors.Is(err, want) {
@@ -204,9 +218,6 @@ func TestVerify(t *testing.T) {
 				shouldRevoke := name == "session failure" || name == "account removed after session"
 				if (f.revoked == 1) != shouldRevoke || (f.session.ID != uuid.Nil) != shouldRevoke {
 					t.Fatal("incorrect session side effects")
-				}
-				if name == "no profile provider" && f.created != 0 {
-					t.Fatal("created an account without a profile")
 				}
 				return
 			}

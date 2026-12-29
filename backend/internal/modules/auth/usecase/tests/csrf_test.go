@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	"testing"
 	"time"
 
@@ -92,7 +93,9 @@ func TestCSRF(t *testing.T) {
 				a.readErr = failure
 			}
 			before := *s.session
-			u := usecase.New(nil, nil, nil, nil, nil, nil, usecase.RegisterConfig{}, usecase.Verification{Accounts: a, Sessions: s, Tokens: manager})
+			deps, cfg := testutil.AuthFixture(t)
+			deps.AccountStore, deps.Tokens, deps.Sessions = a, manager, s
+			u := mustAuth(t, deps, cfg)
 			if validate {
 				err = u.ValidateCSRF(t.Context(), id, sid, input)
 			} else {

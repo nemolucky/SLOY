@@ -15,7 +15,7 @@ func (r *UseCase) Login(ctx context.Context, input LoginInput) (*LoginOutput, er
 		return nil, err
 	}
 
-	account, err := r.accounts.GetByEmail(ctx, email)
+	account, err := r.deps.AccountLookup.GetByEmail(ctx, email)
 	if errors.Is(err, accounts.ErrAccountNotFound) {
 		return r.challengeResponse()
 	}

@@ -13,13 +13,9 @@ import (
 )
 
 func (r *UseCase) Logout(ctx context.Context, input LogoutInput) error {
-	v := r.verification
-	if v.Tokens == nil || v.Sessions == nil {
-		return ErrVerificationUnavailable
-	}
 
 	now := time.Now().UTC()
-	claims, err := v.Tokens.ValidateRefreshToken(input.RefreshToken, now)
+	claims, err := r.deps.Tokens.ValidateRefreshToken(input.RefreshToken, now)
 	if err != nil {
 		return err
 	}
@@ -33,7 +29,7 @@ func (r *UseCase) Logout(ctx context.Context, input LogoutInput) error {
 		return domain.ErrTokenExpired
 	}
 
-	session, err := v.Sessions.GetByID(ctx, claims.SessionID)
+	session, err := r.deps.Sessions.GetByID(ctx, claims.SessionID)
 	if errors.Is(err, domain.ErrSessionNotFound) {
 		return nil
 	}
@@ -51,7 +47,7 @@ func (r *UseCase) Logout(ctx context.Context, input LogoutInput) error {
 		return domain.ErrInvalidCSRFToken
 	}
 
-	err = v.Sessions.RevokeAuthenticated(ctx, claims.SessionID, claims.AccountID,
+	err = r.deps.Sessions.RevokeAuthenticated(ctx, claims.SessionID, claims.AccountID,
 		token.HashRefreshToken(input.RefreshToken), input.CSRFToken)
 	if err != nil {
 		return fmt.Errorf("logout: revoke session: %w", err)

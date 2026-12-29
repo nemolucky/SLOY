@@ -20,12 +20,8 @@ func (r *UseCase) authenticateAccess(ctx context.Context, accessToken domain.Sec
 	if accessToken == "" {
 		return nil, nil, domain.ErrInvalidToken
 	}
-	v := r.verification
-	if v.Tokens == nil || v.Sessions == nil || v.Accounts == nil {
-		return nil, nil, ErrVerificationUnavailable
-	}
 	now := time.Now()
-	claims, err := v.Tokens.ValidateAccessToken(accessToken, now)
+	claims, err := r.deps.Tokens.ValidateAccessToken(accessToken, now)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -62,10 +58,7 @@ func (r *UseCase) authenticatedSession(ctx context.Context, claims *domain.Token
 }
 
 func (r *UseCase) accountForSession(ctx context.Context, session *domain.Session) (*accounts.Account, error) {
-	if r.verification.Accounts == nil {
-		return nil, ErrVerificationUnavailable
-	}
-	account, err := r.verification.Accounts.GetByID(ctx, session.AccountID)
+	account, err := r.deps.AccountStore.GetByID(ctx, session.AccountID)
 	if errors.Is(err, accounts.ErrAccountNotFound) {
 		return nil, ErrAccountUnavailable
 	}
@@ -88,10 +81,7 @@ func (r *UseCase) accountForSession(ctx context.Context, session *domain.Session
 }
 
 func (r *UseCase) sessionForAccount(ctx context.Context, accountID, sessionID uuid.UUID) (*domain.Session, error) {
-	if r.verification.Sessions == nil {
-		return nil, ErrVerificationUnavailable
-	}
-	session, err := r.verification.Sessions.GetByID(ctx, sessionID)
+	session, err := r.deps.Sessions.GetByID(ctx, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("auth: read session: %w", err)
 	}

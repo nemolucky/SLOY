@@ -2,6 +2,7 @@ package usecase_test
 
 import (
 	"errors"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	"net/netip"
 	"reflect"
 	"testing"
@@ -69,10 +70,12 @@ func TestRequestDelete(t *testing.T) {
 				d.sendErr = failure
 			}
 			before := *s.session
-			u := usecase.New(nil, d, d, d, func(int) (string, error) { return "012345", nil },
-				func(uuid.UUID, string) domain.Secret { return "fixture" },
-				usecase.RegisterConfig{OTPTTL: 5 * time.Minute, Limits: usecase.OTPRateLimits{Cooldown: time.Minute, EmailPerHour: 5}},
-				usecase.Verification{Accounts: a, Sessions: s})
+			deps, cfg := testutil.AuthFixture(t)
+			deps.Limiter, deps.Challenges, deps.Mailer = d, d, d
+			deps.GenerateOTP = func(int) (string, error) { return "012345", nil }
+			deps.HashOTP = func(uuid.UUID, string) domain.Secret { return "fixture" }
+			deps.AccountStore, deps.Sessions = a, s
+			u := mustAuth(t, deps, cfg)
 			got, err := u.RequestDelete(t.Context(), usecase.RequestDeleteInput{AccountID: id, SessionID: sid, IP: netip.MustParseAddr("192.0.2.1")})
 			if !errors.Is(err, tc.want) || !reflect.DeepEqual(d.calls, tc.calls) || *s.session != before || s.revoked != 0 || s.rotations != 0 {
 				t.Fatalf("unexpected result: %v, calls %v", err, d.calls)

@@ -13,12 +13,8 @@ import (
 )
 
 func (r *UseCase) Refresh(ctx context.Context, input RefreshInput) (*domain.TokenPair, error) {
-	v := r.verification
-	if v.Tokens == nil || v.Sessions == nil || v.Accounts == nil {
-		return nil, ErrVerificationUnavailable
-	}
 	now := time.Now().UTC()
-	claims, err := v.Tokens.ValidateRefreshToken(input.RefreshToken, now)
+	claims, err := r.deps.Tokens.ValidateRefreshToken(input.RefreshToken, now)
 	if err != nil {
 		return nil, err
 	}
@@ -54,14 +50,14 @@ func (r *UseCase) Refresh(ctx context.Context, input RefreshInput) (*domain.Toke
 	}
 	issuedAt := time.Now().UTC().Truncate(time.Second)
 	role := account.Role
-	pair, err := v.Tokens.IssueTokenPair(account.ID, session.ID, role, issuedAt)
+	pair, err := r.deps.Tokens.IssueTokenPair(account.ID, session.ID, role, issuedAt)
 	if err != nil {
 		return nil, fmt.Errorf("refresh: issue JWT: %w", err)
 	}
 	if pair == nil {
 		return nil, domain.ErrInvalidToken
 	}
-	next, err := v.Tokens.ValidateRefreshToken(pair.RefreshToken, issuedAt)
+	next, err := r.deps.Tokens.ValidateRefreshToken(pair.RefreshToken, issuedAt)
 	if err != nil {
 		return nil, fmt.Errorf("refresh: validate issued JWT: %w", err)
 	}
@@ -69,7 +65,7 @@ func (r *UseCase) Refresh(ctx context.Context, input RefreshInput) (*domain.Toke
 		next.TokenID == nil || *next.TokenID == uuid.Nil || *next.TokenID == *claims.TokenID || !next.ExpiresAt.After(issuedAt) {
 		return nil, domain.ErrInvalidToken
 	}
-	if err := v.Sessions.Rotate(ctx, SessionRotation{
+	if err := r.deps.Sessions.Rotate(ctx, SessionRotation{
 		SessionID: session.ID, AccountID: account.ID, AuthVersion: session.AuthVersion, CurrentHash: token.HashRefreshToken(input.RefreshToken),
 		NewHash: token.HashRefreshToken(pair.RefreshToken), CSRFToken: input.CSRFToken,
 		RefreshedAt: issuedAt, ExpiresAt: next.ExpiresAt,

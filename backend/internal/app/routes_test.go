@@ -9,6 +9,7 @@ import (
 	usersdomain "github.com/nemolucky/SLOY/backend/internal/modules/users/domain"
 	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
 	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -284,7 +285,7 @@ func (s *sessionFixture) RevokeAuthenticated(_ context.Context, id, owner uuid.U
 }
 
 type accountFixture struct {
-	auth.VerificationAccounts
+	auth.AccountStore
 	account *accounts.Account
 }
 
@@ -314,7 +315,12 @@ func TestSessionRoutesWorkWithExpiredAccess(t *testing.T) {
 	}
 	sessions := &sessionFixture{session: &domain.Session{ID: claims.SessionID, AccountID: account.ID, AuthVersion: 1,
 		RefreshTokenHash: token.HashRefreshToken(pair.RefreshToken), CSRFToken: "fixture-csrf", ExpiresAt: claims.ExpiresAt}}
-	u := auth.New(nil, nil, nil, nil, nil, nil, auth.RegisterConfig{}, auth.Verification{Accounts: accountFixture{account: account}, Tokens: jwt, Sessions: sessions})
+	deps, cfg := testutil.AuthFixture(t)
+	deps.AccountStore, deps.Tokens, deps.Sessions = accountFixture{account: account}, jwt, sessions
+	u, err := auth.New(deps, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	router := testRouter(t, u, &routeFixture{}, nil)
 	request := func(method, path, refresh, csrf string) *httptest.ResponseRecorder {
 		t.Helper()

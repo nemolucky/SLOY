@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	"testing"
 	"time"
 
@@ -109,7 +110,9 @@ func TestLogout(t *testing.T) {
 				revokes = 1
 			}
 			// No Accounts or transaction dependency. An accidental call would fail this test.
-			r := usecase.New(nil, nil, nil, nil, nil, nil, usecase.RegisterConfig{}, usecase.Verification{Tokens: manager, Sessions: s})
+			deps, cfg := testutil.AuthFixture(t)
+			deps.Tokens, deps.Sessions = manager, s
+			r := mustAuth(t, deps, cfg)
 			if err := r.Logout(t.Context(), input); !errors.Is(err, want) || s.reads != reads || s.revokes != revokes {
 				t.Fatalf("got %v, reads=%d, revokes=%d; want %v", err, s.reads, s.revokes, want)
 			}

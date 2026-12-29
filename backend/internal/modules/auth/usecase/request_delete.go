@@ -40,10 +40,7 @@ func (r *UseCase) RequestDelete(ctx context.Context, input RequestDeleteInput) (
 }
 
 func (r *UseCase) accountForDeletion(ctx context.Context, id uuid.UUID) (*accounts.Account, error) {
-	if r.verification.Accounts == nil {
-		return nil, ErrVerificationUnavailable
-	}
-	account, err := r.verification.Accounts.GetByID(ctx, id)
+	account, err := r.deps.AccountStore.GetByID(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("auth: read account: %w", err)
 	}

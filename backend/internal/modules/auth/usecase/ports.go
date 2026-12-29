@@ -21,7 +21,6 @@ type OTPMailer interface {
 
 type OTPRepository interface {
 	Create(context.Context, domain.OTPChallenge, time.Duration) error
-	GetByID(context.Context, uuid.UUID) (*domain.OTPChallenge, error)
 	VerifyAndConsume(context.Context, uuid.UUID, domain.Secret, int, *OTPDeletionBinding, netip.Addr) (*domain.OTPChallenge, error)
 	Delete(context.Context, uuid.UUID) error
 }
@@ -40,7 +39,7 @@ type SessionsRepository interface {
 	RevokeAll(ctx context.Context, accountID uuid.UUID, throughVersion int64) error
 }
 
-type VerificationAccounts interface {
+type AccountStore interface {
 	EmailExists(context.Context, string) (bool, error)
 	GetByID(context.Context, uuid.UUID) (*accounts.Account, error)
 	Create(context.Context, string) (*accounts.Account, error)
