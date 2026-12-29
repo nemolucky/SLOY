@@ -25,6 +25,10 @@ func TestImagesConfig(t *testing.T) {
 		{"IMAGES_MAX_PIXELS", "0"},
 		{"IMAGES_JPEG_QUALITY", "101"},
 		{"IMAGES_MAX_CONCURRENT_PROCESSING", "0"},
+		{"IMAGES_CLEANUP_INTERVAL", "0s"},
+		{"IMAGES_PENDING_TTL", "-1h"},
+		{"IMAGES_DELETED_RETENTION", "0s"},
+		{"IMAGES_CLEANUP_BATCH_SIZE", "0"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			cfg, err := parseAuthTestConfig(map[string]string{tc.key: tc.value})

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	imagesrepo "github.com/nemolucky/SLOY/backend/internal/modules/images/repository"
 	images "github.com/nemolucky/SLOY/backend/internal/modules/images/usecase"
 	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
 	"log/slog"
@@ -30,6 +31,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/minio/minio-go/v7"
 	"github.com/nemolucky/SLOY/backend/internal/config"
 	accountsrepo "github.com/nemolucky/SLOY/backend/internal/modules/accounts/repository"
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
@@ -96,14 +98,17 @@ type e2eResponse struct {
 }
 
 type e2eAPI struct {
-	images *images.UseCase
-	ctx    context.Context
-	server *httptest.Server
-	pool   *pgxpool.Pool
-	redis  *redis.Client
-	jwt    *token.Manager
-	mail   *mailCapture
-	otpKey []byte
+	objectClient *minio.Client
+	objectBucket string
+	imageRepo    *imagesrepo.Postgres
+	images       *images.UseCase
+	ctx          context.Context
+	server       *httptest.Server
+	pool         *pgxpool.Pool
+	redis        *redis.Client
+	jwt          *token.Manager
+	mail         *mailCapture
+	otpKey       []byte
 }
 
 func mustE2E(t *testing.T, err error) {
@@ -330,7 +335,7 @@ func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
 		}
 	}
 
-	e := &e2eAPI{ctx: ctx, pool: pool, redis: client, mail: &mailCapture{}, otpKey: bytes.Repeat([]byte{3}, 32)}
+	e := &e2eAPI{objectClient: deps.Minio, objectBucket: s3.Bucket, ctx: ctx, pool: pool, redis: client, mail: &mailCapture{}, otpKey: bytes.Repeat([]byte{3}, 32)}
 	secret := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
 	cfg := config.Config{Environment: config.EnvironmentTest, Mail: config.MailConfig{Provider: "log"},
 		Accounts: config.AccountsConfig{DeletionGracePeriod: 168 * time.Hour},
@@ -343,7 +348,7 @@ func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
 			JWTIssuer: "e2e", JWTAudience: "e2e-api", CookieSameSite: "lax", AllowedOrigins: []string{allowedOrigin}}}
 	cfg.S3 = s3
 	cfg.Images = config.ImagesConfig{MaxSizeBytes: 4096, MaxOutputSizeBytes: 4096, MaxWidth: 16, MaxHeight: 16, MaxPixels: 256, JPEGQuality: 85, MaxConcurrentProcessing: 2}
-	e.images, err = newImages(cfg, deps)
+	e.images, e.imageRepo, err = newImages(cfg, deps)
 	mustE2E(t, err)
 	cfg.Auth.CookieSecure = true
 	provider, err := newMailProvider(&cfg, slog.New(slog.NewJSONHandler(e.mail, nil)))

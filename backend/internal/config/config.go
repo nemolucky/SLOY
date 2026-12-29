@@ -32,6 +32,7 @@ type Config struct {
 	Redis          RedisConfig
 	S3             S3Config
 	Images         ImagesConfig
+	ImagesCleanup  ImagesCleanupConfig
 	StartupTimeout time.Duration `env:"STARTUP_TIMEOUT" envDefault:"6s"`
 }
 
@@ -77,7 +78,10 @@ func (c Config) validate() error {
 	if err := c.Mail.validate(c.Environment); err != nil {
 		return err
 	}
-	return c.Images.Validate()
+	if err := c.Images.Validate(); err != nil {
+		return err
+	}
+	return c.ImagesCleanup.validate()
 }
 
 func parseEnv(dst any) error {

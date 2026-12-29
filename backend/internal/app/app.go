@@ -49,10 +49,11 @@ func Run(ctx context.Context) error {
 		}
 	}()
 
-	// Images is assembled once per app. Catalog and Chat will consume it when wired.
-	if _, err := newImages(*cfg, deps); err != nil {
+	images, imageRepo, err := newImages(*cfg, deps)
+	if err != nil {
 		return err
 	}
+	defer startImagesCleanup(ctx, *cfg, images, imageRepo, log)()
 
 	accountService := accounts.New(accountsrepo.NewPostgres(deps.Postgres))
 	profiles := users.New(usersrepo.NewPostgres(deps.Postgres))

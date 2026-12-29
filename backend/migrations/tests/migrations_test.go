@@ -106,6 +106,41 @@ func TestMigrations(t *testing.T) {
 	run(goose.Up(db, ".."))
 	run(goose.Up(db, ".."))
 	t.Run("integrity", func(t *testing.T) { checkIntegrity(t, db) })
+	t.Run("image cleanup migration backfills legacy deletions", func(t *testing.T) {
+		run := func(err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		const legacyID = "00000000-0000-0000-0000-000000000099"
+		const previous = 20261225130100
+		run(goose.DownTo(db, "..", previous))
+		_, err := db.Exec(`WITH uploader AS (
+    INSERT INTO auth.accounts(email) VALUES ('legacy-image@example.test') RETURNING id
+   )
+   INSERT INTO media.images(id,uploaded_by,object_key,visibility,status)
+   SELECT $1,id,'legacy-deleted','private','deleted' FROM uploader`, legacyID)
+		run(err)
+		run(goose.Up(db, ".."))
+		var backfilled bool
+		run(db.QueryRow(`SELECT deleted_at=updated_at AND object_deleted_at IS NULL AND NOT upload_completed
+    FROM media.images WHERE id=$1`, legacyID).Scan(&backfilled))
+		if !backfilled {
+			t.Fatal("legacy deletion was not conservatively backfilled")
+		}
+		for _, query := range []string{
+			"UPDATE media.images SET deleted_at=NULL WHERE id=$1",
+			"UPDATE media.images SET object_deleted_at=deleted_at WHERE id=$1",
+			"UPDATE media.images SET upload_completed=true, object_deleted_at=deleted_at-interval '1 second' WHERE id=$1",
+			"UPDATE media.images SET status='pending' WHERE id=$1",
+		} {
+			if _, err := db.Exec(query, legacyID); err == nil {
+				t.Fatalf("cleanup invariant accepted %s", query)
+			}
+		}
+	})
+
 	files, err := filepath.Glob("../*_sloy_*.sql")
 	run(err)
 	for range files {

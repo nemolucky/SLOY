@@ -158,6 +158,6 @@ func (r *Postgres) listImages(ctx context.Context, operation, query string, limi
 
 func scanImage(row pgx.Row) (domain.Image, error) {
 	var image domain.Image
-	err := row.Scan(&image.ID, &image.UploadedBy, &image.ObjectKey, &image.ContentType, &image.SizeBytes, &image.Visibility, &image.Status, &image.CreatedAt, &image.UpdatedAt)
+	err := row.Scan(&image.ID, &image.UploadedBy, &image.ObjectKey, &image.ContentType, &image.SizeBytes, &image.Visibility, &image.Status, &image.CreatedAt, &image.UpdatedAt, &image.DeletedAt, &image.ObjectDeletedAt, &image.UploadCompleted)
 	return image, err
 }

@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"math"
+	"time"
 )
 
 type ImagesConfig struct {
@@ -31,6 +32,28 @@ func (c ImagesConfig) Validate() error {
 		return fmt.Errorf("IMAGES_JPEG_QUALITY must be between 1 and 100")
 	case c.MaxConcurrentProcessing <= 0:
 		return fmt.Errorf("IMAGES_MAX_CONCURRENT_PROCESSING must be positive")
+	}
+	return nil
+}
+
+type ImagesCleanupConfig struct {
+	Enabled          bool          `env:"IMAGES_CLEANUP_ENABLED" envDefault:"true"`
+	Interval         time.Duration `env:"IMAGES_CLEANUP_INTERVAL" envDefault:"15m"`
+	PendingTTL       time.Duration `env:"IMAGES_PENDING_TTL" envDefault:"1h"`
+	DeletedRetention time.Duration `env:"IMAGES_DELETED_RETENTION" envDefault:"720h"`
+	BatchSize        int           `env:"IMAGES_CLEANUP_BATCH_SIZE" envDefault:"100"`
+}
+
+func (c ImagesCleanupConfig) validate() error {
+	switch {
+	case c.Interval <= 0:
+		return fmt.Errorf("IMAGES_CLEANUP_INTERVAL must be positive")
+	case c.PendingTTL <= 0:
+		return fmt.Errorf("IMAGES_PENDING_TTL must be positive")
+	case c.DeletedRetention <= 0:
+		return fmt.Errorf("IMAGES_DELETED_RETENTION must be positive")
+	case c.BatchSize <= 0:
+		return fmt.Errorf("IMAGES_CLEANUP_BATCH_SIZE must be positive")
 	}
 	return nil
 }

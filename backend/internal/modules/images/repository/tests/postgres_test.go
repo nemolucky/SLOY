@@ -84,6 +84,10 @@ func TestImagesPostgres(t *testing.T) {
 
 	t.Run("incoming references restrict physical deletion", func(t *testing.T) {
 		productImage, attachment := create(t), create(t)
+		for _, image := range []*domain.Image{productImage, attachment} {
+			_, err := repo.MarkReady(ctx, image.ID, "image/png", 1)
+			must(t, err)
+		}
 		_, err := pool.Exec(ctx, `WITH product AS (
     INSERT INTO catalog.products(title,description,price,unit) VALUES ('Item','Description',1,'piece') RETURNING id
    ) INSERT INTO catalog.product_images(product_id,image_id) SELECT id,$1 FROM product`, productImage.ID)
@@ -107,6 +111,25 @@ func TestImagesPostgres(t *testing.T) {
 		} {
 			_, err = pool.Exec(ctx, "DELETE FROM media.images WHERE id=$1", fixture.image.ID)
 			wantSQL(t, err, "23001", fixture.constraint)
+			_, err = repo.MarkDeleted(ctx, fixture.image.ID)
+			must(t, err)
+			key, err := repo.CheckObjectCleanup(ctx, fixture.image.ID)
+			must(t, err)
+			if key != "" {
+				t.Fatal("referenced image was authorized for cleanup")
+			}
+			changed, err := repo.ConfirmObjectDeleted(ctx, fixture.image.ID)
+			must(t, err)
+			if changed {
+				t.Fatal("reference was ignored during confirmation")
+			}
+			_, err = pool.Exec(ctx, "UPDATE media.images SET object_deleted_at=deleted_at WHERE id=$1", fixture.image.ID)
+			must(t, err)
+			changed, err = repo.PurgeMetadata(ctx, fixture.image.ID, time.Now().Add(time.Hour))
+			must(t, err)
+			if changed {
+				t.Fatal("referenced metadata was purged")
+			}
 		}
 	})
 
@@ -134,6 +157,10 @@ func TestImagesPostgres(t *testing.T) {
 			want := *original
 			want.Status = domain.StatusDeleted
 			want.UpdatedAt = deleted.UpdatedAt
+			want.DeletedAt = deleted.DeletedAt
+			if deleted.DeletedAt == nil || !deleted.DeletedAt.Equal(deleted.UpdatedAt) {
+				t.Fatal("missing deletion timestamp")
+			}
 			if !deleted.UpdatedAt.After(original.UpdatedAt) || !reflect.DeepEqual(deleted, &want) {
 				t.Fatalf("unexpected deleted image: %+v", deleted)
 			}

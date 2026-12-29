@@ -40,19 +40,27 @@ var (
 )
 
 type Image struct {
-	ID          uuid.UUID
-	UploadedBy  uuid.UUID
-	ObjectKey   string
-	ContentType *string
-	SizeBytes   *int64
-	Visibility  Visibility
-	Status      Status
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID              uuid.UUID
+	UploadedBy      uuid.UUID
+	ObjectKey       string
+	ContentType     *string
+	SizeBytes       *int64
+	Visibility      Visibility
+	Status          Status
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	DeletedAt       *time.Time
+	ObjectDeletedAt *time.Time
+	UploadCompleted bool
 }
 
 func (i Image) Validate() error {
 	if i.ID == uuid.Nil || i.UploadedBy == uuid.Nil || !i.Status.IsValid() || !i.Visibility.IsValid() || !validText(i.ObjectKey) {
+		return ErrInvalidImage
+	}
+	if (i.Status == StatusDeleted) != (i.DeletedAt != nil) ||
+		(i.UploadCompleted && i.Status == StatusPending) ||
+		(i.ObjectDeletedAt != nil && (i.DeletedAt == nil || !i.UploadCompleted || i.ObjectDeletedAt.Before(*i.DeletedAt))) {
 		return ErrInvalidImage
 	}
 	if i.ContentType != nil && !validText(*i.ContentType) {
@@ -88,6 +96,7 @@ func (i *Image) MarkReady(contentType string, sizeBytes int64, at time.Time) err
 	}
 	next := *i
 	next.Status = StatusReady
+	next.UploadCompleted = true
 	next.ContentType = &contentType
 	next.SizeBytes = &sizeBytes
 	next.UpdatedAt = at
@@ -107,6 +116,7 @@ func (i *Image) Delete(at time.Time) error {
 			return err
 		}
 		i.Status = StatusDeleted
+		i.DeletedAt = &at
 		i.UpdatedAt = at
 		return nil
 	default:

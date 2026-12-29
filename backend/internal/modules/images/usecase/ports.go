@@ -11,6 +11,8 @@ import (
 )
 
 type ImageRepository interface {
+	CheckObjectCleanup(context.Context, uuid.UUID) (string, error)
+	ConfirmObjectDeleted(context.Context, uuid.UUID) (bool, error)
 	CreatePending(ctx context.Context, id, uploadedBy uuid.UUID, objectKey string, visibility domain.Visibility) (*domain.Image, error)
 	GetByID(context.Context, uuid.UUID) (*domain.Image, error)
 	MarkReady(context.Context, uuid.UUID, string, int64) (*domain.Image, error)

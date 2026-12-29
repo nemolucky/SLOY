@@ -1,22 +1,37 @@
 package app
 
 import (
+	"context"
 	"github.com/nemolucky/SLOY/backend/internal/config"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/processing"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/repository"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/storage"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/modules/images/worker"
 	"github.com/nemolucky/SLOY/backend/internal/shared"
+	"log/slog"
 )
 
-func newImages(cfg config.Config, deps *shared.Shared) (*usecase.UseCase, error) {
+func newImages(cfg config.Config, deps *shared.Shared) (*usecase.UseCase, *repository.Postgres, error) {
 	processor, err := processing.New(cfg.Images)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	objects, err := storage.NewS3(deps.Minio, cfg.S3.Bucket, cfg.S3.OperationTimeout)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return usecase.New(repository.NewPostgres(deps.Postgres), objects, processor), nil
+	repo := repository.NewPostgres(deps.Postgres)
+	return usecase.New(repo, objects, processor), repo, nil
+}
+
+func startImagesCleanup(ctx context.Context, cfg config.Config, images *usecase.UseCase, repo *repository.Postgres, log *slog.Logger) func() {
+	if !cfg.ImagesCleanup.Enabled {
+		return func() {}
+	}
+	job := worker.NewCleanup(repo, images, log, cfg.ImagesCleanup, cfg.S3.OperationTimeout)
+	workerCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); job.Run(workerCtx) }()
+	return func() { cancel(); <-done }
 }

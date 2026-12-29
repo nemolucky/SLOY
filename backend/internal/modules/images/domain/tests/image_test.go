@@ -32,7 +32,7 @@ func TestImageValidate(t *testing.T) {
 			i.ContentType = &png
 			i.SizeBytes = &positive
 		}, nil},
-		{"deleted with nullable metadata", func(i *domain.Image) { i.Status = domain.StatusDeleted }, nil},
+		{"deleted with nullable metadata", func(i *domain.Image) { i.Status = domain.StatusDeleted; i.DeletedAt = &i.UpdatedAt }, nil},
 		{"zero ID", func(i *domain.Image) { i.ID = uuid.Nil }, domain.ErrInvalidImage},
 		{"zero uploader", func(i *domain.Image) { i.UploadedBy = uuid.Nil }, domain.ErrInvalidImage},
 		{"empty key", func(i *domain.Image) { i.ObjectKey = "" }, domain.ErrInvalidImage},
@@ -78,6 +78,10 @@ func TestImageLifecycle(t *testing.T) {
 			}
 			want := original
 			want.Status = domain.StatusDeleted
+			want.DeletedAt = img.DeletedAt
+			if img.DeletedAt == nil || !img.DeletedAt.Equal(deletedAt) {
+				t.Fatal("missing deleted timestamp")
+			}
 			want.UpdatedAt = deletedAt
 			if img != want {
 				t.Fatalf("unexpected deleted state: %+v", img)

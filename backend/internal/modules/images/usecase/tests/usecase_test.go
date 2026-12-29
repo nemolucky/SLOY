@@ -17,6 +17,7 @@ import (
 )
 
 type fixture struct {
+	usecase.ImageRepository
 	t                                                                              *testing.T
 	calls                                                                          []string
 	image                                                                          domain.Image
