@@ -23,9 +23,9 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/usecase"
 )
 
-type opener func(context.Context, uuid.UUID) (*domain.Image, io.ReadCloser, error)
+type opener func(context.Context, uuid.UUID) (usecase.PublicImage, error)
 
-func (f opener) OpenPublic(ctx context.Context, id uuid.UUID) (*domain.Image, io.ReadCloser, error) {
+func (f opener) OpenPublic(ctx context.Context, id uuid.UUID) (usecase.PublicImage, error) {
 	return f(ctx, id)
 }
 
@@ -56,11 +56,11 @@ func TestImageResponse(t *testing.T) {
 		t.Run(mime, func(t *testing.T) {
 			size := int64(4)
 			body := &stream{Reader: strings.NewReader("dataEXTRA")}
-			r := router(opener(func(_ context.Context, got uuid.UUID) (*domain.Image, io.ReadCloser, error) {
+			r := router(opener(func(_ context.Context, got uuid.UUID) (usecase.PublicImage, error) {
 				if got != id {
 					t.Fatal("incorrect ID")
 				}
-				return &domain.Image{ID: id, ObjectKey: "private-object-key", ContentType: &mime, SizeBytes: &size}, body, nil
+				return usecase.PublicImage{ContentType: mime, SizeBytes: size, Body: body}, nil
 			}), io.Discard)
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/images/"+id.String(), nil)
 			req.Header.Set("Content-Type", "text/html")
@@ -73,9 +73,6 @@ func TestImageResponse(t *testing.T) {
 				if w.Header().Get(name) != want {
 					t.Fatalf("%s = %q", name, w.Header().Get(name))
 				}
-			}
-			if strings.Contains(fmt.Sprint(w.Header()), "private-object-key") {
-				t.Fatal("storage metadata leaked")
 			}
 		})
 	}
@@ -138,11 +135,11 @@ func TestImageErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := &stream{Reader: strings.NewReader("unpublished image")}
-			r := router(opener(func(context.Context, uuid.UUID) (*domain.Image, io.ReadCloser, error) {
+			r := router(opener(func(context.Context, uuid.UUID) (usecase.PublicImage, error) {
 				if tc.status == 400 {
 					t.Fatal("invalid UUID reached use case")
 				}
-				return &domain.Image{}, body, tc.err
+				return usecase.PublicImage{Body: body}, tc.err
 			}), io.Discard)
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/images/"+tc.path, nil))
@@ -168,8 +165,8 @@ func TestImageAbortsBrokenStream(t *testing.T) {
 		t.Run(fmt.Sprintf("%T", tail), func(t *testing.T) {
 			var logs bytes.Buffer
 			body := &stream{Reader: io.MultiReader(strings.NewReader("data"), tail)}
-			r := router(opener(func(context.Context, uuid.UUID) (*domain.Image, io.ReadCloser, error) {
-				return &domain.Image{ContentType: &mime, SizeBytes: &size}, body, nil
+			r := router(opener(func(context.Context, uuid.UUID) (usecase.PublicImage, error) {
+				return usecase.PublicImage{ContentType: mime, SizeBytes: size, Body: body}, nil
 			}), &logs)
 			w := httptest.NewRecorder()
 			aborted := func() (value any) {
@@ -199,8 +196,8 @@ func (r blockingRead) Read([]byte) (int, error) {
 func TestRequestCancellationClosesStream(t *testing.T) {
 	started, closed := make(chan struct{}), make(chan struct{})
 	mime, size := "image/png", int64(4)
-	server := httptest.NewServer(router(opener(func(ctx context.Context, _ uuid.UUID) (*domain.Image, io.ReadCloser, error) {
-		return &domain.Image{ContentType: &mime, SizeBytes: &size}, &stream{Reader: blockingRead{ctx, started}, notify: closed}, nil
+	server := httptest.NewServer(router(opener(func(ctx context.Context, _ uuid.UUID) (usecase.PublicImage, error) {
+		return usecase.PublicImage{ContentType: mime, SizeBytes: size, Body: &stream{Reader: blockingRead{ctx, started}, notify: closed}}, nil
 	}), io.Discard))
 	defer server.Close()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -236,8 +233,8 @@ func TestRequestCancellationClosesStream(t *testing.T) {
 func TestHTTPClientSeesUnexpectedEOF(t *testing.T) {
 	const available = 64 * 1024
 	mime, size := "image/png", int64(available+1)
-	server := httptest.NewServer(router(opener(func(context.Context, uuid.UUID) (*domain.Image, io.ReadCloser, error) {
-		return &domain.Image{ContentType: &mime, SizeBytes: &size}, io.NopCloser(strings.NewReader(strings.Repeat("x", available))), nil
+	server := httptest.NewServer(router(opener(func(context.Context, uuid.UUID) (usecase.PublicImage, error) {
+		return usecase.PublicImage{ContentType: mime, SizeBytes: size, Body: io.NopCloser(strings.NewReader(strings.Repeat("x", available)))}, nil
 	}), io.Discard))
 	defer server.Close()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/images/"+uuid.NewString(), nil)

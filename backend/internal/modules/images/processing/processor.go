@@ -45,16 +45,8 @@ func New(limits config.ImagesConfig) (*Processor, error) {
 	}, nil
 }
 
-func (p *Processor) Process(ctx context.Context, input io.Reader) (Result, error) {
-	var result Result
-	err := p.ProcessAndUse(ctx, input, func(processed Result) error {
-		result = processed
-		return nil
-	})
-	return result, err
-}
-
-// ProcessAndUse holds the processing slot until use releases the output buffer.
+// ProcessAndUse holds the processing slot until use returns. The caller must
+// finish using the output buffer within the callback.
 func (p *Processor) ProcessAndUse(ctx context.Context, input io.Reader, use func(Result) error) error {
 	if err := ctx.Err(); err != nil {
 		return err

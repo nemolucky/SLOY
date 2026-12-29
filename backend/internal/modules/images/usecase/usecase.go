@@ -22,7 +22,7 @@ func New(images ImageRepository, objects ObjectStorage, processor ImageProcessor
 	return &UseCase{images: images, objects: objects, processor: processor}
 }
 
-func (u *UseCase) GetPublicMetadata(ctx context.Context, id uuid.UUID) (*domain.Image, error) {
+func (u *UseCase) getPublicMetadata(ctx context.Context, id uuid.UUID) (*domain.Image, error) {
 	if id == uuid.Nil {
 		return nil, domain.ErrInvalidImage
 	}
@@ -39,23 +39,31 @@ func (u *UseCase) GetPublicMetadata(ctx context.Context, id uuid.UUID) (*domain.
 	return image, nil
 }
 
-// OpenPublic returns a stream owned by the caller.
-func (u *UseCase) OpenPublic(ctx context.Context, id uuid.UUID) (*domain.Image, io.ReadCloser, error) {
-	image, err := u.GetPublicMetadata(ctx, id)
+// PublicImage contains the verified metadata needed to serve the stream.
+type PublicImage struct {
+	Body        io.ReadCloser
+	ContentType string
+	SizeBytes   int64
+}
+
+// OpenPublic transfers ownership of Body to the caller on success.
+// On error it closes any stream opened by storage.
+func (u *UseCase) OpenPublic(ctx context.Context, id uuid.UUID) (PublicImage, error) {
+	image, err := u.getPublicMetadata(ctx, id)
 	if err != nil {
-		return nil, nil, err
+		return PublicImage{}, err
 	}
 	stream, metadata, err := u.objects.Get(ctx, image.ObjectKey)
 	if err == nil {
 		if stream != nil && metadata.SizeBytes == *image.SizeBytes && metadata.ContentType == *image.ContentType {
-			return image, stream, nil
+			return PublicImage{Body: stream, ContentType: metadata.ContentType, SizeBytes: metadata.SizeBytes}, nil
 		}
 		err = ErrObjectMetadataMismatch
 	}
 	if stream != nil {
 		err = errors.Join(err, stream.Close())
 	}
-	return nil, nil, fmt.Errorf("open image: %w", err)
+	return PublicImage{}, fmt.Errorf("open image: %w", err)
 }
 
 // Delete is an internal logical deletion. Ready images require the shared Catalog/Chat locking protocol.

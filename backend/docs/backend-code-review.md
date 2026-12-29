@@ -37,7 +37,100 @@ type UseCase struct {
 
 Прогон включает выдачу и погашение OTP, откат регистрации при сбое Users, вход, refresh rotation и replay, logout, CSRF, удаление, восстановление, `auth_version` и отзыв сессий. SHA-256 OpenAPI: `d0ed515c443b2d63a22828e45152f14245ac6f849df1babf3c957f066e204498`.
 
-Матрица оценок и фрагменты «до» ниже относятся к исходному ревью. В следующих этапах остаются CR-02–CR-12.
+Матрица оценок и фрагменты «до» ниже относятся к исходному ревью. Оставшиеся замечания после 25.19.2.3 — CR-04–CR-06, CR-08–CR-10 и CR-12.
+
+## 25.19.2.3 · Images Refactoring
+
+Baseline — `feature/users-images` на `b56a5ee`. Рабочее дерево было чистым, staged и unstaged diff пусты. SHA-256 исходного OpenAPI — `d0ed515c443b2d63a22828e45152f14245ac6f849df1babf3c957f066e204498`. Baseline race на Go 1.26.12 — 826 passed, 0 failed, 14 skipped.
+
+### CR-02 — исправлен
+
+Раньше `batch` переиспользовал переменные запроса, курсоры и счётчики в трёх фазах. Теперь каждая фаза владеет своим запросом и таймаутами. Две фазы обхода возвращают собственный курсор и счётчики `processed/changed`. `batch` агрегирует прежние поля лога.
+
+```go
+stale := w.sampleStalePending(ctx, start.Add(-w.settings.PendingTTL))
+var objectCount, metadataCount cleanupCount
+if ctx.Err() == nil {
+    objects, objectCount = w.cleanupObjects(ctx, objects)
+}
+if ctx.Err() == nil {
+    metadata, metadataCount = w.purgeMetadata(ctx, start.Add(-w.settings.DeletedRetention), metadata)
+}
+```
+
+Порядок фаз, cutoff относительно начала batch, batch limits и таймаут на отдельную операцию сохранены. Курсор продвигается после ошибки элемента и сбрасывается на короткой странице, поэтому ошибка одной строки не блокирует остальную выборку. После отмены следующая фаза не начинает запрос. Stale pending остаётся выборкой для диагностики. Новый тест проверяет отмену между фазами и сохранение второго курсора. PostgreSQL и E2E проверяют keyset, одинаковые timestamps, retention, ссылки и конкурентную очистку. При постоянном росте backlog сохранена прежняя зависимость от пропускной способности worker. [Worker](../internal/modules/images/worker/cleanup.go) · [Тесты worker](../internal/modules/images/worker/cleanup_test.go) · [PostgreSQL](../internal/modules/images/repository/tests/postgres_test.go)
+
+### CR-03 — исправлен
+
+Раньше `compensate(..., false/true)` управлял перечитыванием состояния. Теперь место вызова явно различает `compensateFailedPut` и `reconcileFailedMarkReady`. В обоих случаях один detached context с таймаутом 5 секунд охватывает все действия. `deletePendingObject` использует переданный контекст.
+
+```go
+func (u *UseCase) compensateFailedPut(ctx context.Context, id uuid.UUID, key string, original error) error
+func (u *UseCase) reconcileFailedMarkReady(ctx context.Context, id uuid.UUID, key string, original error) error
+func (u *UseCase) deletePendingObject(cleanup context.Context, id uuid.UUID, key string, original error) error
+```
+
+После ошибки MarkReady сверка требует pending и совпадения ключа. В обоих путях S3 Delete возможен только после успешного условного перехода с `changed=true` и сверкой удалённой записи. Причины ошибок сохраняются через `errors.Join`. Worker и компенсация прошли отдельный race до изменения HTTP. Пайплайн E2E покрывает сбои Put и MarkReady, потерю ответа после коммита и конкурентный переход. Поздний Put остаётся возможен. Неопределённая загрузка по-прежнему не получает подтверждения очистки. [Upload](../internal/modules/images/usecase/upload.go) · [Unit](../internal/modules/images/usecase/tests/usecase_test.go) · [Pipeline E2E](../internal/app/images_pipeline_e2e_test.go)
+
+### CR-07 — исправлен
+
+Раньше `OpenPublic` возвращал доменную запись с ключом и nullable metadata отдельно от потока. Новый результат принадлежит usecase. Прежний helper чтения публичной записи стал приватным. HTTP получает только данные для бинарного ответа.
+
+```go
+type PublicImage struct {
+    Body        io.ReadCloser
+    ContentType string
+    SizeBytes   int64
+}
+
+func (u *UseCase) OpenPublic(ctx context.Context, id uuid.UUID) (PublicImage, error)
+```
+
+Сверка размера и MIME в PostgreSQL и S3 выполняется в usecase. При ошибке он закрывает открытый поток. При успехе `Close` становится обязанностью вызывающего. Handler проверяет поток и метаданные до записи заголовков, ограничивает копирование заявленным размером и сохраняет `http.ErrAbortHandler` при обрыве или коротком теле. Проверены одинаковый 404, missing S3 object, metadata mismatch, отмена и ошибки после заголовков. E2E проверяет отсутствие object key в публичном ответе на реальном маршруте. После начала ответа клиент всё ещё может получить статус 200 с неполным телом. [UseCase](../internal/modules/images/usecase/usecase.go) · [Handler](../internal/modules/images/transport/http/handler.go) · [HTTP tests](../internal/modules/images/transport/http/tests/handler_test.go) · [E2E](../internal/app/images_e2e_test.go) · [Внутренний контракт](users-images.md#контракты-images-usecase)
+
+### CR-11 — исправлен
+
+Раньше production API имел `Process`, который возвращал результат после освобождения слота, хотя его вызывали только тесты, fuzz и benchmark. Теперь работа с буфером входит в один callback-контракт. Тесты и fuzz сохранили прежние сценарии через локальный helper. Отдельный тест подтверждает передачу ошибки callback и повторное получение слота.
+
+```go
+func New(limits config.ImagesConfig) (*Processor, error)
+func (p *Processor) ProcessAndUse(ctx context.Context, input io.Reader, use func(Result) error) error
+```
+
+Слот по-прежнему охватывает весь Upload, включая компенсацию. Ограничения памяти, размеров, форматов и обработка прозрачности сохранены. Декодеры по-прежнему не гарантируют прерывание уже начатого декодирования по context cancellation. [Processor](../internal/modules/images/processing/processor.go) · [Unit и fuzz](../internal/modules/images/processing/processor_test.go) · [Конкурентный Upload](../internal/modules/images/usecase/tests/upload_slots_test.go)
+
+### Метрики Images
+
+Физические строки Go в `internal/modules/images`, включая комментарии и пустые строки. HTTP E2E в `internal/app` не входит в эти метрики. Число тестов показывает объявления `Test…`, без subtests, fuzz и benchmark.
+
+| Метрика | До | После |
+| --- | ---: | ---: |
+| Production Go LOC | 1343 | 1379 |
+| Test Go LOC | 1714 | 1768 |
+| Именованные production interfaces | 6 | 6 |
+| Тестовые функции | 24 | 26 |
+
+### Результаты проверок
+
+Все прогоны выполнены на Go 1.26.12. Счётчики включают верхнеуровневые тесты и subtests из вывода `go test -json`.
+
+| Прогон | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| Baseline race | 826 | 0 | 14 |
+| Отдельный race для CR-02/CR-03 до HTTP | 30 | 0 | 0 |
+| `go test -race -count=1 ./...` | 828 | 0 | 14 |
+| Images integration и выбранный app E2E под race | 101 | 0 | 0 |
+| Полный integration race с PostgreSQL, Redis и S3 (Silo) | 972 | 0 | 0 |
+| `make test-e2e` | 50 | 0 | 0 |
+
+14 пропусков в стандартных прогонах требуют интеграционных флагов. Отдельный `FuzzProcess` прошёл, 7 исходных seed и 47 856 исполнений. Прошли `gofmt`, `make fmt-check`, `git diff --check`, `make lint` (0 замечаний), `go vet ./...`, `go mod verify`, `make docs` и `make docker-check`. `cmp` подтвердил побайтовое совпадение OpenAPI с baseline. `govulncheck ./...` сообщил 0 достижимых уязвимостей. Сканер также сообщил о недостижимых совпадениях в импортируемых пакетах и зависимостях.
+
+### Отклонённые варианты
+
+- Общий движок пагинации скрыл бы разные фазы, условия и timestamp каждого курсора. Два явных цикла проще сравнить с их SQL.
+- Автоматическая очистка stale pending и расширение retention изменили бы поведение неопределённого Put. Reconciliation остаётся отдельной задачей.
+- Прослойка стриминга и буферизация ответа не нужны при `io.Copy` с существующим лимитом, проверкой длины и abort.
+- Второй semaphore и воркеры обработки не нужны. Существующий callback держит слот на всей операции Upload.
 
 ## Executive summary
 
@@ -92,7 +185,7 @@ if v.Accounts == nil || v.Tokens == nil || v.Sessions == nil || v.MaxAttempts <=
 
 **Выигрыш** Контракт сборки виден на одном экране, а основной сценарий Verify остаётся `consume → route by purpose → create session`. **Риск** Средний. Сохранить порядок потребления OTP, правила ошибок, account/auth version, TX регистрации и момент создания сессии. Не делать конструктор сервис-локатором.
 
-### CR-02 · P1 · В cleanup переплетены фазы, статистика и продолжение обхода
+### CR-02 · P1 · исправлен в 25.19.2.3 · В cleanup переплетены фазы, статистика и продолжение обхода
 
 [Cleanup.batch, 51–115](../internal/modules/images/worker/cleanup.go#L51)
 
@@ -125,7 +218,7 @@ metadata, metadataStats := w.purgeMetadata(ctx, metadata, cutoff)
 
 **Выигрыш** Фазу можно читать независимо, а `batch` показывает порядок операций. **Риск** Средний. Сохранить отмену между фазами, обработку короткой страницы, предел времени на операцию, метрики и запрет на подтверждение uncertain Put.
 
-### CR-03 · P2 · Компенсация Upload кодирует причину числом состояний вокруг bool
+### CR-03 · P2 · исправлен в 25.19.2.3 · Компенсация Upload кодирует причину числом состояний вокруг bool
 
 [Images Upload, 54–99](../internal/modules/images/usecase/upload.go#L54)
 
@@ -195,7 +288,7 @@ Decoder снова вызывает `IsJSON`, а usecase снова отклон
 
 **Выигрыш** Видны три границы: формат запроса, преобразование DTO, валидация UseCase. **Риск** Низкий для удаления дублирующего Empty, средний для общего decoder. Сохранить 400/415, лимит, strict поля и EOF. Не менять семантику Auth/Accounts вместе с локальным упрощением.
 
-### CR-07 · P2 · Публичный поток Images отдаёт HTTP слишком широкое представление
+### CR-07 · P2 · исправлен в 25.19.2.3 · Публичный поток Images отдаёт HTTP слишком широкое представление
 
 [Images usecase, 25–59](../internal/modules/images/usecase/usecase.go#L25) · [Images HTTP, 19–79](../internal/modules/images/transport/http/handler.go#L19)
 
@@ -266,7 +359,7 @@ func newAccountsHandler(reader accountshttp.UseCase, auth *authHTTP) *accountsht
 
 **Выигрыш** Меньше переходов между файлами и меньше риск, что тестируется запасной путь. **Риск** Низкий. Не потерять проверки ENV defaults и invalid values.
 
-### CR-11 · P3 · Два входа в processor обещают разные сроки владения буфером
+### CR-11 · P3 · исправлен в 25.19.2.3 · Два входа в processor обещают разные сроки владения буфером
 
 [Processor, 48–73](../internal/modules/images/processing/processor.go#L48)
 
@@ -363,7 +456,7 @@ VerifyAndConsume(context.Context, uuid.UUID, domain.Secret, int, *OTPDeletionBin
 | 24 | [Images ImageRepository](../internal/modules/images/usecase/ports.go#L13) | 6 | Upload, OpenPublic/GetPublicMetadata, Delete, CleanupObject | Images PG | `fixture`, `cleanupFixture`, `slotRepo`, `imagesRepo`, `uploadFaultRepo` | Хранение lifecycle и подтверждения cleanup. Сохранить пока consumer один; при отдельном cleanup UC выделить его два метода. |
 | 25 | [Images ObjectStorage](../internal/modules/images/usecase/ports.go#L22) | 3 | Upload, OpenPublic, CleanupObject и компенсация | `*storage.S3` | `fixture`, `cleanupFixture`, `slowUploadStorage`, `uploadFaultStorage`, `cancelableImageObject` | Изоляция S3 и проверка проблем потока. Сохранить. |
 | 26 | [Images ImageProcessor](../internal/modules/images/usecase/ports.go#L28) | 1 | Upload | `*processing.Processor` | `fixture` | Владение слотом через callback. Уже минимален. |
-| 27 | [Images HTTP UseCase](../internal/modules/images/transport/http/handler.go#L19) | 1 | Images Handler.get | Images UC | `opener` | Открытие публичного потока. Сохранить; CR-07 про форму результата. |
+| 27 | [Images HTTP UseCase](../internal/modules/images/transport/http/handler.go#L19) | 1 | Images Handler.get | Images UC | `opener` | Открытие публичного потока. Сохранён. Результат сужен до `PublicImage` по CR-07. |
 | 28 | [Images worker Candidates](../internal/modules/images/worker/cleanup.go#L14) | 4 | Cleanup.batch | Images PG | `testCleanup` | Два обхода и purge; можно отделить тип курсора от concrete repository при изменении API, методы все нужны. |
 | 29 | [Images worker ObjectCleanup](../internal/modules/images/worker/cleanup.go#L21) | 1 | Cleanup.batch | Images UC | `testCleanup` | Изолирует удаление объекта и подтверждение. Уже минимален. |
 | 30 | [Middleware Authenticator](../internal/transport/http/middleware/auth.go#L11) | 1 | Authenticate middleware | Auth UC | `authenticatorFunc`, `routeFixture` | Транспорт получает Principal без JWT/Redis деталей. Сохранить. |

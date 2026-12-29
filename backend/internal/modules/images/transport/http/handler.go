@@ -12,12 +12,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/storage"
+	"github.com/nemolucky/SLOY/backend/internal/modules/images/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpresponse"
 	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 )
 
 type UseCase interface {
-	OpenPublic(context.Context, uuid.UUID) (*domain.Image, io.ReadCloser, error)
+	OpenPublic(context.Context, uuid.UUID) (usecase.PublicImage, error)
 }
 
 type Handler struct {
@@ -41,16 +42,15 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	image, stream, err := h.images.OpenPublic(ctx, id)
-	if stream != nil {
-		defer func() { _ = stream.Close() }()
+	image, err := h.images.OpenPublic(ctx, id)
+	if image.Body != nil {
+		defer func() { _ = image.Body.Close() }()
 	}
 	if err != nil {
 		writeImageError(w, err)
 		return
 	}
-	if image == nil || stream == nil || image.ContentType == nil || image.SizeBytes == nil ||
-		domain.ValidateReadyMetadata(*image.ContentType, *image.SizeBytes) != nil {
+	if image.Body == nil || domain.ValidateReadyMetadata(image.ContentType, image.SizeBytes) != nil {
 		writeImageError(w, domain.ErrInvalidImage)
 		return
 	}
@@ -58,14 +58,14 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler)
 	}
 
-	size := *image.SizeBytes
+	size := image.SizeBytes
 	headers := w.Header()
-	headers.Set("Content-Type", *image.ContentType)
+	headers.Set("Content-Type", image.ContentType)
 	headers.Set("Content-Length", strconv.FormatInt(size, 10))
 	headers.Set("X-Content-Type-Options", "nosniff")
 	headers.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	written, err := io.Copy(w, io.LimitReader(stream, size))
+	written, err := io.Copy(w, io.LimitReader(image.Body, size))
 	if err != nil || written != size {
 		reason := "stream_error"
 		if ctx.Err() != nil {

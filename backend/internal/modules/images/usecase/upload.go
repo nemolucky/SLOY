@@ -56,27 +56,37 @@ func (u *UseCase) uploadProcessed(ctx context.Context, accountID uuid.UUID, visi
 		return nil, fmt.Errorf("create pending image: %w", err)
 	}
 	if err := u.objects.Put(ctx, key, bytes.NewReader(processed.Data), processed.SizeBytes, processed.ContentType); err != nil {
-		return nil, u.compensate(ctx, id, key, fmt.Errorf("put image object: %w", err), false)
+		return nil, u.compensateFailedPut(ctx, id, key, fmt.Errorf("put image object: %w", err))
 	}
 	image, err := u.images.MarkReady(ctx, id, processed.ContentType, processed.SizeBytes)
 	if err != nil {
-		return nil, u.compensate(ctx, id, key, fmt.Errorf("mark image ready: %w", err), true)
+		return nil, u.reconcileFailedMarkReady(ctx, id, key, fmt.Errorf("mark image ready: %w", err))
 	}
 	return image, nil
 }
 
-func (u *UseCase) compensate(ctx context.Context, id uuid.UUID, key string, original error, checkState bool) error {
+func (u *UseCase) compensateFailedPut(ctx context.Context, id uuid.UUID, key string, original error) error {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
-	if checkState {
-		image, err := u.images.GetByID(cleanup, id)
-		if err != nil {
-			return compensationFailed(cleanup, id, "reconcile status", original, err)
-		}
-		if image.Status != domain.StatusPending || image.ObjectKey != key {
-			return original
-		}
+	return u.deletePendingObject(cleanup, id, key, original)
+}
+
+func (u *UseCase) reconcileFailedMarkReady(ctx context.Context, id uuid.UUID, key string, original error) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+
+	// A failed response may follow a committed ready transition.
+	image, err := u.images.GetByID(cleanup, id)
+	if err != nil {
+		return compensationFailed(cleanup, id, "reconcile status", original, err)
 	}
+	if image.Status != domain.StatusPending || image.ObjectKey != key {
+		return original
+	}
+	return u.deletePendingObject(cleanup, id, key, original)
+}
+
+func (u *UseCase) deletePendingObject(cleanup context.Context, id uuid.UUID, key string, original error) error {
 	deleted, changed, err := u.images.MarkPendingDeleted(cleanup, id)
 	if err != nil {
 		return compensationFailed(cleanup, id, "mark deleted", original, err)

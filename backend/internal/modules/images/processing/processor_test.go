@@ -27,6 +27,15 @@ const (
 	animatedWebP      = "UklGRsQAAABXRUJQVlA4WAoAAAACAAAAAgAAAQAAQU5JTQYAAAAAAAAAAABBTk1GRgAAAAAAAAAAAAIAAAEAAGQAAAJWUDggLgAAADABAJ0BKgMAAgABQCYloAADcAD++U8///3sF//uwX/+7Bf7Mf/xQ81vYMqAAABBTk1GSgAAAAAAAAAAAAIAAAEAAGQAAABWUDggMgAAADQBAJ0BKgMAAgAAACYloAADcAD+8ut///mwP/bz/wR6Af//0uD//pcH//S4P/SkAAAA"
 )
 
+func processForTest(p *Processor, ctx context.Context, input io.Reader) (Result, error) {
+	var result Result
+	err := p.ProcessAndUse(ctx, input, func(processed Result) error {
+		result = processed
+		return nil
+	})
+	return result, err
+}
+
 func limitsForTest() config.ImagesConfig {
 	return config.ImagesConfig{
 		MaxSizeBytes: 4096, MaxOutputSizeBytes: 4096, MaxWidth: 16, MaxHeight: 16, MaxPixels: 256,
@@ -89,7 +98,7 @@ func TestProcessFormats(t *testing.T) {
 		{"extended WebP with alpha", fixtureWebP(t, extendedAlphaWebP), "image/png", 80 * 257},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := p.Process(t.Context(), bytes.NewReader(tc.data))
+			result, err := processForTest(p, t.Context(), bytes.NewReader(tc.data))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -148,7 +157,7 @@ func TestProcessRejectsInvalidFormats(t *testing.T) {
 		{"truncated WebP", webp[:len(webp)-2], ErrInvalidImage},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := p.Process(t.Context(), bytes.NewReader(tc.data))
+			_, err := processForTest(p, t.Context(), bytes.NewReader(tc.data))
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
@@ -161,7 +170,7 @@ func TestWebPRejectsMismatchedCanvas(t *testing.T) {
 	extended := append(bytes.Clone(input[:12]), []byte("VP8X\x0a\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00")...)
 	extended = append(extended, input[12:]...)
 	binary.LittleEndian.PutUint32(extended[4:8], uint32(len(extended)-8))
-	_, err := mustProcessor(t, limitsForTest()).Process(t.Context(), bytes.NewReader(extended))
+	_, err := processForTest(mustProcessor(t, limitsForTest()), t.Context(), bytes.NewReader(extended))
 	if !errors.Is(err, ErrInvalidImage) {
 		t.Fatalf("expected mismatched frame rejection, got %v", err)
 	}
@@ -170,7 +179,7 @@ func TestWebPRejectsMismatchedCanvas(t *testing.T) {
 func TestProcessLimits(t *testing.T) {
 	src := fixtureImage(t, 3, 2, 255, false)
 	normal := mustProcessor(t, limitsForTest())
-	encoded, err := normal.Process(t.Context(), bytes.NewReader(src))
+	encoded, err := processForTest(normal, t.Context(), bytes.NewReader(src))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +201,7 @@ func TestProcessLimits(t *testing.T) {
 			limits := limitsForTest()
 			limits.MaxSizeBytes, limits.MaxOutputSizeBytes = tc.input, tc.output
 			limits.MaxWidth, limits.MaxHeight, limits.MaxPixels = tc.width, tc.height, tc.pixels
-			_, err := mustProcessor(t, limits).Process(t.Context(), bytes.NewReader(src))
+			_, err := processForTest(mustProcessor(t, limits), t.Context(), bytes.NewReader(src))
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
@@ -214,7 +223,7 @@ func TestProcessRemovesMetadata(t *testing.T) {
 	jpg = addSegment(jpg, 0xe1, []byte("http://ns.adobe.com/xap/1.0/\x00private-metadata"))
 	jpg = addSegment(jpg, 0xfe, []byte("camera-comment"))
 	p := mustProcessor(t, limitsForTest())
-	result, err := p.Process(t.Context(), bytes.NewReader(jpg))
+	result, err := processForTest(p, t.Context(), bytes.NewReader(jpg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +236,7 @@ func TestProcessRemovesMetadata(t *testing.T) {
 		}
 	}
 	pngData := addPNGChunk(fixtureImage(t, 3, 2, 80, false), 33, "tEXt", []byte("Comment\x00private-metadata"))
-	result, err = p.Process(t.Context(), bytes.NewReader(pngData))
+	result, err = processForTest(p, t.Context(), bytes.NewReader(pngData))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +262,7 @@ func TestProcessingSlots(t *testing.T) {
 	defer close(release)
 	first := make(chan error, 1)
 	go func() {
-		_, err := p.Process(t.Context(), blockedReader{started: started, release: release})
+		_, err := processForTest(p, t.Context(), blockedReader{started: started, release: release})
 		first <- err
 	}()
 	select {
@@ -265,7 +274,7 @@ func TestProcessingSlots(t *testing.T) {
 	defer cancel()
 	waiting := make(chan error, 1)
 	go func() {
-		_, err := p.Process(waitingCtx, strings.NewReader("not an image"))
+		_, err := processForTest(p, waitingCtx, strings.NewReader("not an image"))
 		waiting <- err
 	}()
 	deadline := time.NewTimer(5 * time.Second)
@@ -277,7 +286,7 @@ func TestProcessingSlots(t *testing.T) {
 		case <-time.After(time.Millisecond):
 		}
 	}
-	if _, err := p.Process(t.Context(), strings.NewReader("not an image")); !errors.Is(err, ErrLimitExceeded) {
+	if _, err := processForTest(p, t.Context(), strings.NewReader("not an image")); !errors.Is(err, ErrLimitExceeded) {
 		t.Fatalf("full queue returned %v", err)
 	}
 	cancel()
@@ -289,8 +298,27 @@ func TestProcessingSlots(t *testing.T) {
 		t.Fatalf("failed reader returned %v", err)
 	}
 	valid := fixtureImage(t, 3, 2, 255, false)
-	if _, err := p.Process(t.Context(), bytes.NewReader(valid)); err != nil {
+	if _, err := processForTest(p, t.Context(), bytes.NewReader(valid)); err != nil {
 		t.Fatalf("slot not released: %v", err)
+	}
+}
+
+func TestCallbackErrorReleasesSlot(t *testing.T) {
+	p := mustProcessor(t, limitsForTest())
+	input := fixtureWebP(t, opaqueWebP)
+	failure := errors.New("callback failed")
+	if err := p.ProcessAndUse(t.Context(), bytes.NewReader(input), func(Result) error {
+		return failure
+	}); !errors.Is(err, failure) {
+		t.Fatalf("callback error: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := p.ProcessAndUse(ctx, bytes.NewReader(input), func(Result) error {
+		return nil
+	}); err != nil {
+		t.Fatalf("slot unavailable after callback error: %v", err)
 	}
 }
 
@@ -307,7 +335,7 @@ func FuzzProcess(f *testing.F) {
 	limits.MaxOutputSizeBytes = 1024
 	p := mustProcessor(f, limits)
 	f.Fuzz(func(t *testing.T, data []byte) {
-		result, err := p.Process(t.Context(), bytes.NewReader(data))
+		result, err := processForTest(p, t.Context(), bytes.NewReader(data))
 		if err != nil {
 			return
 		}
@@ -332,7 +360,7 @@ func BenchmarkProcessPNG(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {
-				if _, err := p.Process(b.Context(), bytes.NewReader(src)); err != nil {
+				if _, err := processForTest(p, b.Context(), bytes.NewReader(src)); err != nil {
 					b.Fatal(err)
 				}
 			}

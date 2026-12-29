@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -45,12 +46,12 @@ func testImagesUseCase(t *testing.T, e *e2eAPI) {
 	if created.Status != domain.StatusReady || created.UploadedBy != account.ID || created.ContentType == nil || *created.ContentType != "image/jpeg" {
 		t.Fatalf("unexpected upload: %+v", created)
 	}
-	metadata, stream, err := e.images.OpenPublic(e.ctx, created.ID)
+	opened, err := e.images.OpenPublic(e.ctx, created.ID)
 	mustE2E(t, err)
-	defer func() { _ = stream.Close() }()
-	decoded, err := jpeg.Decode(stream)
+	defer func() { _ = opened.Body.Close() }()
+	decoded, err := jpeg.Decode(opened.Body)
 	mustE2E(t, err)
-	if metadata.ID != created.ID || decoded.Bounds() != pixels.Bounds() {
+	if created.SizeBytes == nil || opened.SizeBytes != *created.SizeBytes || opened.ContentType != *created.ContentType || decoded.Bounds() != pixels.Bounds() {
 		t.Fatal("stored image differs from upload")
 	}
 	// Exercise the public route over TLS without a CookieJar or CSRF header.
@@ -65,6 +66,9 @@ func testImagesUseCase(t *testing.T, e *e2eAPI) {
 		created.SizeBytes == nil || response.ContentLength != *created.SizeBytes {
 		t.Fatalf("unexpected public response: %d %v", response.StatusCode, response.Header)
 	}
+	if strings.Contains(fmt.Sprint(response.Header), created.ObjectKey) {
+		t.Fatal("storage metadata leaked")
+	}
 	served, err := jpeg.Decode(response.Body)
 	mustE2E(t, err)
 	if served.Bounds() != pixels.Bounds() {
@@ -76,7 +80,7 @@ func testImagesUseCase(t *testing.T, e *e2eAPI) {
 	if _, err := e.images.Delete(e.ctx, created.ID); !errors.Is(err, domain.ErrInvalidImageTransition) {
 		t.Fatalf("ready image deletion: %v", err)
 	}
-	mustE2E(t, stream.Close())
+	mustE2E(t, opened.Body.Close())
 	testImageCleanup(t, e, account.ID, created)
 	t.Run("pipeline", func(t *testing.T) { testImagesPipeline(t, e, account.ID, client) })
 }

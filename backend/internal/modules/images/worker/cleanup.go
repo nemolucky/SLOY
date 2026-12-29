@@ -48,76 +48,102 @@ func (w *Cleanup) Run(ctx context.Context) {
 	}
 }
 
+type cleanupCount struct {
+	processed int
+	changed   int
+}
+
 func (w *Cleanup) batch(ctx context.Context, objects, metadata *repository.CleanupCursor) (*repository.CleanupCursor, *repository.CleanupCursor) {
 	start := time.Now()
-	processed, removed, purged, stale := 0, 0, 0, 0
-	defer func() {
-		w.log.InfoContext(ctx, "image cleanup batch finished", "processed", processed, "objects_confirmed", removed, "metadata_purged", purged, "stale_pending_sample", stale, "duration", time.Since(start))
-	}()
+	stale := w.sampleStalePending(ctx, start.Add(-w.settings.PendingTTL))
+	var objectCount, metadataCount cleanupCount
+	if ctx.Err() == nil {
+		objects, objectCount = w.cleanupObjects(ctx, objects)
+	}
+	if ctx.Err() == nil {
+		metadata, metadataCount = w.purgeMetadata(ctx, start.Add(-w.settings.DeletedRetention), metadata)
+	}
+
+	w.log.InfoContext(ctx, "image cleanup batch finished",
+		"processed", objectCount.processed+metadataCount.processed,
+		"objects_confirmed", objectCount.changed, "metadata_purged", metadataCount.changed,
+		"stale_pending_sample", stale, "duration", time.Since(start))
+	return objects, metadata
+}
+
+func (w *Cleanup) sampleStalePending(ctx context.Context, cutoff time.Time) int {
 	op, cancel := context.WithTimeout(ctx, w.timeout)
-	pending, err := w.repository.ListStalePending(op, start.Add(-w.settings.PendingTTL), w.settings.BatchSize)
+	pending, err := w.repository.ListStalePending(op, cutoff, w.settings.BatchSize)
 	cancel()
 	if err != nil {
 		w.failed(ctx, "list stale pending", uuid.Nil)
-	} else {
-		stale = len(pending)
+		return 0
 	}
+	return len(pending)
+}
 
-	op, cancel = context.WithTimeout(ctx, w.timeout)
-	candidates, err := w.repository.ListObjectsToDelete(op, objects, w.settings.BatchSize)
+func (w *Cleanup) cleanupObjects(ctx context.Context, after *repository.CleanupCursor) (*repository.CleanupCursor, cleanupCount) {
+	op, cancel := context.WithTimeout(ctx, w.timeout)
+	candidates, err := w.repository.ListObjectsToDelete(op, after, w.settings.BatchSize)
 	cancel()
+	var count cleanupCount
 	if err != nil {
 		w.failed(ctx, "list objects", uuid.Nil)
-	} else {
-		for _, image := range candidates {
-			if ctx.Err() != nil {
-				return objects, metadata
-			}
-			op, cancel = context.WithTimeout(ctx, w.timeout)
-			changed, err := w.images.CleanupObject(op, image.ID)
-			cancel()
-			processed++
-			if changed {
-				removed++
-			}
-			if err != nil {
-				w.failed(ctx, "cleanup object", image.ID)
-			}
-			objects = &repository.CleanupCursor{At: *image.DeletedAt, ID: image.ID}
-		}
-		if len(candidates) < w.settings.BatchSize {
-			objects = nil
-		}
+		return after, count
 	}
+	for _, image := range candidates {
+		if ctx.Err() != nil {
+			return after, count
+		}
+		op, cancel := context.WithTimeout(ctx, w.timeout)
+		changed, err := w.images.CleanupObject(op, image.ID)
+		cancel()
+		count.processed++
+		if changed {
+			count.changed++
+		}
+		if err != nil {
+			w.failed(ctx, "cleanup object", image.ID)
+		}
+		// Retry failures on the next traversal so they cannot block later rows.
+		after = &repository.CleanupCursor{At: *image.DeletedAt, ID: image.ID}
+	}
+	if len(candidates) < w.settings.BatchSize {
+		after = nil
+	}
+	return after, count
+}
 
-	cutoff := start.Add(-w.settings.DeletedRetention)
-	op, cancel = context.WithTimeout(ctx, w.timeout)
-	candidates, err = w.repository.ListMetadataToPurge(op, cutoff, metadata, w.settings.BatchSize)
+func (w *Cleanup) purgeMetadata(ctx context.Context, cutoff time.Time, after *repository.CleanupCursor) (*repository.CleanupCursor, cleanupCount) {
+	op, cancel := context.WithTimeout(ctx, w.timeout)
+	candidates, err := w.repository.ListMetadataToPurge(op, cutoff, after, w.settings.BatchSize)
 	cancel()
+	var count cleanupCount
 	if err != nil {
 		w.failed(ctx, "list metadata", uuid.Nil)
-	} else {
-		for _, image := range candidates {
-			if ctx.Err() != nil {
-				return objects, metadata
-			}
-			op, cancel = context.WithTimeout(ctx, w.timeout)
-			changed, err := w.repository.PurgeMetadata(op, image.ID, cutoff)
-			cancel()
-			processed++
-			if changed {
-				purged++
-			}
-			if err != nil {
-				w.failed(ctx, "purge metadata", image.ID)
-			}
-			metadata = &repository.CleanupCursor{At: *image.ObjectDeletedAt, ID: image.ID}
-		}
-		if len(candidates) < w.settings.BatchSize {
-			metadata = nil
-		}
+		return after, count
 	}
-	return objects, metadata
+	for _, image := range candidates {
+		if ctx.Err() != nil {
+			return after, count
+		}
+		op, cancel := context.WithTimeout(ctx, w.timeout)
+		changed, err := w.repository.PurgeMetadata(op, image.ID, cutoff)
+		cancel()
+		count.processed++
+		if changed {
+			count.changed++
+		}
+		if err != nil {
+			w.failed(ctx, "purge metadata", image.ID)
+		}
+		// Advance even on failure, just as in the object traversal.
+		after = &repository.CleanupCursor{At: *image.ObjectDeletedAt, ID: image.ID}
+	}
+	if len(candidates) < w.settings.BatchSize {
+		after = nil
+	}
+	return after, count
 }
 
 func (w *Cleanup) failed(ctx context.Context, operation string, id uuid.UUID) {

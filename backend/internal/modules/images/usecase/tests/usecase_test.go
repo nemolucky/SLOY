@@ -247,8 +247,8 @@ func TestPublicRead(t *testing.T) {
 			if tc.openErr == nil {
 				f.stream = &trackedStream{Reader: strings.NewReader("encoded")}
 			}
-			image, stream, err := usecase.New(f, f, f).OpenPublic(t.Context(), f.image.ID)
-			if !errors.Is(err, tc.want) || (stream != nil) != (err == nil) || (image != nil) != (err == nil) {
+			image, err := usecase.New(f, f, f).OpenPublic(t.Context(), f.image.ID)
+			if !errors.Is(err, tc.want) || (image.Body != nil) != (err == nil) || (err != nil && image != (usecase.PublicImage{})) {
 				t.Fatalf("unexpected read result: %v, %v", image, err)
 			}
 			wantCalls := []string{"lookup"}
@@ -259,8 +259,11 @@ func TestPublicRead(t *testing.T) {
 			if f.stream != nil && f.stream.closed != tc.close {
 				t.Fatal("unexpected stream close state")
 			}
-			if stream != nil {
-				_ = stream.Close()
+			if image.Body != nil {
+				_ = image.Body.Close()
+				if image.ContentType != mime || image.SizeBytes != size || !f.stream.closed {
+					t.Fatal("invalid metadata or ownership of opened image")
+				}
 			}
 		})
 	}
