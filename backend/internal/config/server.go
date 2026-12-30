@@ -16,14 +16,6 @@ type HTTPServerConfig struct {
 	ShutdownTimeout   time.Duration  `env:"HTTP_SHUTDOWN_TIMEOUT" envDefault:"10s"`
 }
 
-func readServer() (HTTPServerConfig, error) {
-	var c HTTPServerConfig
-	if err := parseEnv(&c); err != nil {
-		return c, err
-	}
-	return c, c.validate()
-}
-
 func (c HTTPServerConfig) validate() error {
 	if c.MaxHeaderBytes <= 0 {
 		return fmt.Errorf("HTTP_MAX_HEADER_BYTES must be positive")

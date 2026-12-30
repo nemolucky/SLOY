@@ -85,7 +85,6 @@ func (f *verifyFlow) GetByID(_ context.Context, _ uuid.UUID) (*accounts.Account,
 }
 
 type sessionStub struct {
-	usecase.SessionsRepository
 	flow *verifyFlow
 }
 
@@ -102,6 +101,22 @@ func (s sessionStub) Revoke(_ context.Context, id, owner uuid.UUID) error {
 	}
 	s.flow.revoked++
 	return nil
+}
+
+func (sessionStub) GetByID(context.Context, uuid.UUID) (*domain.Session, error) {
+	return nil, errors.New("Verify session stub: unexpected GetByID")
+}
+
+func (sessionStub) Rotate(context.Context, usecase.SessionRotation) error {
+	return errors.New("Verify session stub: unexpected Rotate")
+}
+
+func (sessionStub) RevokeAuthenticated(context.Context, uuid.UUID, uuid.UUID, domain.Secret, domain.Secret) error {
+	return errors.New("Verify session stub: unexpected RevokeAuthenticated")
+}
+
+func (sessionStub) RevokeAll(context.Context, uuid.UUID, int64) error {
+	return errors.New("Verify session stub: unexpected RevokeAll")
 }
 
 type failingTokens struct {

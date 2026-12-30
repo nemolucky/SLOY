@@ -2,11 +2,8 @@ package app
 
 import (
 	"bytes"
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"database/sql"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,369 +11,25 @@ import (
 	"image"
 	"image/png"
 	"io"
-	"log/slog"
 	"net/http"
-	"net/http/cookiejar"
-	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"os"
-	"os/exec"
-	"regexp"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/minio/minio-go/v7"
-	"github.com/nemolucky/SLOY/backend/internal/config"
 	accountsdomain "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
-	accountsrepo "github.com/nemolucky/SLOY/backend/internal/modules/accounts/repository"
-	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
-	"github.com/nemolucky/SLOY/backend/internal/modules/auth/token"
 	imagesdomain "github.com/nemolucky/SLOY/backend/internal/modules/images/domain"
-	imagesrepo "github.com/nemolucky/SLOY/backend/internal/modules/images/repository"
-	imageshttp "github.com/nemolucky/SLOY/backend/internal/modules/images/transport/http"
-	images "github.com/nemolucky/SLOY/backend/internal/modules/images/usecase"
-	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
-	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
 	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/shared"
 	cookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpdto"
-	"github.com/nemolucky/SLOY/backend/pkg/postgres"
-	"github.com/pressly/goose/v3"
 	"github.com/redis/go-redis/v9"
 )
-
-type mailCapture struct {
-	mu      sync.Mutex
-	entries []struct {
-		To   string `json:"to"`
-		Body string `json:"body"`
-	}
-}
-
-func (m *mailCapture) Write(p []byte) (int, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var entry struct {
-		To   string `json:"to"`
-		Body string `json:"body"`
-	}
-	if err := json.Unmarshal(p, &entry); err != nil {
-		return 0, err
-	}
-	m.entries = append(m.entries, entry)
-	return len(p), nil
-}
-
-func (m *mailCapture) snapshot() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return len(m.entries)
-}
-
-func (m *mailCapture) code(t *testing.T, before int, email string) string {
-	t.Helper()
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if len(m.entries) != before+1 || m.entries[before].To != email {
-		t.Fatal("expected one OTP email for the requested recipient")
-	}
-	code := regexp.MustCompile(`\b[0-9]{6}\b`).FindString(m.entries[before].Body)
-	if code == "" {
-		t.Fatal("email did not contain a six-digit OTP")
-	}
-	return code
-}
-
-type e2eResponse struct {
-	status  int
-	header  http.Header
-	body    json.RawMessage
-	cookies []*http.Cookie
-}
-
-type e2eAPI struct {
-	profiles     *users.UseCase
-	authenticate func(context.Context, domain.Secret) (*domain.Principal, error)
-	imageRouter  func(*images.UseCase) http.Handler
-	objectClient *minio.Client
-	objectBucket string
-	s3Timeout    time.Duration
-	imageRepo    *imagesrepo.Postgres
-	images       *images.UseCase
-	ctx          context.Context
-	server       *httptest.Server
-	pool         *pgxpool.Pool
-	redis        *redis.Client
-	jwt          *token.Manager
-	mail         *mailCapture
-	otpKey       []byte
-}
-
-func mustE2E(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func (e *e2eAPI) client(t *testing.T, jar bool) *http.Client {
-	t.Helper()
-	c := e.server.Client()
-	copy := *c
-	copy.Timeout = 10 * time.Second
-	if jar {
-		var err error
-		copy.Jar, err = cookiejar.New(nil)
-		mustE2E(t, err)
-	}
-	return &copy
-}
-
-func (e *e2eAPI) request(t *testing.T, c *http.Client, method, path string, body any, csrf, origin string, tokens ...*http.Cookie) e2eResponse {
-	t.Helper()
-	out, err := e.send(c, method, path, body, csrf, origin, tokens...)
-	mustE2E(t, err)
-	return out
-}
-
-func (e *e2eAPI) send(c *http.Client, method, path string, body any, csrf, origin string, tokens ...*http.Cookie) (e2eResponse, error) {
-	var raw []byte
-	if body != nil {
-		var err error
-		raw, err = json.Marshal(body)
-		if err != nil {
-			return e2eResponse{}, err
-		}
-	}
-	return e.sendJSON(c, method, path, raw, csrf, origin, tokens...)
-}
-
-func (e *e2eAPI) sendJSON(c *http.Client, method, path string, raw []byte, csrf, origin string, tokens ...*http.Cookie) (e2eResponse, error) {
-	req, err := http.NewRequestWithContext(e.ctx, method, e.server.URL+"/api/v1"+path, bytes.NewReader(raw))
-	if err != nil {
-		return e2eResponse{}, err
-	}
-	if raw != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if origin != "" {
-		req.Header.Set("Origin", origin)
-	}
-	if csrf != "" {
-		req.Header.Set("X-CSRF-Token", csrf)
-	}
-	for _, token := range tokens {
-		req.AddCookie(token)
-	}
-	res, err := c.Do(req)
-	if err != nil {
-		return e2eResponse{}, err
-	}
-	defer func() {
-		_ = res.Body.Close()
-	}()
-	out := e2eResponse{status: res.StatusCode, header: res.Header, cookies: res.Cookies()}
-	if out.status != http.StatusNoContent {
-		if err := json.NewDecoder(res.Body).Decode(&out.body); err != nil {
-			return out, err
-		}
-	}
-	if res.Header.Get("Cache-Control") != "no-store" {
-		return out, fmt.Errorf("%s %s: missing no-store", method, path)
-	}
-	return out, nil
-}
-
-func expectHTTP(t *testing.T, got e2eResponse, status int, code string) {
-	t.Helper()
-	if got.status != status {
-		t.Fatalf("HTTP %d, want %d", got.status, status)
-	}
-	if code != "" {
-		var body struct {
-			Code    string
-			Message string
-		}
-		mustE2E(t, json.Unmarshal(got.body, &body))
-		if body.Code != code || body.Message == "" {
-			t.Fatalf("error code %s, want %s", body.Code, code)
-		}
-	}
-}
-
-func (e *e2eAPI) clearCooldown(t *testing.T, email string) {
-	t.Helper()
-	hash := hmac.New(sha256.New, e.otpKey)
-	_, _ = hash.Write([]byte("auth:otp-rate-email\x00" + email))
-	mustE2E(t, e.redis.Del(e.ctx, "auth:cooldown:"+hex.EncodeToString(hash.Sum(nil))).Err())
-}
-
-func (e *e2eAPI) challenge(t *testing.T, c *http.Client, path, email string, csrf string) (uuid.UUID, string) {
-	t.Helper()
-	before := e.mail.snapshot()
-	var body any
-	status := 202
-	if path != "/accounts/me/delete" {
-		body = httpdto.EmailRequest{Email: email}
-	}
-	if path == "/auth/register" || path == "/auth/login" {
-		status = 200
-	}
-	res := e.request(t, c, "POST", path, body, csrf, allowedOrigin)
-	expectHTTP(t, res, status, "")
-	var payload httpdto.ChallengeResponse
-	mustE2E(t, json.Unmarshal(res.body, &payload))
-	if payload.ChallengeID == uuid.Nil || payload.ExpiresIn != 300 || payload.ResendAfter != 60 || len(res.cookies) != 0 {
-		t.Fatal("invalid challenge response")
-	}
-	return payload.ChallengeID, e.mail.code(t, before, email)
-}
-
-type e2eSession struct {
-	account         httpdto.AccountResponse
-	csrf            string
-	access, refresh *http.Cookie
-	id              uuid.UUID
-}
-
-func (e *e2eAPI) verify(t *testing.T, c *http.Client, id uuid.UUID, code string) e2eSession {
-	t.Helper()
-	res := e.request(t, c, "POST", "/auth/verify", httpdto.OTPVerificationRequest{ChallengeID: id, Code: code}, "", allowedOrigin)
-	expectHTTP(t, res, 200, "")
-	var body httpdto.VerifyResponse
-	mustE2E(t, json.Unmarshal(res.body, &body))
-	var raw map[string]json.RawMessage
-	mustE2E(t, json.Unmarshal(res.body, &raw))
-	if len(raw) != 2 || body.Account.ID == uuid.Nil || body.CSRFToken == "" || len(res.cookies) != 2 {
-		t.Fatal("verify did not return account, CSRF and only two JWT cookies")
-	}
-	access, refresh := res.cookies[0], res.cookies[1]
-	if access.Name != cookies.AccessCookieName || refresh.Name != cookies.RefreshCookieName || !access.HttpOnly || !refresh.HttpOnly || !access.Secure || !refresh.Secure ||
-		access.Domain != "" || refresh.Domain != "" || access.Path != "/api/v1" || refresh.Path != "/api/v1/auth" {
-		t.Fatal("incorrect JWT cookie attributes")
-	}
-	ac, err := e.jwt.ValidateAccessToken(domain.Secret(access.Value), time.Now())
-	mustE2E(t, err)
-	rc, err := e.jwt.ValidateRefreshToken(domain.Secret(refresh.Value), time.Now())
-	mustE2E(t, err)
-	if ac.AccountID != body.Account.ID || rc.AccountID != body.Account.ID || ac.SessionID != rc.SessionID ||
-		strings.Contains(string(res.body), access.Value) || strings.Contains(string(res.body), refresh.Value) {
-		t.Fatal("JWT claims or JSON response did not match the session")
-	}
-	return e2eSession{account: body.Account, csrf: body.CSRFToken, access: access, refresh: refresh, id: ac.SessionID}
-}
-
-func (e *e2eAPI) me(t *testing.T, c *http.Client, want uuid.UUID) {
-	t.Helper()
-	res := e.request(t, c, "GET", "/accounts/me", nil, "", "")
-	expectHTTP(t, res, 200, "")
-	var account httpdto.AccountResponse
-	mustE2E(t, json.Unmarshal(res.body, &account))
-	if account.ID != want {
-		t.Fatal("wrong account from Me")
-	}
-}
-
-func startE2EContainer(t *testing.T, ctx context.Context, port string, args ...string) string {
-	t.Helper()
-	run := append([]string{"run", "--detach", "--rm", "--publish", "127.0.0.1::" + port}, args...)
-	output, err := exec.CommandContext(ctx, "docker", run...).CombinedOutput()
-	if err != nil {
-		t.Fatalf("start disposable container on port %s: %v: %s", port, err, output)
-	}
-	id := strings.TrimSpace(string(output))
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if out, err := exec.CommandContext(cleanup, "docker", "rm", "-f", id).CombinedOutput(); err != nil {
-			t.Errorf("remove disposable container: %v: %s", err, out)
-		}
-	})
-	address, err := exec.CommandContext(ctx, "docker", "port", id, port+"/tcp").Output()
-	mustE2E(t, err)
-	return strings.TrimSpace(string(address))
-}
-
-func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	t.Cleanup(cancel)
-	pg := startE2EContainer(t, ctx, "5432", "-e", "POSTGRES_USER=e2e", "-e", "POSTGRES_PASSWORD=e2e-only", "-e", "POSTGRES_DB=e2e", "postgres:18-alpine")
-	addr := startE2EContainer(t, ctx, "6379", "redis:7-alpine")
-	dsn := "postgres://e2e:e2e-only@" + pg + "/e2e?sslmode=disable"
-	db, err := sql.Open("pgx", dsn)
-	mustE2E(t, err)
-	defer func() {
-		_ = db.Close()
-	}()
-	for db.PingContext(ctx) != nil {
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	mustE2E(t, goose.SetDialect("postgres"))
-	mustE2E(t, goose.UpContext(ctx, db, "../../migrations"))
-	s3 := startE2ES3(t, ctx)
-	deps, err := shared.New(ctx, config.Config{
-		StartupTimeout: 30 * time.Second,
-		Postgres:       config.PostgresConfig{DSN: dsn, MaxConns: 20, ConnMaxLifetime: time.Minute, ConnMaxIdleTime: time.Minute},
-		Redis:          config.RedisConfig{Addr: addr},
-		S3:             s3,
-	})
-	mustE2E(t, err)
-	t.Cleanup(func() { _ = deps.Close() })
-	pool, client := deps.Postgres, deps.Redis
-	for client.Ping(ctx).Err() != nil {
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-
-	e := &e2eAPI{objectClient: deps.Minio, objectBucket: s3.Bucket, s3Timeout: s3.OperationTimeout, ctx: ctx, pool: pool, redis: client, mail: &mailCapture{}, otpKey: bytes.Repeat([]byte{3}, 32)}
-	secret := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
-	cfg := config.Config{Environment: config.EnvironmentTest, Mail: config.MailConfig{Provider: "log"},
-		Accounts: config.AccountsConfig{DeletionGracePeriod: 168 * time.Hour},
-		Auth: config.AuthConfig{SessionMaxPerAccount: 10, SessionRevokeBatchSize: 100, AccessSecret: secret(1), RefreshSecret: secret(2), OTPSecret: secret(3),
-			AccessTTL: 15 * time.Minute, RefreshTTL: 720 * time.Hour, OTPTTL: 5 * time.Minute, OTPLength: 6, OTPMaxAttempts: 5,
-			OTPResendInterval: time.Minute, OTPMaxSendsPerHour: 5,
-			OTPGlobalMax: 300, OTPGlobalWindow: time.Hour, OTPIPMax: 200, OTPIPWindow: time.Hour,
-			VerifyGlobalMax: 3000, VerifyGlobalWindow: 15 * time.Minute, VerifyIPMax: 200, VerifyIPWindow: 15 * time.Minute,
-			VerifyEmailMax: 15, VerifyEmailWindow: 15 * time.Minute,
-			JWTIssuer: "e2e", JWTAudience: "e2e-api", CookieSameSite: "lax", AllowedOrigins: []string{allowedOrigin}}}
-	cfg.S3 = s3
-	cfg.Images = config.ImagesConfig{MaxSizeBytes: 4096, MaxOutputSizeBytes: 4096, MaxWidth: 16, MaxHeight: 16, MaxPixels: 256, JPEGQuality: 85, MaxConcurrentProcessing: 2}
-	e.images, e.imageRepo, err = newImages(cfg, deps)
-	mustE2E(t, err)
-	cfg.Auth.CookieSecure = true
-	provider, err := newMailProvider(&cfg, slog.New(slog.NewJSONHandler(e.mail, nil)))
-	mustE2E(t, err)
-	accountService := accounts.New(accountsrepo.NewPostgres(pool))
-	profiles := users.New(usersrepo.NewPostgres(pool), accountService, postgres.NewTxManager(pool))
-	auth, err := newAuth(cfg.Auth, cfg.Accounts, deps, provider, accountService, profiles)
-	mustE2E(t, err)
-	e.profiles, e.authenticate = profiles, auth.usecase.Authenticate
-	e.imageRouter = func(service *images.UseCase) http.Handler {
-		return newRouter(func(ctx context.Context) error { return deps.Ready(ctx, s3.Bucket) }, auth, newAccountsHandler(accountService, auth), usershttp.NewHandler(profiles),
-			imageshttp.NewHandler(service, slog.Default()), []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
-	}
-	e.server = httptest.NewTLSServer(e.imageRouter(e.images))
-	t.Cleanup(e.server.Close)
-	e.jwt, err = token.NewManager(cfg.Auth.AccessSecret, cfg.Auth.RefreshSecret, cfg.Auth.JWTIssuer, cfg.Auth.JWTAudience, cfg.Auth.AccessTTL, cfg.Auth.RefreshTTL)
-	mustE2E(t, err)
-	return e, accountService.NewAnonymizer(postgres.NewRootTxManager(pool), profiles, auth.usecase, cfg.Accounts.DeletionGracePeriod)
-}
 
 func TestAuthAccountsE2E(t *testing.T) {
 	if os.Getenv("SLOY_E2E_TEST") != "1" {
@@ -386,6 +39,18 @@ func TestAuthAccountsE2E(t *testing.T) {
 
 	t.Run("readiness recovers after S3 bucket returns", func(t *testing.T) {
 		assertHealth(t, e, "ready", http.StatusOK)
+		pgProbe, err := pgxpool.NewWithConfig(e.ctx, e.pool.Config())
+		mustE2E(t, err)
+		defer pgProbe.Close()
+		pgCheck := &shared.Shared{Postgres: pgProbe, Redis: e.redis, Minio: e.objectClient}
+		mustE2E(t, pgCheck.Ready(e.ctx, e.objectBucket))
+		pgProbe.Close()
+		if err := pgCheck.Ready(e.ctx, e.objectBucket); err == nil {
+			t.Fatal("ready with unavailable PostgreSQL")
+		}
+		pgCheck.Postgres = e.pool
+		mustE2E(t, pgCheck.Ready(e.ctx, e.objectBucket))
+
 		redisProbe := redis.NewClient(e.redis.Options())
 		isolated := &shared.Shared{Postgres: e.pool, Redis: redisProbe, Minio: e.objectClient}
 		mustE2E(t, isolated.Ready(e.ctx, e.objectBucket))
@@ -466,7 +131,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 		if owner != session.account.ID.String() {
 			t.Fatal("session belongs to a different account")
 		}
-		replay := e.request(t, c, "POST", "/auth/verify", httpdto.OTPVerificationRequest{ChallengeID: id, Code: code}, "", allowedOrigin)
+		replay := e.request(t, c, "POST", "/auth/verify", e2eRequest{body: httpdto.OTPVerificationRequest{ChallengeID: id, Code: code}, origin: allowedOrigin})
 		expectHTTP(t, replay, 400, "invalid_otp")
 	})
 
@@ -482,18 +147,18 @@ func TestAuthAccountsE2E(t *testing.T) {
 		mustE2E(t, err)
 		for _, email := range []string{"unknown@example.test", "blocked@example.test", "deleted@example.test", "former-anonymized@example.test"} {
 			before := e.mail.snapshot()
-			res := e.request(t, client, "POST", "/auth/login", httpdto.EmailRequest{Email: email}, "", allowedOrigin)
+			res := e.request(t, client, "POST", "/auth/login", e2eRequest{body: httpdto.EmailRequest{Email: email}, origin: allowedOrigin})
 			expectHTTP(t, res, 200, "")
 			var neutral httpdto.ChallengeResponse
 			mustE2E(t, json.Unmarshal(res.body, &neutral))
 			if neutral.ChallengeID == uuid.Nil || neutral.ExpiresIn != 300 || neutral.ResendAfter != 60 || e.mail.snapshot() != before {
 				t.Fatal("ineligible Login was not neutral")
 			}
-			expectHTTP(t, e.request(t, client, "POST", "/auth/verify", httpdto.OTPVerificationRequest{ChallengeID: neutral.ChallengeID, Code: "000000"}, "", allowedOrigin), 400, "invalid_otp")
+			expectHTTP(t, e.request(t, client, "POST", "/auth/verify", e2eRequest{body: httpdto.OTPVerificationRequest{ChallengeID: neutral.ChallengeID, Code: "000000"}, origin: allowedOrigin}), 400, "invalid_otp")
 		}
 		e.clearCooldown(t, email)
 		id, code = e.challenge(t, client, "/auth/login", email, "")
-		cooldown := e.request(t, client, "POST", "/accounts/restore", httpdto.EmailRequest{Email: email}, "", allowedOrigin)
+		cooldown := e.request(t, client, "POST", "/accounts/restore", e2eRequest{body: httpdto.EmailRequest{Email: email}, origin: allowedOrigin})
 		expectHTTP(t, cooldown, 429, "rate_limited")
 		if cooldown.header.Get("Retry-After") == "" {
 			t.Fatal("missing Retry-After")
@@ -503,13 +168,13 @@ func TestAuthAccountsE2E(t *testing.T) {
 			wrong = "111111"
 		}
 		for range 5 {
-			expectHTTP(t, e.request(t, client, "POST", "/auth/verify", httpdto.OTPVerificationRequest{ChallengeID: id, Code: wrong}, "", allowedOrigin), 400, "invalid_otp")
+			expectHTTP(t, e.request(t, client, "POST", "/auth/verify", e2eRequest{body: httpdto.OTPVerificationRequest{ChallengeID: id, Code: wrong}, origin: allowedOrigin}), 400, "invalid_otp")
 		}
-		expectHTTP(t, e.request(t, client, "POST", "/auth/verify", httpdto.OTPVerificationRequest{ChallengeID: id, Code: code}, "", allowedOrigin), 400, "invalid_otp")
+		expectHTTP(t, e.request(t, client, "POST", "/auth/verify", e2eRequest{body: httpdto.OTPVerificationRequest{ChallengeID: id, Code: code}, origin: allowedOrigin}), 400, "invalid_otp")
 		e.clearCooldown(t, email)
 		id, code = e.challenge(t, client, "/auth/login", email, "")
 		mustE2E(t, e.redis.HSet(e.ctx, "auth:otp:"+id.String(), "expires_at", time.Now().Add(-time.Second).UnixMilli()).Err())
-		expectHTTP(t, e.request(t, client, "POST", "/auth/verify", httpdto.OTPVerificationRequest{ChallengeID: id, Code: code}, "", allowedOrigin), 400, "invalid_otp")
+		expectHTTP(t, e.request(t, client, "POST", "/auth/verify", e2eRequest{body: httpdto.OTPVerificationRequest{ChallengeID: id, Code: code}, origin: allowedOrigin}), 400, "invalid_otp")
 		e.clearCooldown(t, email)
 		id, code = e.challenge(t, client, "/auth/login", email, "")
 		logged := e.verify(t, client, id, code)
@@ -519,7 +184,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 		e.clearCooldown(t, email)
 		e.challenge(t, client, "/auth/login", email, "")
 		e.clearCooldown(t, email)
-		expectHTTP(t, e.request(t, client, "POST", "/accounts/restore", httpdto.EmailRequest{Email: email}, "", allowedOrigin), 429, "rate_limited")
+		expectHTTP(t, e.request(t, client, "POST", "/accounts/restore", e2eRequest{body: httpdto.EmailRequest{Email: email}, origin: allowedOrigin}), 429, "rate_limited")
 	})
 
 	t.Run("two devices, expired access, refresh, replay and logout", func(t *testing.T) {
@@ -546,14 +211,14 @@ func TestAuthAccountsE2E(t *testing.T) {
 			{a.csrf, allowedOrigin + ".other.test", "origin_not_allowed"},
 			{a.csrf, allowedOrigin + ":9443", "origin_not_allowed"},
 		} {
-			expectHTTP(t, e.request(t, raw, "POST", "/auth/refresh", nil, tc.csrf, tc.origin, a.refresh), 403, tc.code)
+			expectHTTP(t, e.request(t, raw, "POST", "/auth/refresh", e2eRequest{csrf: tc.csrf, origin: tc.origin, cookies: []*http.Cookie{a.refresh}}), 403, tc.code)
 		}
 		old, err := e.jwt.ValidateRefreshToken(domain.Secret(a.refresh.Value), time.Now())
 		mustE2E(t, err)
 		originalExpiry, err := e.redis.PExpireTime(e.ctx, "auth:session:"+a.id.String()).Result()
 		mustE2E(t, err)
 		for _, tokens := range [][]*http.Cookie{{a.refresh}, {expiredAccess, a.refresh}} {
-			res := e.request(t, raw, "GET", "/auth/csrf", nil, "", "", tokens...)
+			res := e.request(t, raw, "GET", "/auth/csrf", e2eRequest{cookies: tokens})
 			expectHTTP(t, res, 200, "")
 			var csrf httpdto.CSRFResponse
 			mustE2E(t, json.Unmarshal(res.body, &csrf))
@@ -573,7 +238,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 		case <-e.ctx.Done():
 			t.Fatal(e.ctx.Err())
 		}
-		refreshed := e.request(t, raw, "POST", "/auth/refresh", nil, a.csrf, allowedOrigin, expiredAccess, a.refresh)
+		refreshed := e.request(t, raw, "POST", "/auth/refresh", e2eRequest{csrf: a.csrf, origin: allowedOrigin, cookies: []*http.Cookie{expiredAccess, a.refresh}})
 		expectHTTP(t, refreshed, 204, "")
 		if len(refreshed.cookies) != 2 || refreshed.cookies[1].Value == a.refresh.Value {
 			t.Fatal("refresh did not rotate")
@@ -588,33 +253,33 @@ func TestAuthAccountsE2E(t *testing.T) {
 		if extended <= originalExpiry {
 			t.Fatal("refresh did not extend Redis TTL")
 		}
-		expectHTTP(t, e.request(t, raw, "GET", "/accounts/me", nil, "", "", refreshed.cookies[0]), 200, "")
-		expectHTTP(t, e.request(t, raw, "GET", "/auth/csrf", nil, "", "", a.refresh), 401, "unauthorized")
-		csrfRes := e.request(t, raw, "GET", "/auth/csrf", nil, "", "", refreshed.cookies[1])
+		expectHTTP(t, e.request(t, raw, "GET", "/accounts/me", e2eRequest{cookies: []*http.Cookie{refreshed.cookies[0]}}), 200, "")
+		expectHTTP(t, e.request(t, raw, "GET", "/auth/csrf", e2eRequest{cookies: []*http.Cookie{a.refresh}}), 401, "unauthorized")
+		csrfRes := e.request(t, raw, "GET", "/auth/csrf", e2eRequest{cookies: []*http.Cookie{refreshed.cookies[1]}})
 		expectHTTP(t, csrfRes, 200, "")
 		var csrf httpdto.CSRFResponse
 		mustE2E(t, json.Unmarshal(csrfRes.body, &csrf))
 		if csrf.CSRFToken != a.csrf {
 			t.Fatal("rotation changed CSRF")
 		}
-		loggedOut := e.request(t, raw, "POST", "/auth/logout", nil, a.csrf, allowedOrigin, expiredAccess, refreshed.cookies[1])
+		loggedOut := e.request(t, raw, "POST", "/auth/logout", e2eRequest{csrf: a.csrf, origin: allowedOrigin, cookies: []*http.Cookie{expiredAccess, refreshed.cookies[1]}})
 		expectHTTP(t, loggedOut, 204, "")
 		u, _ := url.Parse(e.server.URL + "/api/v1/auth/")
 		first.Jar.SetCookies(u, loggedOut.cookies)
 		if len(first.Jar.Cookies(u)) != 0 {
 			t.Fatal("logout did not remove both cookies")
 		}
-		expectHTTP(t, e.request(t, raw, "GET", "/accounts/me", nil, "", "", refreshed.cookies[0]), 401, "unauthorized")
+		expectHTTP(t, e.request(t, raw, "GET", "/accounts/me", e2eRequest{cookies: []*http.Cookie{refreshed.cookies[0]}}), 401, "unauthorized")
 		e.me(t, second, b.account.ID)
 
-		replayed := e.request(t, raw, "POST", "/auth/refresh", nil, b.csrf, allowedOrigin, b.refresh)
+		replayed := e.request(t, raw, "POST", "/auth/refresh", e2eRequest{csrf: b.csrf, origin: allowedOrigin, cookies: []*http.Cookie{b.refresh}})
 		expectHTTP(t, replayed, 204, "")
-		rejected := e.request(t, raw, "POST", "/auth/refresh", nil, b.csrf, allowedOrigin, b.refresh)
+		rejected := e.request(t, raw, "POST", "/auth/refresh", e2eRequest{csrf: b.csrf, origin: allowedOrigin, cookies: []*http.Cookie{b.refresh}})
 		expectHTTP(t, rejected, 401, "unauthorized")
 		if len(rejected.cookies) != 0 {
 			t.Fatal("stale refresh response tried to overwrite browser cookies")
 		}
-		expectHTTP(t, e.request(t, raw, "GET", "/accounts/me", nil, "", "", replayed.cookies[0]), 401, "unauthorized")
+		expectHTTP(t, e.request(t, raw, "GET", "/accounts/me", e2eRequest{cookies: []*http.Cookie{replayed.cookies[0]}}), 401, "unauthorized")
 	})
 
 	t.Run("delete, restore and anonymize", func(t *testing.T) {
@@ -665,7 +330,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 			mustE2E(t, err)
 		}
 
-		savedProfile := e.request(t, first, "PATCH", "/users/me", map[string]string{"first_name": "Lifecycle", "phone": "+79991234567"}, a.csrf, allowedOrigin)
+		savedProfile := e.request(t, first, "PATCH", "/users/me", e2eRequest{body: map[string]string{"first_name": "Lifecycle", "phone": "+79991234567"}, csrf: a.csrf, origin: allowedOrigin})
 		expectHTTP(t, savedProfile, 200, "")
 		e.clearCooldown(t, email)
 		id, code = e.challenge(t, second, "/auth/login", email, "")
@@ -683,9 +348,9 @@ func TestAuthAccountsE2E(t *testing.T) {
 		budgetKey := "auth:verify:ip:127.0.0.1"
 		mustE2E(t, e.redis.Set(e.ctx, budgetKey, 200, time.Minute).Err())
 		check := httpdto.OTPVerificationRequest{ChallengeID: deleteID, Code: deleteCode}
-		known := e.request(t, raw, "POST", "/auth/verify", check, "", allowedOrigin)
-		unknown := e.request(t, raw, "POST", "/auth/verify", httpdto.OTPVerificationRequest{ChallengeID: uuid.New(), Code: deleteCode}, "", allowedOrigin)
-		protected := e.request(t, first, "DELETE", "/accounts/me", check, a.csrf, allowedOrigin)
+		known := e.request(t, raw, "POST", "/auth/verify", e2eRequest{body: check, origin: allowedOrigin})
+		unknown := e.request(t, raw, "POST", "/auth/verify", e2eRequest{body: httpdto.OTPVerificationRequest{ChallengeID: uuid.New(), Code: deleteCode}, origin: allowedOrigin})
+		protected := e.request(t, first, "DELETE", "/accounts/me", e2eRequest{body: check, csrf: a.csrf, origin: allowedOrigin})
 		for _, res := range []e2eResponse{known, unknown, protected} {
 			expectHTTP(t, res, 429, "rate_limit_exceeded")
 			if res.header.Get("Retry-After") == "" {
@@ -698,19 +363,19 @@ func TestAuthAccountsE2E(t *testing.T) {
 		mustE2E(t, e.redis.Del(e.ctx, budgetKey).Err())
 
 		otherPurpose := httpdto.OTPVerificationRequest{ChallengeID: loginID, Code: loginCode}
-		expectHTTP(t, e.request(t, first, "DELETE", "/accounts/me", otherPurpose, a.csrf, allowedOrigin), 400, "invalid_otp")
+		expectHTTP(t, e.request(t, first, "DELETE", "/accounts/me", e2eRequest{body: otherPurpose, csrf: a.csrf, origin: allowedOrigin}), 400, "invalid_otp")
 		del := httpdto.OTPVerificationRequest{ChallengeID: deleteID, Code: deleteCode}
-		expectHTTP(t, e.request(t, second, "DELETE", "/accounts/me", del, b.csrf, allowedOrigin), 400, "invalid_otp")
+		expectHTTP(t, e.request(t, second, "DELETE", "/accounts/me", e2eRequest{body: del, csrf: b.csrf, origin: allowedOrigin}), 400, "invalid_otp")
 		type concurrentPatchResult struct {
 			response e2eResponse
 			err      error
 		}
 		patchDone := make(chan concurrentPatchResult, 1)
 		go func() {
-			response, patchErr := e.send(first, "PATCH", "/users/me", map[string]string{"first_name": "Lifecycle"}, a.csrf, allowedOrigin)
+			response, patchErr := e.send(first, "PATCH", "/users/me", e2eRequest{body: map[string]string{"first_name": "Lifecycle"}, csrf: a.csrf, origin: allowedOrigin})
 			patchDone <- concurrentPatchResult{response, patchErr}
 		}()
-		expectHTTP(t, e.request(t, first, "DELETE", "/accounts/me", del, a.csrf, allowedOrigin), 204, "")
+		expectHTTP(t, e.request(t, first, "DELETE", "/accounts/me", e2eRequest{body: del, csrf: a.csrf, origin: allowedOrigin}), 204, "")
 		if err := afterDelete(); !errors.Is(err, accountsdomain.ErrAccountDeleted) {
 			t.Fatalf("stale write after delete: %v", err)
 		}
@@ -722,8 +387,8 @@ func TestAuthAccountsE2E(t *testing.T) {
 		} else {
 			expectHTTP(t, racedPatch.response, 401, "unauthorized")
 		}
-		expectHTTP(t, e.request(t, raw, "GET", "/users/me", nil, "", "", a.access), 401, "unauthorized")
-		expectHTTP(t, e.request(t, raw, "PATCH", "/users/me", map[string]string{"first_name": "Rejected"}, a.csrf, allowedOrigin, a.access), 401, "unauthorized")
+		expectHTTP(t, e.request(t, raw, "GET", "/users/me", e2eRequest{cookies: []*http.Cookie{a.access}}), 401, "unauthorized")
+		expectHTTP(t, e.request(t, raw, "PATCH", "/users/me", e2eRequest{body: map[string]string{"first_name": "Rejected"}, csrf: a.csrf, origin: allowedOrigin, cookies: []*http.Cookie{a.access}}), 401, "unauthorized")
 		var name *string
 		mustE2E(t, e.pool.QueryRow(e.ctx, "SELECT first_name FROM users.users WHERE id=$1", a.account.ID).Scan(&name))
 		if name == nil || *name != "Lifecycle" {
@@ -737,13 +402,13 @@ func TestAuthAccountsE2E(t *testing.T) {
 			t.Fatal("soft delete did not preserve identity or increment version")
 		}
 		for _, s := range []e2eSession{a, b} {
-			expectHTTP(t, e.request(t, raw, "GET", "/accounts/me", nil, "", "", s.access), 401, "unauthorized")
+			expectHTTP(t, e.request(t, raw, "GET", "/accounts/me", e2eRequest{cookies: []*http.Cookie{s.access}}), 401, "unauthorized")
 			_, err := e.redis.HGet(e.ctx, "auth:session:"+s.id.String(), "account_id").Result()
 			if err != redis.Nil {
 				t.Fatalf("session survived soft delete: %v", err)
 			}
 		}
-		expectHTTP(t, e.request(t, raw, "DELETE", "/accounts/me", del, a.csrf, allowedOrigin, a.access), 401, "unauthorized")
+		expectHTTP(t, e.request(t, raw, "DELETE", "/accounts/me", e2eRequest{body: del, csrf: a.csrf, origin: allowedOrigin, cookies: []*http.Cookie{a.access}}), 401, "unauthorized")
 		var again time.Time
 		mustE2E(t, e.pool.QueryRow(e.ctx, "SELECT deleted_at FROM auth.accounts WHERE id=$1", a.account.ID).Scan(&again))
 		if !again.Equal(deletedAt) {
@@ -760,7 +425,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 		}
 		e.clearCooldown(t, email)
 		before := e.mail.snapshot()
-		expectHTTP(t, e.request(t, raw, "POST", "/auth/register", httpdto.EmailRequest{Email: email}, "", allowedOrigin), 200, "")
+		expectHTTP(t, e.request(t, raw, "POST", "/auth/register", e2eRequest{body: httpdto.EmailRequest{Email: email}, origin: allowedOrigin}), 200, "")
 		if e.mail.snapshot() != before {
 			t.Fatal("reserved email received a new registration OTP")
 		}
@@ -793,13 +458,13 @@ func TestAuthAccountsE2E(t *testing.T) {
 			t.Fatalf("stale write after restore: %v", err)
 		}
 		checkHistory()
-		afterRestore := e.request(t, first, "GET", "/users/me", nil, "", "")
+		afterRestore := e.request(t, first, "GET", "/users/me", e2eRequest{})
 		expectHTTP(t, afterRestore, 200, "")
 		if !bytes.Equal(afterRestore.body, savedProfile.body) {
 			t.Fatal("restore changed profile")
 		}
-		expectHTTP(t, e.request(t, raw, "GET", "/accounts/me", nil, "", "", a.access), 401, "unauthorized")
-		expectHTTP(t, e.request(t, raw, "POST", "/auth/verify", otherPurpose, "", allowedOrigin), 400, "invalid_otp")
+		expectHTTP(t, e.request(t, raw, "GET", "/accounts/me", e2eRequest{cookies: []*http.Cookie{a.access}}), 401, "unauthorized")
+		expectHTTP(t, e.request(t, raw, "POST", "/auth/verify", e2eRequest{body: otherPurpose, origin: allowedOrigin}), 400, "invalid_otp")
 
 		// Age a deleted account through the fixture rather than waiting seven days.
 		_, err = e.pool.Exec(e.ctx, "UPDATE auth.accounts SET deleted_at=now()-interval '8 days', auth_version=auth_version+1 WHERE id=$1", a.account.ID)
@@ -838,10 +503,10 @@ func TestAuthAccountsE2E(t *testing.T) {
 		if !errors.Is(err, accountsdomain.ErrAccountAnonymized) {
 			t.Fatalf("update after anonymization: %v", err)
 		}
-		expectHTTP(t, e.request(t, raw, "GET", "/users/me", nil, "", "", restored.access), 401, "unauthorized")
+		expectHTTP(t, e.request(t, raw, "GET", "/users/me", e2eRequest{cookies: []*http.Cookie{restored.access}}), 401, "unauthorized")
 		e.clearCooldown(t, email)
 		before = e.mail.snapshot()
-		expectHTTP(t, e.request(t, raw, "POST", "/accounts/restore", httpdto.EmailRequest{Email: email}, "", allowedOrigin), 202, "")
+		expectHTTP(t, e.request(t, raw, "POST", "/accounts/restore", e2eRequest{body: httpdto.EmailRequest{Email: email}, origin: allowedOrigin}), 202, "")
 		if e.mail.snapshot() != before {
 			t.Fatal("anonymized email received restore OTP")
 		}
@@ -850,8 +515,8 @@ func TestAuthAccountsE2E(t *testing.T) {
 		id, code = e.challenge(t, newBrowser, "/auth/register", email, "")
 		replacement := e.verify(t, newBrowser, id, code)
 		checkHistory()
-		expectEmptyUsersProfile(t, e.request(t, newBrowser, "GET", "/users/me?account_id="+a.account.ID.String(), nil, "", ""), replacement.account.ID)
-		expectHTTP(t, e.request(t, raw, "PATCH", "/users/me", map[string]string{"first_name": "Old session"}, restored.csrf, allowedOrigin, restored.access), 401, "unauthorized")
+		expectEmptyUsersProfile(t, e.request(t, newBrowser, "GET", "/users/me?account_id="+a.account.ID.String(), e2eRequest{}), replacement.account.ID)
+		expectHTTP(t, e.request(t, raw, "PATCH", "/users/me", e2eRequest{body: map[string]string{"first_name": "Old session"}, csrf: restored.csrf, origin: allowedOrigin, cookies: []*http.Cookie{restored.access}}), 401, "unauthorized")
 		if replacement.account.ID == a.account.ID {
 			t.Fatal("registration reused old UUID")
 		}
@@ -868,10 +533,10 @@ func TestAuthAccountsE2E(t *testing.T) {
 		id, code = e.challenge(t, c, "/accounts/restore", email, "")
 		_, err = e.pool.Exec(e.ctx, "UPDATE auth.accounts SET deleted_at=now()-interval '7 days' WHERE id=$1", s.account.ID)
 		mustE2E(t, err)
-		expectHTTP(t, e.request(t, c, "POST", "/auth/verify", httpdto.OTPVerificationRequest{ChallengeID: id, Code: code}, "", allowedOrigin), 409, "account_state_conflict")
+		expectHTTP(t, e.request(t, c, "POST", "/auth/verify", e2eRequest{body: httpdto.OTPVerificationRequest{ChallengeID: id, Code: code}, origin: allowedOrigin}), 409, "account_state_conflict")
 		e.clearCooldown(t, email)
 		before := e.mail.snapshot()
-		expectHTTP(t, e.request(t, c, "POST", "/accounts/restore", httpdto.EmailRequest{Email: email}, "", allowedOrigin), 202, "")
+		expectHTTP(t, e.request(t, c, "POST", "/accounts/restore", e2eRequest{body: httpdto.EmailRequest{Email: email}, origin: allowedOrigin}), 202, "")
 		if e.mail.snapshot() != before {
 			t.Fatal("out-of-window account received OTP")
 		}
@@ -896,7 +561,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 			for range 2 {
 				go func() {
 					<-start
-					res, err := e.send(c, "POST", path, body, csrf, allowedOrigin, tokens...)
+					res, err := e.send(c, "POST", path, e2eRequest{body: body, csrf: csrf, origin: allowedOrigin, cookies: tokens})
 					done <- result{res, err}
 				}()
 			}
@@ -934,7 +599,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 		if len(rotated.cookies) != 2 || len(rejected.cookies) != 0 {
 			t.Fatal("refresh race returned unexpected cookies")
 		}
-		expectHTTP(t, e.request(t, c, "GET", "/accounts/me", nil, "", "", rotated.cookies[0]), 401, "unauthorized")
+		expectHTTP(t, e.request(t, c, "GET", "/accounts/me", e2eRequest{cookies: []*http.Cookie{rotated.cookies[0]}}), 401, "unauthorized")
 		sessions, err = e.redis.ZCard(e.ctx, "auth:account_sessions:"+verified.Account.ID.String()).Result()
 		mustE2E(t, err)
 		if sessions != 0 {
@@ -951,11 +616,11 @@ func TestAuthAccountsE2E(t *testing.T) {
 		e.pool.Close()
 		assertHealth(t, e, "ready", http.StatusServiceUnavailable)
 		assertHealth(t, e, "live", http.StatusOK)
-		expectHTTP(t, e.request(t, c, http.MethodGet, "/images/"+uuid.NewString(), nil, "", ""), 503, "service_unavailable")
-		expectHTTP(t, e.request(t, c, "POST", "/auth/register", httpdto.EmailRequest{Email: "pg-down@example.test"}, "", allowedOrigin), 503, "service_unavailable")
+		expectHTTP(t, e.request(t, c, http.MethodGet, "/images/"+uuid.NewString(), e2eRequest{}), 503, "service_unavailable")
+		expectHTTP(t, e.request(t, c, "POST", "/auth/register", e2eRequest{body: httpdto.EmailRequest{Email: "pg-down@example.test"}, origin: allowedOrigin}), 503, "service_unavailable")
 		mustE2E(t, e.redis.Close())
-		expectHTTP(t, e.request(t, c, "POST", "/auth/register", httpdto.EmailRequest{Email: "redis-down@example.test"}, "", allowedOrigin), 503, "service_unavailable")
-		expectHTTP(t, e.request(t, c, "POST", "/auth/verify", httpdto.OTPVerificationRequest{ChallengeID: uuid.New(), Code: "012345"}, "", allowedOrigin), 503, "service_unavailable")
+		expectHTTP(t, e.request(t, c, "POST", "/auth/register", e2eRequest{body: httpdto.EmailRequest{Email: "redis-down@example.test"}, origin: allowedOrigin}), 503, "service_unavailable")
+		expectHTTP(t, e.request(t, c, "POST", "/auth/verify", e2eRequest{body: httpdto.OTPVerificationRequest{ChallengeID: uuid.New(), Code: "012345"}, origin: allowedOrigin}), 503, "service_unavailable")
 	})
 }
 

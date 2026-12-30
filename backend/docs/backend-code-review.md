@@ -37,7 +37,7 @@ type UseCase struct {
 
 Прогон включает выдачу и погашение OTP, откат регистрации при сбое Users, вход, refresh rotation и replay, logout, CSRF, удаление, восстановление, `auth_version` и отзыв сессий. SHA-256 OpenAPI: `d0ed515c443b2d63a22828e45152f14245ac6f849df1babf3c957f066e204498`.
 
-Матрица оценок и фрагменты «до» ниже относятся к исходному ревью. Оставшиеся замечания после 25.19.2.4 — CR-08–CR-10 и CR-12.
+Матрица оценок и фрагменты «до» ниже относятся к исходному ревью. После 25.19.2.5 открыт CR-12, отложенный до реализации шаблонных модулей.
 
 ## 25.19.2.3 · Images Refactoring
 
@@ -276,6 +276,85 @@ Go 1.26.12. Счётчики включают верхнеуровневые т�
 - Публичный JSON decoder без проверки media type позволил бы случайно принять другие типы. `ReadJSON` сохраняет обязательную проверку, меняя только способ передачи причины вызывающему.
 - Изменение SQL переходов и общей политики JSON выходило бы за рамки рефакторинга.
 
+## 25.19.2.5 · App, Config & Tests Refactoring
+
+Baseline — `feature/users-images` на `58ee7b2`. Рабочее дерево и оба diff были пустыми. Отчёт предыдущего этапа фиксирует 978 passed, 0 failed, 0 skipped в полном integration race. Стандартный baseline race из чистого снимка HEAD дал 829 passed, 0 failed, 15 skipped. SHA-256 OpenAPI — `d0ed515c443b2d63a22828e45152f14245ac6f849df1babf3c957f066e204498`.
+
+### CR-08 — исправлен
+
+Раньше `Run` и `newE2EAPI` повторяли сборку Accounts, Users, Auth, Images и router. Теперь `assembleApplication` принимает проверенную конфигурацию, общие клиенты, почтовый provider и логгер. Она возвращает собранные сервисы, репозиторий Images для cleanup, анонимизатор и функцию создания router. Router связана с общими Auth, Accounts, Users и readiness. В точке создания маршрута передаётся источник Images, поэтому fault injection подставляет только его.
+
+```go
+app, err := assembleApplication(*cfg, deps, provider, log)
+if err != nil {
+    return err
+}
+stopImagesCleanup := startImagesCleanup(ctx, *cfg, app.images, app.imageRepo, log)
+defer stopImagesCleanup()
+
+anonymization := worker.NewAnonymization(app.anonymizer, log, cfg.Accounts.AnonymizationInterval, cfg.Accounts.AnonymizationBatchSize)
+stopAnonymization := startAnonymization(ctx, cfg.Accounts.AnonymizationEnabled, anonymization.Run, log)
+defer stopAnonymization()
+
+server := newHTTPServer(cfg.Server, app.router(app.images))
+return serveHTTP(ctx, server, cfg.Server.ShutdownTimeout, log)
+```
+
+После успешной сборки первым запускается Images Cleanup, затем Anonymization, затем HTTP. Ошибка сборки теперь возвращается до запуска любого worker. Deferred остановки ждут оба worker до закрытия Redis и PostgreSQL. `shared.New` сохраняет частичную очистку при ошибке S3. `serveHTTP` сохраняет bounded shutdown и принудительное закрытие при ошибке. Тесты проверяют отсутствующие зависимости, ошибку bind и вызов shutdown при отмене. Остановка Accounts worker и прерывание Images cleanup дополнительно проверяются существующими тестами. [Сборка](../internal/app/wiring.go) · [Run](../internal/app/app.go) · [Startup tests](../internal/app/wiring_test.go) · [Accounts worker](../internal/app/workers_test.go) · [Images worker](../internal/modules/images/worker/cleanup_test.go)
+
+E2E fixture разделяет запуск PostgreSQL/Redis/S3, миграции и конфигурацию. `newE2EAPI` подставляет mail capture, вызывает production wiring и запускает HTTPS через `httptest.NewTLSServer`. В HTTP helpers тело, raw JSON, CSRF, Origin и cookies теперь именованы. CookieJar создаётся отдельно для каждого browser client. Нестандартный Content-Type и proxy headers по-прежнему можно отправить через явный HTTP-запрос. Все имена существующих тестов, subtests, флаги и фильтры сохранены. [E2E fixture](../internal/app/e2e_fixture_test.go) · [Auth/Accounts E2E](../internal/app/auth_e2e_test.go) · [Users E2E](../internal/app/users_e2e_test.go) · [Images E2E](../internal/app/images_e2e_test.go) · [Images fault injection](../internal/app/images_pipeline_e2e_test.go)
+
+В E2E проверены fail/recover probes на реальных PostgreSQL, Redis и S3, включая HTTP readiness для S3 и PostgreSQL и независимость liveness. **Остаточный риск.** TLS fixture запускает свой HTTP server и управляет ресурсами теста. Она проверяет production wiring, а не целиком жизненный цикл `Run`. Тест shutdown проверяет отмену и вызов shutdown hook. Дренирование активного HTTP-запроса до таймаута отдельно не измерялось.
+
+### CR-09 — исправлен локально
+
+Раньше `meRepository` и `sessionStub` дополняли method set через nil embedded interface. Теперь каждый неожиданный вызов возвращает ошибку с именем тестового сценария и операции.
+
+```go
+func (sessionStub) Rotate(context.Context, usecase.SessionRotation) error {
+    return errors.New("Verify session stub: unexpected Rotate")
+}
+```
+
+Production interfaces сохранены. Images fault doubles по-прежнему делегируют остальные операции живому repository или storage. **Остаточный риск.** Изменение production-порта потребует явного обновления этих doubles. Другие fixtures остались вне области локального исправления. [Accounts double](../internal/modules/accounts/usecase/tests/me_test.go) · [Auth double](../internal/modules/auth/usecase/tests/verify_test.go)
+
+### CR-10 — исправлен
+
+Удалён `internal/app/accounts.go` вместе с `newAccountsHandler`. `accountshttp.NewHandler` вызывается напрямую в `assembleApplication`. Тесты HTTP-конфигурации парсят полный `Config` тем же `parseEnv`, что и production, и проверяют актуальную валидацию. `readServer` удалён. Старый тестовый `sendJSON` объединён с `send` через поле `raw`. **Остаточный риск.** HTTP config tests проверяют parser и validator раздельно, чтобы результат проверки HTTP-конфигурации не зависел от локального `.env`. [Server config](../internal/config/server.go) · [Config tests](../internal/config/config_test.go) · [HTTP fixture](../internal/app/e2e_fixture_test.go)
+
+### Инструкции и сохранённые границы
+
+В корне проекта и backend действующих `AGENTS.md` не было. Добавлен короткий [backend/AGENTS.md](../AGENTS.md) со ссылкой на Style Guide и правилами архитектуры, consumer interfaces, ресурсов, транзакций, интеграционных тестов, согласования API, commit и push.
+
+Сохранены существующие SDK adapters, `shared.Shared`, отдельные workers, transaction managers и router middleware. Общий DI-контейнер усложнил бы владение ресурсами при одном composition root. Общий worker runner скрыл бы разные точки остановки. Fluent request builder сделал бы сценарии HTTP менее явными. Шаблонные модули оставлены до CR-12. Исторические оценки относятся к исходному ревью.
+
+### Метрики
+
+Физические Go LOC, включая комментарии и пустые строки. Тестовые строки считаются по `*_test.go`, тесты по объявлениям `Test…` без subtests. Именованные production interfaces посчитаны отдельно.
+
+| Область | Production LOC | Test LOC | Interfaces | Test functions |
+| --- | ---: | ---: | ---: | ---: |
+| Backend | 8392 → 8432 | 12863 → 13031 | 37 → 37 | 160 → 162 |
+| App | 360 → 408 | 2686 → 2800 | 0 → 0 | 10 → 12 |
+| Config | 634 → 626 | 683 → 695 | 0 → 0 | 22 → 22 |
+| Accounts usecase | 226 → 226 | 236 → 263 | 4 → 4 | 3 → 3 |
+| Auth usecase | 1154 → 1154 | 1495 → 1510 | 11 → 11 | 13 → 13 |
+
+### Проверки
+
+Go 1.26.12. Счётчики включают верхнеуровневые тесты и subtests из `go test -json`.
+
+| Прогон | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| Чистый baseline race | 829 | 0 | 15 |
+| App и Config под race | 202 | 0 | 3 |
+| Config под race после уточнения assertions | 153 | 0 | 0 |
+| `go test -race -count=1 ./...` | 837 | 0 | 15 |
+| Полный integration race с PostgreSQL, Redis и S3 (Silo) | 986 | 0 | 0 |
+| `make test-e2e` | 50 | 0 | 0 |
+
+Пропуски относятся к выключенным интеграционным флагам. Прошли `gofmt`, `make fmt-check`, `git diff --check`, `make lint` (0 замечаний), `go vet ./...`, `go mod verify`, `make docs` и `make docker-check`. `cmp` подтвердил побайтовое совпадение OpenAPI, в котором 13 операций `/api/v1/` и два health endpoints. `govulncheck ./...` сообщил 0 достижимых уязвимостей.
+
 ## Executive summary
 
 Backend можно принимать от самостоятельного Middle Go Developer. Users читается почти целиком сверху вниз. Accounts ясно выражает жизненный цикл и момент фиксации транзакции. Images хорошо разделяет обработку, хранение и выдачу потока. Наибольшие затраты при передаче проекта возникнут в Auth, где настройки, обязательные зависимости и сценарии собраны в одном объекте, и в Images cleanup, где один цикл управляет тремя фазами с разными правилами продолжения.
@@ -448,7 +527,7 @@ Usecase проверяет запись и сверяет S3 metadata. Handler �
 
 **Выигрыш** Контракт показывает доступные данные и ownership, ошибочный DTO с object key невозможно вернуть случайно. **Риск** Средний. Сохранить закрытие при ошибке, request context, bounded copy, short body и `http.ErrAbortHandler`. Опциональное улучшение при касании этой границы.
 
-### CR-08 · P2 · E2E-сборка повторяет production wiring, сценарии спрятаны в одном suite
+### CR-08 · P2 · исправлен в 25.19.2.5 · E2E-сборка повторяет production wiring, сценарии спрятаны в одном suite
 
 [Production Run, 53–72](../internal/app/app.go#L53) · [newE2EAPI/TestAuthAccountsE2E, 308–381](../internal/app/auth_e2e_test.go#L308) · [E2E HTTP helpers, 143–215](../internal/app/auth_e2e_test.go#L143)
 
@@ -466,7 +545,7 @@ Production выполняет те же три шага с собственны�
 
 **Выигрыш** Проще локализовать ошибку в setup и меньше риск дрейфа между E2E и production. **Риск** Средний. Сохранить TLS/CookieJar, изоляцию состояния, имена фильтров CI и порядок остановки. Не запускать новый набор контейнеров на каждый subtest.
 
-### CR-09 · P2 · Embedded test ports скрывают неполную реализацию
+### CR-09 · P2 · исправлен в 25.19.2.5 · Embedded test ports скрывают неполную реализацию
 
 [Accounts meRepository, 14–21](../internal/modules/accounts/usecase/tests/me_test.go#L14) · [Auth sessionStub, 86–104](../internal/modules/auth/usecase/tests/verify_test.go#L86) · [Images uploadFaultRepo, 331–355](../internal/app/images_pipeline_e2e_test.go#L331)
 
@@ -485,9 +564,9 @@ type meRepository struct {
 
 **Выигрыш** Тест показывает ожидаемые вызовы и диагностирует изменение потока. **Риск** Низкий для локального fixture. Узкие порты должны отвечать разным production consumers, не каждой unit-ветке.
 
-### CR-10 · P3 · Мелкие обёртки и тестовый путь конфигурации затрудняют навигацию
+### CR-10 · P3 · исправлен в 25.19.2.5 · Мелкие обёртки и тестовый путь конфигурации затрудняют навигацию
 
-[app/accounts.go, 5–7](../internal/app/accounts.go#L5) · [config/server.go, 19–25](../internal/config/server.go#L19) · [config tests, 40–55](../internal/config/config_test.go#L40)
+`app/accounts.go:5–7` в исходном ревью · [config/server.go, 19–25](../internal/config/server.go#L19) · [config tests, 40–55](../internal/config/config_test.go#L40)
 
 **До**
 

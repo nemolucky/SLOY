@@ -56,10 +56,10 @@ func testUsersProfiles(t *testing.T, e *e2eAPI) {
 	session := e.verify(t, browser, id, code)
 	accountID := session.account.ID
 	get := func(t *testing.T) e2eResponse {
-		return e.request(t, browser, http.MethodGet, usersMe, nil, "", "")
+		return e.request(t, browser, http.MethodGet, usersMe, e2eRequest{})
 	}
 	patch := func(t *testing.T, body any) e2eResponse {
-		return e.request(t, browser, http.MethodPatch, usersMe, body, session.csrf, allowedOrigin)
+		return e.request(t, browser, http.MethodPatch, usersMe, e2eRequest{body: body, csrf: session.csrf, origin: allowedOrigin})
 	}
 	expectEmptyUsersProfile(t, get(t), accountID)
 
@@ -87,7 +87,7 @@ func testUsersProfiles(t *testing.T, e *e2eAPI) {
 			{"malformed", `{"first_name":`}, {"invalid value", `{"first_name":"Must not persist","phone":"invalid"}`},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				res, err := e.sendJSON(browser, http.MethodPatch, usersMe, []byte(tc.body), session.csrf, allowedOrigin)
+				res, err := e.send(browser, http.MethodPatch, usersMe, e2eRequest{raw: []byte(tc.body), csrf: session.csrf, origin: allowedOrigin})
 				mustE2E(t, err)
 				expectHTTP(t, res, 400, "invalid_request")
 				if !bytes.Equal(cleared.body, get(t).body) {
@@ -100,39 +100,39 @@ func testUsersProfiles(t *testing.T, e *e2eAPI) {
 	t.Run("authentication and isolation", func(t *testing.T) {
 		saved := get(t)
 		update := map[string]string{"first_name": "Rejected"}
-		expectHTTP(t, e.request(t, raw, http.MethodGet, usersMe, nil, "", ""), 401, "unauthorized")
-		expectHTTP(t, e.request(t, raw, http.MethodPatch, usersMe, update, session.csrf, allowedOrigin), 401, "unauthorized")
+		expectHTTP(t, e.request(t, raw, http.MethodGet, usersMe, e2eRequest{}), 401, "unauthorized")
+		expectHTTP(t, e.request(t, raw, http.MethodPatch, usersMe, e2eRequest{body: update, csrf: session.csrf, origin: allowedOrigin}), 401, "unauthorized")
 		expired, err := e.jwt.IssueTokenPair(accountID, session.id, session.account.Role, time.Now().Add(-16*time.Minute))
 		mustE2E(t, err)
 		expiredAccess := &http.Cookie{Name: cookies.AccessCookieName, Value: string(expired.AccessToken)}
-		expectHTTP(t, e.request(t, raw, http.MethodGet, usersMe, nil, "", "", expiredAccess), 401, "unauthorized")
-		expectHTTP(t, e.request(t, raw, http.MethodPatch, usersMe, update, session.csrf, allowedOrigin, expiredAccess), 401, "unauthorized")
+		expectHTTP(t, e.request(t, raw, http.MethodGet, usersMe, e2eRequest{cookies: []*http.Cookie{expiredAccess}}), 401, "unauthorized")
+		expectHTTP(t, e.request(t, raw, http.MethodPatch, usersMe, e2eRequest{body: update, csrf: session.csrf, origin: allowedOrigin, cookies: []*http.Cookie{expiredAccess}}), 401, "unauthorized")
 
 		for _, tc := range []struct{ csrf, origin, code string }{
 			{"", allowedOrigin, "csrf_invalid"}, {"incorrect", allowedOrigin, "csrf_invalid"},
 			{session.csrf, "https://untrusted.example.test", "origin_not_allowed"},
 		} {
-			expectHTTP(t, e.request(t, browser, http.MethodPatch, usersMe, update, tc.csrf, tc.origin), 403, tc.code)
+			expectHTTP(t, e.request(t, browser, http.MethodPatch, usersMe, e2eRequest{body: update, csrf: tc.csrf, origin: tc.origin}), 403, tc.code)
 		}
 
 		id, code := e.challenge(t, other, "/auth/register", "users-other@example.test", "")
 		second := e.verify(t, other, id, code)
 		spoofedPath := usersMe + "?account_id=" + accountID.String()
-		expectEmptyUsersProfile(t, e.request(t, other, http.MethodGet, spoofedPath, nil, "", ""), second.account.ID)
-		expectHTTP(t, e.request(t, other, http.MethodPatch, usersMe, map[string]any{"id": accountID, "first_name": "Rejected"}, second.csrf, allowedOrigin), 400, "invalid_request")
-		secondUpdate := e.request(t, other, http.MethodPatch, spoofedPath, map[string]string{"first_name": "Другой"}, second.csrf, allowedOrigin)
+		expectEmptyUsersProfile(t, e.request(t, other, http.MethodGet, spoofedPath, e2eRequest{}), second.account.ID)
+		expectHTTP(t, e.request(t, other, http.MethodPatch, usersMe, e2eRequest{body: map[string]any{"id": accountID, "first_name": "Rejected"}, csrf: second.csrf, origin: allowedOrigin}), 400, "invalid_request")
+		secondUpdate := e.request(t, other, http.MethodPatch, spoofedPath, e2eRequest{body: map[string]string{"first_name": "Другой"}, csrf: second.csrf, origin: allowedOrigin})
 		secondProfile := readUsersProfile(t, secondUpdate, second.account.ID)
 		if secondProfile.FirstName == nil || *secondProfile.FirstName != "Другой" || !bytes.Equal(saved.body, get(t).body) {
 			t.Fatal("updates were not isolated by principal")
 		}
 		_, err = e.pool.Exec(e.ctx, "UPDATE auth.accounts SET status='blocked' WHERE id=$1", second.account.ID)
 		mustE2E(t, err)
-		expectHTTP(t, e.request(t, other, http.MethodGet, usersMe, nil, "", ""), 403, "account_forbidden")
-		expectHTTP(t, e.request(t, other, http.MethodPatch, usersMe, update, second.csrf, allowedOrigin), 403, "account_forbidden")
+		expectHTTP(t, e.request(t, other, http.MethodGet, usersMe, e2eRequest{}), 403, "account_forbidden")
+		expectHTTP(t, e.request(t, other, http.MethodPatch, usersMe, e2eRequest{body: update, csrf: second.csrf, origin: allowedOrigin}), 403, "account_forbidden")
 
-		expectHTTP(t, e.request(t, browser, http.MethodPost, "/auth/logout", nil, session.csrf, allowedOrigin), 204, "")
-		expectHTTP(t, e.request(t, raw, http.MethodGet, usersMe, nil, "", "", session.access), 401, "unauthorized")
-		expectHTTP(t, e.request(t, raw, http.MethodPatch, usersMe, update, session.csrf, allowedOrigin, session.access), 401, "unauthorized")
+		expectHTTP(t, e.request(t, browser, http.MethodPost, "/auth/logout", e2eRequest{csrf: session.csrf, origin: allowedOrigin}), 204, "")
+		expectHTTP(t, e.request(t, raw, http.MethodGet, usersMe, e2eRequest{cookies: []*http.Cookie{session.access}}), 401, "unauthorized")
+		expectHTTP(t, e.request(t, raw, http.MethodPatch, usersMe, e2eRequest{body: update, csrf: session.csrf, origin: allowedOrigin, cookies: []*http.Cookie{session.access}}), 401, "unauthorized")
 		e.clearCooldown(t, email)
 		id, code = e.challenge(t, browser, "/auth/login", email, "")
 		session = e.verify(t, browser, id, code)
@@ -153,7 +153,7 @@ func testUsersProfiles(t *testing.T, e *e2eAPI) {
 			for _, update := range updates {
 				go func() {
 					<-start
-					response, err := e.send(browser, http.MethodPatch, usersMe, update, session.csrf, allowedOrigin)
+					response, err := e.send(browser, http.MethodPatch, usersMe, e2eRequest{body: update, csrf: session.csrf, origin: allowedOrigin})
 					results <- result{response, err}
 				}()
 			}

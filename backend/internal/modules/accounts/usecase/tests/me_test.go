@@ -12,12 +12,39 @@ import (
 )
 
 type meRepository struct {
-	usecase.Repository
 	get func(context.Context, uuid.UUID) (*domain.Account, error)
 }
 
 func (r meRepository) GetByID(ctx context.Context, id uuid.UUID) (*domain.Account, error) {
 	return r.get(ctx, id)
+}
+
+func (meRepository) Create(context.Context, string) (*domain.Account, error) {
+	return nil, errors.New("Me test: unexpected Create")
+}
+
+func (meRepository) GetByEmail(context.Context, string) (*domain.Account, error) {
+	return nil, errors.New("Me test: unexpected GetByEmail")
+}
+
+func (meRepository) SoftDelete(context.Context, uuid.UUID, time.Time, int64) (*domain.Account, error) {
+	return nil, errors.New("Me test: unexpected SoftDelete")
+}
+
+func (meRepository) Restore(context.Context, uuid.UUID, time.Time, time.Time, int64) (*domain.Account, error) {
+	return nil, errors.New("Me test: unexpected Restore")
+}
+
+func (meRepository) GetForUpdate(context.Context, uuid.UUID) (*domain.Account, error) {
+	return nil, errors.New("Me test: unexpected GetForUpdate")
+}
+
+func (meRepository) ListPendingAnonymization(context.Context, time.Time, int, *usecase.AnonymizationCandidate) ([]usecase.AnonymizationCandidate, error) {
+	return nil, errors.New("Me test: unexpected ListPendingAnonymization")
+}
+
+func (meRepository) Anonymize(context.Context, uuid.UUID, time.Time, time.Time) (*domain.Account, error) {
+	return nil, errors.New("Me test: unexpected Anonymize")
 }
 
 func TestMe(t *testing.T) {

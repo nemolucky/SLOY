@@ -164,8 +164,8 @@ func testImagesPipeline(t *testing.T, e *e2eAPI, accountID uuid.UUID, uploader *
 		private, err := e.images.Upload(e.ctx, accountID, domain.VisibilityPrivate, bytes.NewReader(opaqueData))
 		mustE2E(t, err)
 		path := "/images/" + private.ID.String()
-		outside := e.request(t, public, http.MethodGet, path, nil, "", "")
-		owner := e.request(t, uploader, http.MethodGet, path, nil, "", "")
+		outside := e.request(t, public, http.MethodGet, path, e2eRequest{})
+		owner := e.request(t, uploader, http.MethodGet, path, e2eRequest{})
 		expectHTTP(t, outside, 404, "not_found")
 		expectHTTP(t, owner, 404, "not_found")
 		if !bytes.Equal(owner.body, outside.body) {
@@ -182,13 +182,13 @@ func testImagesPipeline(t *testing.T, e *e2eAPI, accountID uuid.UUID, uploader *
 		if got := e.verify(t, admin, id, code).account.Role; got != "admin" {
 			t.Fatalf("admin fixture has role %s", got)
 		}
-		adminResult := e.request(t, admin, http.MethodGet, path, nil, "", "")
+		adminResult := e.request(t, admin, http.MethodGet, path, e2eRequest{})
 		expectHTTP(t, adminResult, 404, "not_found")
 		if !bytes.Equal(adminResult.body, outside.body) {
 			t.Fatal("private response changed for admin")
 		}
 
-		expectHTTP(t, e.request(t, public, http.MethodGet, "/images/invalid", nil, "", ""), 400, "invalid_request")
+		expectHTTP(t, e.request(t, public, http.MethodGet, "/images/invalid", e2eRequest{}), 400, "invalid_request")
 		ready, err := e.images.Upload(e.ctx, accountID, domain.VisibilityPublic, bytes.NewReader(opaqueData))
 		mustE2E(t, err)
 		// Use the production router with a delayed reader wrapping a real S3 stream.
@@ -250,7 +250,7 @@ func testImagesPipeline(t *testing.T, e *e2eAPI, accountID uuid.UUID, uploader *
 		}
 
 		mustE2E(t, objects.Delete(e.ctx, ready.ObjectKey))
-		expectHTTP(t, e.request(t, public, http.MethodGet, "/images/"+ready.ID.String(), nil, "", ""), 500, "internal_error")
+		expectHTTP(t, e.request(t, public, http.MethodGet, "/images/"+ready.ID.String(), e2eRequest{}), 500, "internal_error")
 	})
 	t.Run("link transaction overlaps logical deletion", func(t *testing.T) {
 		ready, err := e.images.Upload(e.ctx, accountID, domain.VisibilityPublic, bytes.NewReader(opaqueData))

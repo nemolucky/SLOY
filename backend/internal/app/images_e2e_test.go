@@ -75,7 +75,7 @@ func testImagesUseCase(t *testing.T, e *e2eAPI) {
 		t.Fatal("served image dimensions differ")
 	}
 	mustE2E(t, response.Body.Close())
-	expectHTTP(t, e.request(t, public, http.MethodGet, "/images/"+uuid.NewString(), nil, "", ""), 404, "not_found")
+	expectHTTP(t, e.request(t, public, http.MethodGet, "/images/"+uuid.NewString(), e2eRequest{}), 404, "not_found")
 
 	if _, err := e.images.Delete(e.ctx, created.ID); !errors.Is(err, domain.ErrInvalidImageTransition) {
 		t.Fatalf("ready image deletion: %v", err)
@@ -111,10 +111,10 @@ func testImageCleanup(t *testing.T, e *e2eAPI, uploader uuid.UUID, ready *domain
 		}
 	}
 	anon := e.client(t, false)
-	expectHTTP(t, e.request(t, anon, http.MethodGet, "/images/"+pending.ID.String(), nil, "", ""), 404, "not_found")
+	expectHTTP(t, e.request(t, anon, http.MethodGet, "/images/"+pending.ID.String(), e2eRequest{}), 404, "not_found")
 	_, err = e.images.Delete(ctx, pending.ID)
 	mustE2E(t, err)
-	expectHTTP(t, e.request(t, anon, http.MethodGet, "/images/"+pending.ID.String(), nil, "", ""), 404, "not_found")
+	expectHTTP(t, e.request(t, anon, http.MethodGet, "/images/"+pending.ID.String(), e2eRequest{}), 404, "not_found")
 	changed, err := e.images.CleanupObject(ctx, pending.ID)
 	mustE2E(t, err)
 	if changed {
