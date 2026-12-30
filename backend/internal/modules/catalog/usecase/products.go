@@ -20,9 +20,6 @@ func (u *UseCase) CreateProduct(ctx context.Context, in CreateProductInput) (dom
 	if _, err = domain.NewGallery(in.ImageIDs); err != nil {
 		return domain.ProductDetails{}, err
 	}
-	if len(in.ImageIDs) > 0 {
-		return domain.ProductDetails{}, ErrImagesProtocolRequired
-	}
 	if in.Nutrition != nil {
 		if err = in.Nutrition.Validate(); err != nil {
 			return domain.ProductDetails{}, err
@@ -41,6 +38,14 @@ func (u *UseCase) CreateProduct(ctx context.Context, in CreateProductInput) (dom
 		created, err := u.repo.CreateProduct(ctx, product)
 		if err != nil {
 			return err
+		}
+		if len(in.ImageIDs) > 0 {
+			if err := u.images.LockPublicAttachments(ctx, in.ImageIDs, in.ImageIDs); err != nil {
+				return err
+			}
+			if err := u.repo.ReplaceProductGallery(ctx, created.ID, in.ImageIDs); err != nil {
+				return err
+			}
 		}
 		if in.Nutrition != nil && !in.Nutrition.Empty() {
 			if err = u.repo.UpsertNutrition(ctx, created.ID, *in.Nutrition); err != nil {
@@ -108,10 +113,14 @@ func (u *UseCase) UpdateProduct(ctx context.Context, id uuid.UUID, in UpdateProd
 		if next.IsActive && (activate || in.CategoryIDs.Present) && !effective {
 			return ErrPublicationRequirements
 		}
-		if activate {
-			// This metadata can explain failed prerequisites. It cannot
-			// authorize publication without the Images lock protocol.
-			return u.checkPublicationImages(ctx, id, before.Images)
+		gallery, galleryChanged, err := u.prepareGallery(ctx, before.Images, in.ImageIDs, activate, next.IsActive)
+		if err != nil {
+			return err
+		}
+		if galleryChanged {
+			if err := u.repo.ReplaceProductGallery(ctx, id, gallery); err != nil {
+				return err
+			}
 		}
 
 		nutritionChanged := !nutritionEqual(before.Nutrition, nutrition)
@@ -133,7 +142,7 @@ func (u *UseCase) UpdateProduct(ctx context.Context, id uuid.UUID, in UpdateProd
 		switch {
 		case !sameProductFields(current, next):
 			_, err = u.repo.UpdateProduct(ctx, next)
-		case nutritionChanged || membershipsChanged:
+		case nutritionChanged || membershipsChanged || galleryChanged:
 			_, err = u.repo.TouchProduct(ctx, id)
 		default:
 			result = before
@@ -169,7 +178,6 @@ func (in UpdateProductInput) validate() error {
 		if _, err := domain.NewGallery(*in.ImageIDs.Value); err != nil {
 			return err
 		}
-		return ErrImagesProtocolRequired
 	}
 	return nil
 }
@@ -219,20 +227,6 @@ func (u *UseCase) memberships(ctx context.Context, ids []uuid.UUID) (bool, error
 		return false, errors.Join(ErrInvalidMembership, domain.ErrCategoryNotFound)
 	}
 	return slices.ContainsFunc(rows, func(c domain.CategoryState) bool { return c.EffectiveActive }), nil
-}
-
-func (u *UseCase) checkPublicationImages(ctx context.Context, id uuid.UUID, images []domain.ProductImage) error {
-	if len(images) == 0 || len(images) > 5 {
-		return ErrPublicationRequirements
-	}
-	metadata, err := u.repo.GalleryMetadata(ctx, []uuid.UUID{id})
-	if err != nil {
-		return err
-	}
-	if !slices.ContainsFunc(metadata, func(m domain.GalleryMetadata) bool { return m.Visibility == "public" && m.Status == "ready" }) {
-		return ErrPublicationRequirements
-	}
-	return ErrImagesProtocolRequired
 }
 
 func sameProductFields(a, b domain.Product) bool {

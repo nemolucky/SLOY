@@ -76,7 +76,7 @@ func TestUploadSlotSpansPutAndCompensation(t *testing.T) {
 		t.Fatal(err)
 	}
 	slots := slowUploadStorage{putStarted: make(chan struct{}), deleteStarted: make(chan struct{}), putDone: make(chan struct{}), deleteDone: make(chan struct{}), failure: errors.New("slow S3 failed")}
-	svc := usecase.New(&slotRepo{}, slots, p)
+	svc := usecase.New(&slotRepo{}, slots, p, nil)
 	done := make(chan error, 1)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

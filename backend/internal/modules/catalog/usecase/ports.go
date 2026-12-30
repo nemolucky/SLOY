@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/catalog/domain"
+	imagedomain "github.com/nemolucky/SLOY/backend/internal/modules/images/domain"
 )
 
 type TransactionManager interface {
@@ -29,9 +30,15 @@ type Repository interface {
 	ReplaceProductCategories(context.Context, uuid.UUID, []uuid.UUID) error
 	UpsertNutrition(context.Context, uuid.UUID, domain.Nutrition) error
 	DeleteNutrition(context.Context, uuid.UUID) error
-	GalleryMetadata(context.Context, []uuid.UUID) ([]domain.GalleryMetadata, error)
+	ReplaceProductGallery(context.Context, uuid.UUID, []uuid.UUID) error
 	ListPublicProducts(context.Context, domain.ListFilter) (domain.ProductPage, error)
 	ListAdminProducts(context.Context, domain.ListFilter, *bool) (domain.ProductPage, error)
 	GetPublicProductDetails(context.Context, uuid.UUID) (domain.ProductDetails, error)
 	GetAdminProductDetails(context.Context, uuid.UUID) (domain.ProductDetails, error)
+}
+
+type Images interface {
+	LockPublicAttachments(ctx context.Context, affected, retained []uuid.UUID) error
+	DeletePublicReady(context.Context, uuid.UUID) error
+	ListPublicReady(context.Context, bool, int, int) ([]imagedomain.PublicImageEntry, error)
 }

@@ -62,7 +62,7 @@
 
 ### UI-SA-08 · Cleanup DDL требует согласованного rollout
 
-При Upgrade старые бинарники, которые ещё вызывают прежний MarkDeleted, не передают `deleted_at` и получают CHECK violation. При запуске нового клиента до Up новые SELECT/RETURNING получают ошибку отсутствующего столбца. Одноразовая транзакция ALTER, backfill и CREATE INDEX может блокировать записи на большом `media.images`. На fixtures проверены Up/Down/Up и консервативный backfill, не смешанный rollout и не долгие блокировки на production объёме. Нужен порядок rollout и rollback с остановкой несовместимых писателей и оценкой времени миграции. Down теряет новые отметки, поэтому последующий Up может снова консервативно исключить старые deleted. [Миграция](../migrations/20261229180000_sloy_image_cleanup.sql#L1) · [MarkDeleted](../internal/modules/images/repository/sql/mark_deleted.sql#L1)
+При Upgrade старые бинарники, которые ещё вызывают прежний MarkDeleted, не передают `deleted_at` и получают CHECK violation. При запуске нового клиента до Up новые SELECT/RETURNING получают ошибку отсутствующего столбца. Одноразовая транзакция ALTER, backfill и CREATE INDEX может блокировать записи на большом `media.images`. На fixtures проверены Up/Down/Up и консервативный backfill, не смешанный rollout и не долгие блокировки на production объёме. Нужен порядок rollout и rollback с остановкой несовместимых писателей и оценкой времени миграции. Down теряет новые отметки, поэтому последующий Up может снова консервативно исключить старые deleted. [Миграция](../migrations/20261229180000_sloy_image_cleanup.sql#L1) · [Текущий SQL удаления](../internal/modules/images/repository/attachments.go)
 
 ### UI-SA-09 · неоднозначные имена ключей PATCH
 
@@ -187,3 +187,16 @@ Git-скан Gitleaks с редактированием вывода прове�
 | Merge в main | Ready with limitations | Текущие контракты fail closed для private и ready delete. Нужны обычный CI и согласованный rollout DDL. |
 | Интеграция Catalog и Chat | Not Ready | Внутренний Upload пригоден для разработки ограниченных сценариев. Полная интеграция требует авторизации private, протокола привязки и безопасного удаления. |
 | Production | Not Ready | Открыты гарантии cleanup, границы storage и публичного ingress, а также применимые эксплуатационные вопросы Auth/Accounts. |
+
+
+## Статус после 26.7
+
+| Finding | Статус | Покрытие и остаточный риск |
+| --- | --- | --- |
+| UI-SA-02 | Partially Fixed | Fail-safe для uncertain Put сохранён. Поздняя запись по-прежнему требует отдельной reconciliation. |
+| UI-SA-03 | Partially Fixed | Catalog writer и Images delete используют общий UUID-ordered row-lock протокол, а cleanup работает с committed deleted. PostgreSQL-сценарии покрывают оба исхода attach/delete, rollback, отмену и одновременную привязку. SQL fixtures для Chat доказывают обнаружение ссылок. Будущие Chat writers обязаны реализовать и проверить протокол. Прямой SQL вне протокола остаётся риском. |
+| UI-SA-04 | Open | Версионирование и Object Lock production bucket требуют аттестации. |
+| UI-SA-05 | Open | Приватность production bucket и фактические права доступа требуют аттестации. |
+| UI-SA-07 | Fixed | Сквозной лимит существующего Upload сохраняется. До внешнего HTTP upload требуется проверить ingress budget под нагрузкой. |
+
+[PostgreSQL-тесты](../internal/modules/catalog/usecase/tests/images_test.go) · [S3 E2E](../internal/app/images_pipeline_e2e_test.go) · [Контракт и порядок блокировок](catalog-architecture.md)

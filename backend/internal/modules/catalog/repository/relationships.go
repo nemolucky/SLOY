@@ -80,7 +80,8 @@ func (r *Postgres) GalleryMetadata(ctx context.Context, products []uuid.UUID) ([
 }
 
 // ReplaceProductGallery is a persistence primitive. Callers must acquire product
-// and affected image locks and check image lifecycle before calling it.
+// and the image lifecycle locks required by the mutation. Pure reorder only
+// needs the product lock because it keeps every existing reference.
 func (r *Postgres) ReplaceProductGallery(ctx context.Context, id uuid.UUID, ids []uuid.UUID) error {
 	db, err := r.transaction(ctx)
 	if err != nil {

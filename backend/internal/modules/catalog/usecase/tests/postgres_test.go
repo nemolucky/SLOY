@@ -12,6 +12,9 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/catalog/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/catalog/repository"
 	"github.com/nemolucky/SLOY/backend/internal/modules/catalog/usecase"
+	imagedomain "github.com/nemolucky/SLOY/backend/internal/modules/images/domain"
+	imagerepo "github.com/nemolucky/SLOY/backend/internal/modules/images/repository"
+	imageusecase "github.com/nemolucky/SLOY/backend/internal/modules/images/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 )
@@ -39,7 +42,8 @@ func TestCatalogUseCasePostgres(t *testing.T) {
 	pool := testutil.DisposablePostgres(t, ctx)
 	repo := repository.NewPostgres(pool)
 	tx := postgres.NewRootTxManager(pool)
-	u := usecase.New(repo, tx)
+	images := imageusecase.New(imagerepo.NewPostgres(pool), nil, nil, tx)
+	u := usecase.New(repo, tx, images)
 	category := func(t *testing.T, name string, parent *uuid.UUID) *usecase.CategoryNode {
 		t.Helper()
 		c, err := u.CreateCategory(ctx, usecase.CreateCategoryInput{Title: name, ParentID: parent})
@@ -141,27 +145,23 @@ func TestCatalogUseCasePostgres(t *testing.T) {
 		want(t, err, usecase.ErrInvalidMembership)
 		_, err = u.UpdateProduct(ctx, p.ID, usecase.UpdateProductInput{IsActive: value(true)})
 		want(t, err, usecase.ErrPublicationRequirements)
-		_, err = u.UpdateProduct(ctx, p.ID, usecase.UpdateProductInput{IsActive: value(false), CategoryIDs: value([]uuid.UUID{}), ImageIDs: value([]uuid.UUID{})})
-		want(t, err, usecase.ErrImagesProtocolRequired)
 		stored, err := u.GetAdminProduct(ctx, p.ID)
 		must(t, err)
 		if stored.Price != 100 || len(stored.Categories) != 1 {
 			t.Fatal("rejected mutation persisted partial fields")
 		}
 
-		// Install a public image as a fixture. This does not exercise safe attachment.
 		var owner, image uuid.UUID
 		must(t, pool.QueryRow(ctx, "INSERT INTO auth.accounts(email) VALUES ('catalog-usecase@example.test') RETURNING id").Scan(&owner))
 		must(t, pool.QueryRow(ctx, `INSERT INTO media.images(uploaded_by,object_key,content_type,size_bytes,visibility,status,upload_completed)
 		 VALUES ($1,'usecase-fixture','image/jpeg',100,'public','ready',true) RETURNING id`, owner).Scan(&image))
-		_, err = u.CreateProduct(ctx, usecase.CreateProductInput{Title: "Gated", Price: 1, Unit: domain.UnitPiece, ImageIDs: []uuid.UUID{image}})
-		want(t, err, usecase.ErrImagesProtocolRequired)
-		_, err = pool.Exec(ctx, "INSERT INTO catalog.product_images(product_id,image_id) VALUES ($1,$2)", p.ID, image)
+		reused := product(t, usecase.CreateProductInput{ImageIDs: []uuid.UUID{image}})
+		if len(reused.Images) != 1 || reused.IsActive {
+			t.Fatalf("create with reusable gallery: %+v", reused)
+		}
+		_, err = u.UpdateProduct(ctx, p.ID, usecase.UpdateProductInput{IsActive: value(true), ImageIDs: value([]uuid.UUID{image})})
 		must(t, err)
-		_, err = u.UpdateProduct(ctx, p.ID, usecase.UpdateProductInput{IsActive: value(true)})
-		want(t, err, usecase.ErrImagesProtocolRequired)
-		_, err = pool.Exec(ctx, "UPDATE catalog.products SET is_active=true WHERE id=$1", p.ID)
-		must(t, err)
+		want(t, images.DeletePublicReady(ctx, image), imagedomain.ErrImageReferenced)
 		page, err := u.ListPublicProducts(ctx, usecase.ProductListFilter{Limit: pointer(1)})
 		must(t, err)
 		if len(page.Items) != 1 || page.Items[0].ID != p.ID || page.HasMore {
@@ -347,7 +347,7 @@ func testRollback(t *testing.T, ctx context.Context, pool *pgxpool.Pool, repo *r
 	c, err := u.CreateCategory(ctx, usecase.CreateCategoryInput{Title: "Rollback category"})
 	must(t, err)
 	kcal := int32(100)
-	broken := usecase.New(writeFault{Repository: repo, failAt: "categories", failure: failure}, tx)
+	broken := usecase.New(writeFault{Repository: repo, failAt: "categories", failure: failure}, tx, nil)
 	_, err = broken.CreateProduct(ctx, usecase.CreateProductInput{Title: "Rollback create", Price: 1, Unit: domain.UnitPiece,
 		CategoryIDs: []uuid.UUID{c.ID}, Nutrition: &domain.Nutrition{Calories: &kcal}})
 	want(t, err, failure)
@@ -368,7 +368,7 @@ func testRollback(t *testing.T, ctx context.Context, pool *pgxpool.Pool, repo *r
 		{"read updated", usecase.UpdateProductInput{Price: value(int64(777)), Nutrition: value(usecase.NutritionUpdate{Calories: value(kcal)})}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			failing := usecase.New(writeFault{Repository: repo, failAt: tc.name, failure: failure}, tx)
+			failing := usecase.New(writeFault{Repository: repo, failAt: tc.name, failure: failure}, tx, nil)
 			result, err := failing.UpdateProduct(ctx, p.ID, tc.input)
 			want(t, err, failure)
 			if result.ID != uuid.Nil {

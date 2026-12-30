@@ -13,16 +13,16 @@ var (
 	ErrCategoryDepthExceeded   = errors.New("category depth exceeded")
 	ErrInvalidMembership       = errors.New("invalid category membership")
 	ErrPublicationRequirements = errors.New("publication requirements not met")
-	ErrImagesProtocolRequired  = errors.New("catalog Images reference protocol is required")
 )
 
 type UseCase struct {
-	repo Repository
-	tx   TransactionManager
+	repo   Repository
+	tx     TransactionManager
+	images Images
 }
 
-func New(repo Repository, tx TransactionManager) *UseCase {
-	return &UseCase{repo: repo, tx: tx}
+func New(repo Repository, tx TransactionManager, images Images) *UseCase {
+	return &UseCase{repo: repo, tx: tx, images: images}
 }
 
 func (u *UseCase) write(ctx context.Context, fn func(context.Context) error) error {

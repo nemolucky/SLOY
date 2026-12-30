@@ -12,6 +12,7 @@ import (
 func field[T any](v T) Field[T] { return Field[T]{Present: true, Value: &v} }
 
 func TestUpdateCommand(t *testing.T) {
+	id := uuid.New()
 	for _, tc := range []struct {
 		name  string
 		input UpdateProductInput
@@ -23,7 +24,11 @@ func TestUpdateCommand(t *testing.T) {
 		{"clear categories", UpdateProductInput{CategoryIDs: field([]uuid.UUID{})}, nil},
 		{"duplicate membership", UpdateProductInput{CategoryIDs: field([]uuid.UUID{uuid.Nil, uuid.Nil})}, domain.ErrInvalidCategoryIDs},
 		{"empty nutrition object", UpdateProductInput{Nutrition: field(NutritionUpdate{})}, ErrInvalidUpdate},
-		{"image clear requires protocol", UpdateProductInput{IsActive: field(false), ImageIDs: field([]uuid.UUID{})}, ErrImagesProtocolRequired},
+		{"null images", UpdateProductInput{ImageIDs: Field[[]uuid.UUID]{Present: true}}, ErrInvalidUpdate},
+		{"duplicate images", UpdateProductInput{ImageIDs: field([]uuid.UUID{id, id})}, domain.ErrInvalidImageIDs},
+		{"nil image", UpdateProductInput{ImageIDs: field([]uuid.UUID{uuid.Nil})}, domain.ErrInvalidImageIDs},
+		{"too many images", UpdateProductInput{ImageIDs: field(make([]uuid.UUID, 6))}, domain.ErrImageLimitExceeded},
+		{"image clear", UpdateProductInput{IsActive: field(false), ImageIDs: field([]uuid.UUID{})}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tc.input.validate(); !errors.Is(err, tc.want) {
@@ -79,7 +84,7 @@ func (createRepo) GetAdminProductDetails(_ context.Context, id uuid.UUID) (domai
 
 func TestCommitFailureDoesNotReturnProduct(t *testing.T) {
 	failure := errors.New("commit failed")
-	u := New(createRepo{}, commitFailure{err: failure})
+	u := New(createRepo{}, commitFailure{err: failure}, nil)
 	p, err := u.CreateProduct(t.Context(), CreateProductInput{Title: "Cake", Price: 1, Unit: domain.UnitPiece})
 	if !errors.Is(err, failure) || p.ID != uuid.Nil {
 		t.Fatalf("uncommitted product returned: %+v, %v", p, err)

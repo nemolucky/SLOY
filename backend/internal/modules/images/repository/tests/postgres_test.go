@@ -62,6 +62,20 @@ func TestImagesPostgres(t *testing.T) {
 		return image
 	}
 
+	// Fixture-only transition for states that deliberately bypass lifecycle policy.
+	forceDeleted := func(ctx context.Context, id uuid.UUID) (*domain.Image, error) {
+		db, err := postgres.Executor(ctx, pool)
+		if err != nil {
+			return nil, err
+		}
+		_, err = db.Exec(ctx, `UPDATE media.images SET status='deleted', updated_at=statement_timestamp(),
+   deleted_at=statement_timestamp() WHERE id=$1 AND status IN ('pending','ready')`, id)
+		if err != nil {
+			return nil, err
+		}
+		return repo.GetByID(ctx, id)
+	}
+
 	t.Run("pending, scan and database constraints", func(t *testing.T) {
 		image := create(t)
 		if image.ID == uuid.Nil || image.UploadedBy != uploader || image.ObjectKey != "images/"+image.ID.String() ||
@@ -74,7 +88,7 @@ func TestImagesPostgres(t *testing.T) {
 		wantError(t, err, domain.ErrImageNotFound)
 		_, err = repo.MarkReady(ctx, id, "image/png", 1)
 		wantError(t, err, domain.ErrImageNotFound)
-		_, err = repo.MarkDeleted(ctx, id)
+		_, _, err = repo.MarkPendingDeleted(ctx, id)
 		wantError(t, err, domain.ErrImageNotFound)
 		_, err = repo.CreatePending(ctx, id, uploader, image.ObjectKey, domain.VisibilityPublic)
 		wantSQL(t, err, "23505", "images_object_key_uq")
@@ -111,7 +125,7 @@ func TestImagesPostgres(t *testing.T) {
 		} {
 			_, err = pool.Exec(ctx, "DELETE FROM media.images WHERE id=$1", fixture.image.ID)
 			wantSQL(t, err, "23001", fixture.constraint)
-			_, err = repo.MarkDeleted(ctx, fixture.image.ID)
+			_, err = forceDeleted(ctx, fixture.image.ID)
 			must(t, err)
 			key, err := repo.CheckObjectCleanup(ctx, fixture.image.ID)
 			must(t, err)
@@ -152,7 +166,7 @@ func TestImagesPostgres(t *testing.T) {
 		_, err = repo.MarkReady(ctx, ready.ID, "image/jpeg", 43)
 		wantError(t, err, domain.ErrInvalidImageTransition)
 		for _, original := range []*domain.Image{ready, create(t)} {
-			deleted, err := repo.MarkDeleted(ctx, original.ID)
+			deleted, err := forceDeleted(ctx, original.ID)
 			must(t, err)
 			want := *original
 			want.Status = domain.StatusDeleted
@@ -164,7 +178,7 @@ func TestImagesPostgres(t *testing.T) {
 			if !deleted.UpdatedAt.After(original.UpdatedAt) || !reflect.DeepEqual(deleted, &want) {
 				t.Fatalf("unexpected deleted image: %+v", deleted)
 			}
-			again, err := repo.MarkDeleted(ctx, original.ID)
+			again, err := forceDeleted(ctx, original.ID)
 			must(t, err)
 			_, err = repo.MarkReady(ctx, original.ID, "image/png", 1)
 			wantError(t, err, domain.ErrInvalidImageTransition)
@@ -188,7 +202,7 @@ func TestImagesPostgres(t *testing.T) {
 				<-start
 				var err error
 				if raceDelete {
-					_, err = repo.MarkDeleted(ctx, image.ID)
+					_, _, err = repo.MarkPendingDeleted(ctx, image.ID)
 				} else {
 					_, err = repo.MarkReady(ctx, image.ID, "image/jpeg", 2)
 				}
@@ -202,11 +216,9 @@ func TestImagesPostgres(t *testing.T) {
 			must(t, first)
 			persisted := get(t, image.ID)
 			if raceDelete {
-				if second != nil {
-					wantError(t, second, domain.ErrInvalidImageTransition)
-				}
-				if persisted.Status != domain.StatusDeleted {
-					t.Fatal("image survived concurrent deletion")
+				wantError(t, second, domain.ErrInvalidImageTransition)
+				if persisted.Status != domain.StatusDeleted && persisted.Status != domain.StatusReady {
+					t.Fatal("neither pending transition won")
 				}
 			} else {
 				wantError(t, second, domain.ErrInvalidImageTransition)
@@ -270,7 +282,7 @@ func TestImagesPostgres(t *testing.T) {
 			if _, err := repo.MarkReady(txCtx, image.ID, "image/jpeg", 1); err != nil {
 				return err
 			}
-			if _, err := repo.MarkDeleted(txCtx, image.ID); err != nil {
+			if _, err := forceDeleted(txCtx, image.ID); err != nil {
 				return err
 			}
 			inside, err := repo.GetByID(txCtx, image.ID)
@@ -342,7 +354,7 @@ func TestImagesPostgres(t *testing.T) {
 				_, err := repo.MarkReady(ctx, image.ID, "image/png", 1)
 				must(t, err)
 			}
-			_, err := repo.MarkDeleted(ctx, image.ID)
+			_, err := forceDeleted(ctx, image.ID)
 			must(t, err)
 			var objectDeletedAt *time.Time
 			if confirmed {

@@ -135,8 +135,7 @@ func testImageCleanup(t *testing.T, e *e2eAPI, uploader uuid.UUID, ready *domain
 	_, err = e.objectClient.StatObject(ctx, e.objectBucket, pending.ObjectKey, minio.StatObjectOptions{})
 	mustE2E(t, err)
 
-	// Simulate the future trusted deletion path for an unreferenced ready image.
-	_, err = e.imageRepo.MarkDeleted(ctx, ready.ID)
+	err = e.images.DeletePublicReady(ctx, ready.ID)
 	mustE2E(t, err)
 	// A new linker takes the row lock and rejects deleted even if the FK would accept it.
 	linkRejected := make(chan bool, 1)
@@ -164,7 +163,7 @@ func testImageCleanup(t *testing.T, e *e2eAPI, uploader uuid.UUID, ready *domain
 	mustE2E(t, png.Encode(&liveInput, image.NewGray(image.Rect(0, 0, 1, 1))))
 	live, err := e.images.Upload(ctx, uploader, domain.VisibilityPublic, &liveInput)
 	mustE2E(t, err)
-	_, err = e.imageRepo.MarkDeleted(ctx, live.ID)
+	err = e.images.DeletePublicReady(ctx, live.ID)
 	mustE2E(t, err)
 	_, err = e.objectClient.StatObject(ctx, e.objectBucket, live.ObjectKey, minio.StatObjectOptions{})
 	mustE2E(t, err)
