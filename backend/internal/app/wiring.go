@@ -11,6 +11,9 @@ import (
 	accountshttp "github.com/nemolucky/SLOY/backend/internal/modules/accounts/transport/http"
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
+	catalogrepo "github.com/nemolucky/SLOY/backend/internal/modules/catalog/repository"
+	cataloghttp "github.com/nemolucky/SLOY/backend/internal/modules/catalog/transport/http"
+	catalog "github.com/nemolucky/SLOY/backend/internal/modules/catalog/usecase"
 	imagesrepo "github.com/nemolucky/SLOY/backend/internal/modules/images/repository"
 	imageshttp "github.com/nemolucky/SLOY/backend/internal/modules/images/transport/http"
 	images "github.com/nemolucky/SLOY/backend/internal/modules/images/usecase"
@@ -52,6 +55,8 @@ func assembleApplication(cfg config.Config, deps *shared.Shared, provider *mail.
 	anonymizer := accountService.NewAnonymizer(postgres.NewRootTxManager(deps.Postgres), profiles, auth.usecase, cfg.Accounts.DeletionGracePeriod)
 	accountHandler := accountshttp.NewHandler(accountService, auth.usecase, auth.cookies)
 	profileHandler := usershttp.NewHandler(profiles)
+	catalogService := catalog.New(catalogrepo.NewPostgres(deps.Postgres), postgres.NewRootTxManager(deps.Postgres), images)
+	catalogHandler := cataloghttp.NewHandler(catalogService, images, cfg.Images.MaxSizeBytes, cfg.Images.MaxConcurrentProcessing)
 	readiness := func(ctx context.Context) error { return deps.Ready(ctx, cfg.S3.Bucket) }
 	return &application{
 		images:     images,
@@ -60,7 +65,7 @@ func assembleApplication(cfg config.Config, deps *shared.Shared, provider *mail.
 		auth:       auth.usecase,
 		anonymizer: anonymizer,
 		router: func(source imageshttp.UseCase) http.Handler {
-			return newRouter(readiness, auth, accountHandler, profileHandler, imageshttp.NewHandler(source, log), cfg.Server.TrustedProxies)
+			return newRouter(readiness, auth, accountHandler, profileHandler, imageshttp.NewHandler(source, log), catalogHandler, cfg.Server.TrustedProxies)
 		},
 	}, nil
 }

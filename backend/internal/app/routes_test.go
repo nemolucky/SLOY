@@ -26,6 +26,7 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/token"
 	authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
+	cataloghttp "github.com/nemolucky/SLOY/backend/internal/modules/catalog/transport/http"
 	imageshttp "github.com/nemolucky/SLOY/backend/internal/modules/images/transport/http"
 	httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
 	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
@@ -49,7 +50,7 @@ func testRouter(t *testing.T, auth routeAuth, accounts accountshttp.UseCase, rea
 	return newRouter(readiness, &authHTTP{
 		handler: authhttp.NewHandler(auth, cookies), requireOrigin: middleware.RequireOrigin([]string{allowedOrigin}),
 		authenticate: middleware.Authenticate(auth, cookies), requireCSRF: middleware.RequireCSRF(auth),
-	}, accountshttp.NewHandler(accounts, auth, cookies), usershttp.NewHandler(&routeFixture{}), imageshttp.NewHandler(nil, slog.Default()), nil)
+	}, accountshttp.NewHandler(accounts, auth, cookies), usershttp.NewHandler(&routeFixture{}), imageshttp.NewHandler(nil, slog.Default()), cataloghttp.NewHandler(nil, nil, 1024, 1), nil)
 }
 
 type routeFixture struct {
@@ -239,8 +240,9 @@ func TestOpenAPIRoutesMatchApplication(t *testing.T) {
 		t.Fatal(err)
 	}
 	count := 0
+	ids := map[string]bool{}
 	for path, methods := range spec.Paths {
-		for method := range methods {
+		for method, raw := range methods {
 			key := strings.ToUpper(method) + " " + path
 			if !seen[key] {
 				t.Fatalf("documented route missing: %s", key)
@@ -248,10 +250,17 @@ func TestOpenAPIRoutesMatchApplication(t *testing.T) {
 			delete(seen, key)
 			if strings.HasPrefix(path, "/api/v1/") {
 				count++
+				var op struct {
+					ID string `json:"operationId"`
+				}
+				if err := json.Unmarshal(raw, &op); err != nil || op.ID == "" || ids[op.ID] {
+					t.Fatalf("missing or duplicate operationId on %s", key)
+				}
+				ids[op.ID] = true
 			}
 		}
 	}
-	if len(seen) != 0 || count != 13 {
+	if len(seen) != 0 || count != 26 {
 		t.Fatalf("unmatched routes: %v, business operations: %d", seen, count)
 	}
 }

@@ -610,6 +610,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 	t.Run("Users profiles", func(t *testing.T) { testUsersProfiles(t, e) })
 
 	t.Run("Images use case", func(t *testing.T) { testImagesUseCase(t, e) })
+	t.Run("Catalog HTTP", func(t *testing.T) { testCatalogHTTP(t, e) })
 
 	t.Run("reject dependency failures at the HTTP boundary", func(t *testing.T) {
 		c := e.client(t, false)

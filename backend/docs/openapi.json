@@ -94,6 +94,111 @@
           }
         }
       },
+      "CatalogBadRequest": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CatalogErrorResponse"
+            }
+          }
+        },
+        "description": "Неверный request или превышено число изображений.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "CatalogConflict": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CatalogErrorResponse"
+            }
+          }
+        },
+        "description": "Цикл, глубина, невыполненные условия публикации, изображение не готово или используется.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "CatalogNotFound": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CatalogErrorResponse"
+            }
+          }
+        },
+        "description": "Ресурс отсутствует или недоступен.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "CatalogPayloadTooLarge": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CatalogErrorResponse"
+            }
+          }
+        },
+        "description": "Превышен размер тела или файла.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "CatalogReadTimeout": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CatalogErrorResponse"
+            }
+          }
+        },
+        "description": "Истёк срок чтения тела.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "CatalogUnsupportedMediaType": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CatalogErrorResponse"
+            }
+          }
+        },
+        "description": "Тип тела не поддерживается этой операцией.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
+      "CatalogUploadBusy": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CatalogErrorResponse"
+            }
+          }
+        },
+        "description": "Достигнут предел одновременных загрузок.",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/NoStore"
+          }
+        }
+      },
       "Conflict": {
         "content": {
           "application/json": {
@@ -476,6 +581,326 @@
         ],
         "type": "object"
       },
+      "AdminCategoryNode": {
+        "additionalProperties": false,
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/AdminCategoryNode"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "effective_active": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "parent_id": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "children",
+          "created_at",
+          "effective_active",
+          "id",
+          "is_active",
+          "parent_id",
+          "title",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "AdminCategoryTree": {
+        "items": {
+          "$ref": "#/components/schemas/AdminCategoryNode"
+        },
+        "type": "array"
+      },
+      "AdminImage": {
+        "additionalProperties": false,
+        "properties": {
+          "content_type": {
+            "enum": [
+              "image/jpeg",
+              "image/png"
+            ],
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "is_referenced": {
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content_type",
+          "created_at",
+          "id",
+          "is_referenced",
+          "size_bytes"
+        ],
+        "type": "object"
+      },
+      "AdminImagePage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminImage"
+            },
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/CatalogPagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "type": "object"
+      },
+      "AdminMembership": {
+        "additionalProperties": false,
+        "properties": {
+          "effective_active": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "parent_id": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "effective_active",
+          "id",
+          "is_active",
+          "parent_id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "AdminProductCard": {
+        "additionalProperties": false,
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/AdminMembership"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "image_id": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "is_visible": {
+            "type": "boolean"
+          },
+          "price": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "piece",
+              "set"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "weight_grams": {
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "categories",
+          "created_at",
+          "id",
+          "image_id",
+          "is_active",
+          "is_visible",
+          "price",
+          "title",
+          "unit",
+          "updated_at",
+          "weight_grams"
+        ],
+        "type": "object"
+      },
+      "AdminProductDetails": {
+        "additionalProperties": false,
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/AdminMembership"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 5000,
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/GalleryImage"
+            },
+            "type": "array"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "is_visible": {
+            "type": "boolean"
+          },
+          "nutrition": {
+            "$ref": "#/components/schemas/Nutrition"
+          },
+          "price": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "piece",
+              "set"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "weight_grams": {
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "categories",
+          "created_at",
+          "description",
+          "id",
+          "images",
+          "is_active",
+          "is_visible",
+          "nutrition",
+          "price",
+          "title",
+          "unit",
+          "updated_at",
+          "weight_grams"
+        ],
+        "type": "object"
+      },
+      "AdminProductPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdminProductCard"
+            },
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/CatalogPagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "type": "object"
+      },
       "CSRFResponse": {
         "additionalProperties": false,
         "example": {
@@ -491,6 +916,119 @@
           "csrf_token"
         ],
         "type": "object"
+      },
+      "CatalogErrorResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              "invalid_request",
+              "image_limit_exceeded",
+              "unsupported_media_type",
+              "not_found",
+              "category_cycle",
+              "category_depth_exceeded",
+              "publication_requirements_not_met",
+              "image_not_ready",
+              "image_referenced",
+              "request_timeout",
+              "payload_too_large",
+              "rate_limited"
+            ],
+            "type": "string"
+          },
+          "message": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "CatalogPagination": {
+        "additionalProperties": false,
+        "properties": {
+          "has_more": {
+            "type": "boolean"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "has_more",
+          "limit",
+          "offset"
+        ],
+        "type": "object"
+      },
+      "CategoryNode": {
+        "additionalProperties": false,
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/CategoryNode"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "children",
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "CategoryRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "CategoryTree": {
+        "example": [
+          {
+            "children": [],
+            "id": "30000000-0000-4000-8000-000000000001",
+            "title": "Торты"
+          }
+        ],
+        "items": {
+          "$ref": "#/components/schemas/CategoryNode"
+        },
+        "type": "array"
       },
       "ChallengeResponse": {
         "additionalProperties": false,
@@ -521,6 +1059,96 @@
           "challenge_id",
           "expires_in",
           "resend_after"
+        ],
+        "type": "object"
+      },
+      "CreateCategory": {
+        "additionalProperties": false,
+        "properties": {
+          "parent_id": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "CreateProduct": {
+        "additionalProperties": false,
+        "example": {
+          "nutrition": {
+            "calories": "320.50"
+          },
+          "price": 250000,
+          "title": "Медовик",
+          "unit": "piece"
+        },
+        "properties": {
+          "category_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "description": {
+            "maxLength": 5000,
+            "nullable": true,
+            "type": "string"
+          },
+          "image_ids": {
+            "description": "Порядок определяет позиции галереи.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 5,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "nutrition": {
+            "$ref": "#/components/schemas/NutritionInput"
+          },
+          "price": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "piece",
+              "set"
+            ],
+            "type": "string"
+          },
+          "weight_grams": {
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "title",
+          "price",
+          "unit"
         ],
         "type": "object"
       },
@@ -580,6 +1208,91 @@
         ],
         "type": "object"
       },
+      "GalleryImage": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "sort_order": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "sort_order"
+        ],
+        "type": "object"
+      },
+      "Nutrition": {
+        "additionalProperties": false,
+        "nullable": true,
+        "properties": {
+          "calories": {
+            "nullable": true,
+            "pattern": "^[0-9]{1,5}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "carbohydrates": {
+            "description": "От 0 до 100 граммов на 100 г.",
+            "nullable": true,
+            "pattern": "^[0-9]{1,5}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "fat": {
+            "description": "От 0 до 100 граммов на 100 г.",
+            "nullable": true,
+            "pattern": "^[0-9]{1,5}\\.[0-9]{2}$",
+            "type": "string"
+          },
+          "protein": {
+            "description": "От 0 до 100 граммов на 100 г.",
+            "nullable": true,
+            "pattern": "^[0-9]{1,5}\\.[0-9]{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "calories",
+          "carbohydrates",
+          "fat",
+          "protein"
+        ],
+        "type": "object"
+      },
+      "NutritionInput": {
+        "additionalProperties": false,
+        "minProperties": 1,
+        "nullable": true,
+        "properties": {
+          "calories": {
+            "nullable": true,
+            "pattern": "^[0-9]{1,5}(\\.[0-9]{1,2})?$",
+            "type": "string"
+          },
+          "carbohydrates": {
+            "description": "От 0 до 100 граммов на 100 г.",
+            "nullable": true,
+            "pattern": "^[0-9]{1,5}(\\.[0-9]{1,2})?$",
+            "type": "string"
+          },
+          "fat": {
+            "description": "От 0 до 100 граммов на 100 г.",
+            "nullable": true,
+            "pattern": "^[0-9]{1,5}(\\.[0-9]{1,2})?$",
+            "type": "string"
+          },
+          "protein": {
+            "description": "От 0 до 100 граммов на 100 г.",
+            "nullable": true,
+            "pattern": "^[0-9]{1,5}(\\.[0-9]{1,2})?$",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "OTPVerificationRequest": {
         "additionalProperties": false,
         "example": {
@@ -603,6 +1316,88 @@
           "challenge_id",
           "code"
         ],
+        "type": "object"
+      },
+      "PatchCategory": {
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "is_active": {
+            "type": "boolean"
+          },
+          "parent_id": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PatchProduct": {
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "category_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "description": {
+            "maxLength": 5000,
+            "nullable": true,
+            "type": "string"
+          },
+          "image_ids": {
+            "description": "Порядок определяет позиции галереи.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 5,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "nutrition": {
+            "$ref": "#/components/schemas/NutritionInput"
+          },
+          "price": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "piece",
+              "set"
+            ],
+            "type": "string"
+          },
+          "weight_grams": {
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "PatchProfileRequest": {
@@ -648,6 +1443,146 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "ProductCard": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "image_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "price": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "piece",
+              "set"
+            ],
+            "type": "string"
+          },
+          "weight_grams": {
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "image_id",
+          "price",
+          "title",
+          "unit",
+          "weight_grams"
+        ],
+        "type": "object"
+      },
+      "ProductDetails": {
+        "additionalProperties": false,
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/PublicMembership"
+            },
+            "type": "array"
+          },
+          "description": {
+            "maxLength": 5000,
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/GalleryImage"
+            },
+            "type": "array"
+          },
+          "nutrition": {
+            "$ref": "#/components/schemas/Nutrition"
+          },
+          "price": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "unit": {
+            "enum": [
+              "piece",
+              "set"
+            ],
+            "type": "string"
+          },
+          "weight_grams": {
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "categories",
+          "description",
+          "id",
+          "images",
+          "nutrition",
+          "price",
+          "title",
+          "unit",
+          "weight_grams"
+        ],
+        "type": "object"
+      },
+      "ProductPage": {
+        "additionalProperties": false,
+        "example": {
+          "items": [],
+          "pagination": {
+            "has_more": false,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProductCard"
+            },
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/CatalogPagination"
+          }
+        },
+        "required": [
+          "items",
+          "pagination"
+        ],
         "type": "object"
       },
       "ProfileResponse": {
@@ -708,6 +1643,70 @@
         ],
         "type": "object"
       },
+      "PublicMembership": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "path": {
+            "items": {
+              "$ref": "#/components/schemas/CategoryRef"
+            },
+            "type": "array"
+          },
+          "title": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "title"
+        ],
+        "type": "object"
+      },
+      "UploadedImage": {
+        "additionalProperties": false,
+        "example": {
+          "content_type": "image/jpeg",
+          "created_at": "2026-12-30T10:00:00Z",
+          "id": "30000000-0000-4000-8000-000000000001",
+          "size_bytes": 123456
+        },
+        "properties": {
+          "content_type": {
+            "enum": [
+              "image/jpeg",
+              "image/png"
+            ],
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "content_type",
+          "created_at",
+          "id",
+          "size_bytes"
+        ],
+        "type": "object"
+      },
       "VerifyResponse": {
         "additionalProperties": false,
         "example": {
@@ -759,7 +1758,7 @@
     }
   },
   "info": {
-    "description": "REST API Auth, Accounts, Users и Images.",
+    "description": "REST API Auth, Accounts, Users, Images и Catalog.",
     "title": "backend",
     "version": "0.1.0"
   },
@@ -998,6 +1997,849 @@
         "summary": "Запросить OTP восстановления",
         "tags": [
           "Accounts"
+        ],
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/v1/admin/catalog/categories": {
+      "get": {
+        "description": "Требуется активная сессия с ролью admin. Cache-Control: no-store.",
+        "operationId": "catalogAdminCategories",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminCategoryTree"
+                }
+              }
+            },
+            "description": "Успешный ответ.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/CatalogBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "accessCookie": []
+          }
+        ],
+        "summary": "Получить полное дерево",
+        "tags": [
+          "Admin Catalog"
+        ],
+        "x-implementation-status": "implemented"
+      },
+      "post": {
+        "description": "Требуется активная сессия с ролью admin. Cache-Control: no-store. Требуется доверенный Origin либо Referer по правилам middleware и X-CSRF-Token. UTF-8 JSON, максимум 65536 байт.",
+        "operationId": "catalogAdminCreateCategory",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCategory"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminCategoryNode"
+                }
+              }
+            },
+            "description": "Успешный ответ.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/CatalogBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/CatalogNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/CatalogConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/CatalogPayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/CatalogUnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "accessCookie": [],
+            "csrfToken": []
+          }
+        ],
+        "summary": "Создать категорию",
+        "tags": [
+          "Admin Catalog"
+        ],
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/v1/admin/catalog/categories/{id}": {
+      "patch": {
+        "description": "Требуется активная сессия с ролью admin. Cache-Control: no-store. Требуется доверенный Origin либо Referer по правилам middleware и X-CSRF-Token. UTF-8 JSON, максимум 65536 байт.",
+        "operationId": "catalogAdminUpdateCategory",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchCategory"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminCategoryNode"
+                }
+              }
+            },
+            "description": "Успешный ответ.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/CatalogBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/CatalogNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/CatalogConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/CatalogPayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/CatalogUnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "accessCookie": [],
+            "csrfToken": []
+          }
+        ],
+        "summary": "Изменить категорию",
+        "tags": [
+          "Admin Catalog"
+        ],
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/v1/admin/catalog/images": {
+      "get": {
+        "description": "Требуется активная сессия с ролью admin. Cache-Control: no-store.",
+        "operationId": "catalogAdminImages",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "maximum": 10000,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unused_only",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminImagePage"
+                }
+              }
+            },
+            "description": "Успешный ответ.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/CatalogBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "accessCookie": []
+          }
+        ],
+        "summary": "Получить готовые публичные изображения",
+        "tags": [
+          "Admin Catalog"
+        ],
+        "x-implementation-status": "implemented"
+      },
+      "post": {
+        "description": "Требуется активная сессия с ролью admin. Cache-Control: no-store. Требуется доверенный Origin либо Referer по правилам middleware и X-CSRF-Token. JPEG, PNG или WebP. Один файл; лимит по умолчанию 5242880 байт, настраивается IMAGES_MAX_SIZE_BYTES. Бинарная выдача через GET /api/v1/images/{id}.",
+        "operationId": "catalogAdminUploadImage",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "file": {
+                    "description": "JPEG, PNG или WebP. Исходное имя не сохраняется.",
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadedImage"
+                }
+              }
+            },
+            "description": "Успешный ответ.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "links": {
+              "readImage": {
+                "operationId": "imagesGet",
+                "parameters": {
+                  "id": "$response.body#/id"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/CatalogBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/CatalogReadTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/CatalogPayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/CatalogUnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/CatalogUploadBusy"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "accessCookie": [],
+            "csrfToken": []
+          }
+        ],
+        "summary": "Загрузить публичное изображение",
+        "tags": [
+          "Admin Catalog"
+        ],
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/v1/admin/catalog/images/{id}": {
+      "delete": {
+        "description": "Требуется активная сессия с ролью admin. Cache-Control: no-store. Требуется доверенный Origin либо Referer по правилам middleware и X-CSRF-Token.",
+        "operationId": "catalogAdminDeleteImage",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Операция завершена. Тело отсутствует.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/CatalogBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/CatalogNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/CatalogConflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "accessCookie": [],
+            "csrfToken": []
+          }
+        ],
+        "summary": "Логически удалить изображение без ссылок",
+        "tags": [
+          "Admin Catalog"
+        ],
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/v1/admin/catalog/products": {
+      "get": {
+        "description": "Требуется активная сессия с ролью admin. Cache-Control: no-store.",
+        "operationId": "catalogAdminProducts",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "maximum": 10000,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category_id",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "default": "newest",
+              "enum": [
+                "newest",
+                "title_asc",
+                "title_desc",
+                "price_asc",
+                "price_desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "is_active",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProductPage"
+                }
+              }
+            },
+            "description": "Успешный ответ.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/CatalogBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "accessCookie": []
+          }
+        ],
+        "summary": "Получить административный список товаров",
+        "tags": [
+          "Admin Catalog"
+        ],
+        "x-implementation-status": "implemented"
+      },
+      "post": {
+        "description": "Требуется активная сессия с ролью admin. Cache-Control: no-store. Требуется доверенный Origin либо Referer по правилам middleware и X-CSRF-Token. UTF-8 JSON, максимум 65536 байт.",
+        "operationId": "catalogAdminCreateProduct",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProduct"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProductDetails"
+                }
+              }
+            },
+            "description": "Успешный ответ.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              },
+              "Location": {
+                "description": "Относительный URI созданного товара в admin API.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/CatalogBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/CatalogNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/CatalogConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/CatalogPayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/CatalogUnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "accessCookie": [],
+            "csrfToken": []
+          }
+        ],
+        "summary": "Создать неактивный товар",
+        "tags": [
+          "Admin Catalog"
+        ],
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/v1/admin/catalog/products/{id}": {
+      "get": {
+        "description": "Требуется активная сессия с ролью admin. Cache-Control: no-store.",
+        "operationId": "catalogAdminProduct",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProductDetails"
+                }
+              }
+            },
+            "description": "Успешный ответ.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/CatalogBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/CatalogNotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "accessCookie": []
+          }
+        ],
+        "summary": "Получить товар для администратора",
+        "tags": [
+          "Admin Catalog"
+        ],
+        "x-implementation-status": "implemented"
+      },
+      "patch": {
+        "description": "Требуется активная сессия с ролью admin. Cache-Control: no-store. Требуется доверенный Origin либо Referer по правилам middleware и X-CSRF-Token. UTF-8 JSON, максимум 65536 байт. Пропуск сохраняет поле. null очищает только nullable. Пустые массивы очищают связи, порядок image_ids задаёт позиции. Объект nutrition изменяет только переданные значения.",
+        "operationId": "catalogAdminUpdateProduct",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "activate": {
+                  "value": {
+                    "category_ids": [
+                      "30000000-0000-4000-8000-000000000001"
+                    ],
+                    "image_ids": [
+                      "30000000-0000-4000-8000-000000000001"
+                    ],
+                    "is_active": true
+                  }
+                },
+                "categories": {
+                  "value": {
+                    "category_ids": [
+                      "30000000-0000-4000-8000-000000000001"
+                    ]
+                  }
+                },
+                "clearDescription": {
+                  "value": {
+                    "description": null
+                  }
+                },
+                "deactivate": {
+                  "value": {
+                    "category_ids": [],
+                    "image_ids": [],
+                    "is_active": false
+                  }
+                },
+                "nutrition": {
+                  "value": {
+                    "nutrition": {
+                      "calories": "320.50",
+                      "protein": null
+                    }
+                  }
+                },
+                "price": {
+                  "value": {
+                    "price": 250000
+                  }
+                },
+                "reorder": {
+                  "value": {
+                    "image_ids": [
+                      "30000000-0000-4000-8000-000000000001",
+                      "30000000-0000-4000-8000-000000000002"
+                    ]
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/PatchProduct"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminProductDetails"
+                }
+              }
+            },
+            "description": "Успешный ответ.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/CatalogBadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/CatalogNotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/CatalogConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/CatalogPayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/CatalogUnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [
+          {
+            "accessCookie": [],
+            "csrfToken": []
+          }
+        ],
+        "summary": "Изменить товар",
+        "tags": [
+          "Admin Catalog"
         ],
         "x-implementation-status": "implemented"
       }
@@ -1345,6 +3187,187 @@
         "x-implementation-status": "implemented"
       }
     },
+    "/api/v1/catalog/categories": {
+      "get": {
+        "description": "Публичная проекция доступна без авторизации. Cache-Control: no-store.",
+        "operationId": "catalogCategories",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoryTree"
+                }
+              }
+            },
+            "description": "Успешный ответ.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/CatalogBadRequest"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [],
+        "summary": "Получить публичное дерево",
+        "tags": [
+          "Catalog"
+        ],
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/v1/catalog/products": {
+      "get": {
+        "description": "Публичная проекция доступна без авторизации. Cache-Control: no-store.",
+        "operationId": "catalogProducts",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "default": 0,
+              "maximum": 10000,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category_id",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "default": "newest",
+              "enum": [
+                "newest",
+                "title_asc",
+                "title_desc",
+                "price_asc",
+                "price_desc"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductPage"
+                }
+              }
+            },
+            "description": "Успешный ответ.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/CatalogBadRequest"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [],
+        "summary": "Получить публичный список товаров",
+        "tags": [
+          "Catalog"
+        ],
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/v1/catalog/products/{id}": {
+      "get": {
+        "description": "Публичная проекция доступна без авторизации. Cache-Control: no-store.",
+        "operationId": "catalogProduct",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductDetails"
+                }
+              }
+            },
+            "description": "Успешный ответ.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/CatalogBadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/CatalogNotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "security": [],
+        "summary": "Получить опубликованный товар",
+        "tags": [
+          "Catalog"
+        ],
+        "x-implementation-status": "implemented"
+      }
+    },
     "/api/v1/images/{id}": {
       "get": {
         "description": "Публичное изображение со статусом ready доступно анонимно. Отсутствующее, приватное, pending или deleted изображение возвращает 404. Все ответы имеют Cache-Control: no-store.",
@@ -1582,6 +3605,12 @@
     {
       "description": "Публичные изображения",
       "name": "Images"
+    },
+    {
+      "name": "Catalog"
+    },
+    {
+      "name": "Admin Catalog"
     }
   ]
 }
