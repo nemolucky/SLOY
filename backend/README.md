@@ -29,7 +29,7 @@ curl -i http://127.0.0.1:8080/health/ready
 `/health/live` возвращает 200, пока HTTP-сервер обрабатывает запросы.
 `/health/ready` проверяет PostgreSQL, Redis и настроенный S3 bucket с общим таймаутом 2 секунды.
 Ответ `503` сообщает о недоступности обязательной зависимости без внутренних деталей. Bucket также проверяется при запуске API.
-Маршруты Auth, Accounts и Users доступны под `/api/v1`.
+Маршруты Auth, Accounts, Users и Images доступны под `/api/v1`.
 
 ## Структура и зависимости
 
@@ -49,12 +49,12 @@ pkg                — конструкторы postgres, redis, minio и logger
 `pkg` принимает собственные структуры настроек и не импортирует `internal/config`.
 `internal/shared` преобразует настройки приложения, создаёт клиенты и проверяет PostgreSQL через Ping
 в пределах `STARTUP_TIMEOUT`. При ошибке созданные ресурсы освобождаются.
-`app.Run()` создаёт логгер, общие зависимости и HTTP-сервер. После остановки сервера закрываются Redis и пул PostgreSQL.
+`app.Run()` создаёт логгер и общие клиенты, вызывает `assembleApplication`, запускает workers и HTTP-сервер. E2E использует ту же сборку. При завершении HTTP останавливается первым, затем приложение ждёт workers и закрывает Redis и пул PostgreSQL.
 
 В `shared.Shared` доступны `Postgres`, `Redis` и `Minio`.
 Модули должны получать эти экземпляры извне и использовать один общий пул PostgreSQL.
 В `internal/app/router.go` подключаются health-маршруты и группы API под `/api/v1`.
-Модули регистрируют методы handlers в своём `transport/http/routes.go`. Общие cookies и middleware находятся в `internal/transport/http`.
+Модули регистрируют методы handlers в своих пакетах `transport/http`. Общие cookies и middleware находятся в `internal/transport/http`.
 
 ## Конфигурация
 
@@ -215,7 +215,7 @@ make docs
 ```
 
 Экспорт сохраняет `docs/openapi.json` без подключения к сервисам.
-Генератор находится в `internal/docs/docs.go`; спецификация описывает health-маршруты и десять подключённых операций Auth/Accounts. Тесты сверяют пути и HTTP-методы с роутером.
+Генератор находится в `internal/docs/docs.go`; спецификация описывает два health-маршрута и 13 операций Auth, Accounts, Users и Images. Тесты сверяют пути и HTTP-методы с роутером.
 HTML-шаблон сохранён в `internal/docs/docs.html`. HTTP-маршруты `/docs` и `/openapi.json` пока не подключены.
 
 ## Проверки
