@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -459,5 +460,45 @@ func TestCatalogOpenAPI(t *testing.T) {
 	schema := upload["requestBody"].(object)["content"].(object)["multipart/form-data"].(object)["schema"].(object)
 	if schema["properties"].(object)["file"].(object)["format"] != "binary" || !reflect.DeepEqual(schema["required"], []any{"file"}) {
 		t.Fatal("multipart contract must require a binary file")
+	}
+}
+
+func TestCatalogSchemaLimits(t *testing.T) {
+	spec, _ := generatedSpec(t)
+	schemas := spec["components"].(object)["schemas"].(object)
+	create := schemas["CreateProduct"].(object)
+	if !reflect.DeepEqual(create["required"], []any{"title", "price", "unit"}) || create["additionalProperties"] != false {
+		t.Fatal("creation request field contract changed")
+	}
+	fields := create["properties"].(object)
+	price := fields["price"].(object)
+	if price["type"] != "integer" || price["minimum"] != float64(1) || price["maximum"] != float64(9007199254740991) {
+		t.Fatalf("unexpected price schema: %v", price)
+	}
+	if !reflect.DeepEqual(fields["unit"].(object)["enum"], []any{"piece", "set"}) {
+		t.Fatal("product unit enum changed")
+	}
+	for name, maxItems := range map[string]int{"category_ids": 20, "image_ids": 5} {
+		field := fields[name].(object)
+		if field["maxItems"] != float64(maxItems) || field["uniqueItems"] != true || field["nullable"] == true {
+			t.Fatalf("%s limit or nullable semantics changed: %v", name, field)
+		}
+	}
+	for _, name := range []string{"Nutrition", "NutritionInput"} {
+		schema := schemas[name].(object)
+		child := schema["properties"].(object)["calories"].(object)
+		if schema["nullable"] != true || child["nullable"] != true || child["type"] != "string" {
+			t.Fatalf("%s must preserve nullable decimal strings", name)
+		}
+	}
+	pagination := schemas["CatalogPagination"].(object)
+	if !reflect.DeepEqual(pagination["required"], []any{"has_more", "limit", "offset"}) {
+		t.Fatal("pagination response contract changed")
+	}
+	errors := schemas["CatalogErrorResponse"].(object)["properties"].(object)["code"].(object)["enum"].([]any)
+	for _, code := range []string{"category_cycle", "publication_requirements_not_met", "image_referenced", "payload_too_large"} {
+		if !slices.Contains(errors, any(code)) {
+			t.Fatalf("missing Catalog error code %s", code)
+		}
 	}
 }

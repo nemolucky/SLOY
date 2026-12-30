@@ -48,10 +48,11 @@ func (r *Postgres) listProducts(ctx context.Context, f domain.ListFilter, public
 	if !ok || f.Offset < 0 || f.Offset > 10000 || f.Limit < 1 || f.Limit > 100 {
 		return domain.ProductPage{}, domain.ErrInvalidList
 	}
-	db, err := postgres.Executor(ctx, r.pool)
+	db, release, err := postgres.AcquireExecutor(ctx, r.pool)
 	if err != nil {
 		return domain.ProductPage{}, err
 	}
+	defer release()
 	categories := membershipProjection
 	if public {
 		categories = "'[]'::jsonb"
@@ -127,10 +128,11 @@ func (r *Postgres) GetAdminProductDetails(ctx context.Context, id uuid.UUID) (do
 }
 
 func (r *Postgres) productDetails(ctx context.Context, id uuid.UUID, public bool) (domain.ProductDetails, error) {
-	db, err := postgres.Executor(ctx, r.pool)
+	db, release, err := postgres.AcquireExecutor(ctx, r.pool)
 	if err != nil {
 		return domain.ProductDetails{}, err
 	}
+	defer release()
 	statement := visibleProducts + `
 	SELECT ` + fields + `,v.id IS NOT NULL,n.product_id IS NOT NULL,n.calories,n.protein,n.fat,n.carbohydrates,` + membershipProjection + `,
 	COALESCE((

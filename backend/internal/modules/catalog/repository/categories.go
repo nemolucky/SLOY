@@ -113,10 +113,11 @@ func (r *Postgres) PublicCategories(ctx context.Context) ([]domain.CategoryState
 }
 
 func (r *Postgres) categories(ctx context.Context, statement string, args ...any) ([]domain.CategoryState, error) {
-	db, err := postgres.Executor(ctx, r.pool)
+	db, release, err := postgres.AcquireExecutor(ctx, r.pool)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	rows, err := db.Query(ctx, statement, args...)
 	if err != nil {
 		return nil, queryError("read categories", err)

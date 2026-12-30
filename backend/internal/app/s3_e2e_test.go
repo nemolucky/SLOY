@@ -24,16 +24,16 @@ func startE2ES3(t *testing.T, ctx context.Context) config.S3Config {
 	const image = "pgsty/silo:RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f"
 	const access, secret = "sloy-e2e", "sloy-e2e-only"
 	endpoint := startE2EContainer(t, ctx, "9000", "-e", "MINIO_ROOT_USER="+access, "-e", "MINIO_ROOT_PASSWORD="+secret, image, "server", "/data", "--console-address", ":9001")
-	client := &http.Client{Timeout: time.Second}
+	client, err := storage.New(storage.Config{Endpoint: endpoint, AccessKey: access, SecretKey: secret})
+	mustE2E(t, err)
+	// Wait for a signed S3 operation. The health endpoint can respond while
+	// MinIO is still initializing the object layer.
 	for {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+endpoint+"/minio/health/ready", nil)
-		mustE2E(t, err)
-		res, err := client.Do(req)
+		probe, cancel := context.WithTimeout(ctx, time.Second)
+		_, err = client.ListBuckets(probe)
+		cancel()
 		if err == nil {
-			_ = res.Body.Close()
-			if res.StatusCode == http.StatusOK {
-				break
-			}
+			break
 		}
 		select {
 		case <-ctx.Done():
@@ -41,6 +41,7 @@ func startE2ES3(t *testing.T, ctx context.Context) config.S3Config {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+
 	return config.S3Config{Endpoint: endpoint, AccessKey: access, SecretKey: secret, Bucket: "sloy-e2e-" + uuid.NewString(), AutoCreateBucket: true, OperationTimeout: 15 * time.Second}
 }
 

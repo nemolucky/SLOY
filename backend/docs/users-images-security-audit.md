@@ -200,3 +200,17 @@ Git-скан Gitleaks с редактированием вывода прове�
 | UI-SA-07 | Fixed | Сквозной лимит существующего Upload сохраняется. До внешнего HTTP upload требуется проверить ingress budget под нагрузкой. |
 
 [PostgreSQL-тесты](../internal/modules/catalog/usecase/tests/images_test.go) · [S3 E2E](../internal/app/images_pipeline_e2e_test.go) · [Контракт и порядок блокировок](catalog-architecture.md)
+
+## Статус после 26.9
+
+| Finding | Статус | Доказательства и оставшийся риск |
+| --- | --- | --- |
+| UI-SA-01 | Open | Проверены бинарный streaming GET и заголовки. Нужен production ingress budget для публичного чтения. |
+| UI-SA-02 | Partially Fixed | Регрессия late Put и uncertain compensation сохраняет fail-safe. Автоматическая reconciliation остаётся открытой. |
+| UI-SA-03 | Partially Fixed | Реальный Catalog HTTP attach/delete сохраняет ссылки и состояние агрегата. Детерминированные PostgreSQL schedules проверяют оба победителя, rollback и UUID lock order. Chat проверяется SQL fixtures. Production Chat writer и writers вне протокола остаются за границей гарантии. |
+| UI-SA-04 | Open | Silo и MinIO lifecycle fixtures не аттестуют production versioning, Object Lock и очистку отдельных версий. |
+| UI-SA-05 | Open | Тестовый приватный bucket и auth checks не подтверждают production provisioning и least privilege. |
+| UI-SA-07 | Fixed | Проверены multipart admission, ограничения файла/тела, временный staging и Images processor limits. Production ingress и ёмкость временного хранилища требуют проверки под нагрузкой. |
+| UI-SA-08 | Open | Fresh, upgrade и rollback/up прошли в тестовой PostgreSQL. Смешанный deployment, блокировки на production объёме и порядок production rollout отдельно не проверялись. |
+
+[Отчёт Catalog 26.9](catalog-test-report.md) · [Auth/Accounts audit](auth-accounts-security-audit.md)

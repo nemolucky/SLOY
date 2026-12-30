@@ -611,6 +611,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 
 	t.Run("Images use case", func(t *testing.T) { testImagesUseCase(t, e) })
 	t.Run("Catalog HTTP", func(t *testing.T) { testCatalogHTTP(t, e) })
+	t.Run("Catalog matrix", func(t *testing.T) { testCatalogMatrix(t, e) })
 
 	t.Run("reject dependency failures at the HTTP boundary", func(t *testing.T) {
 		c := e.client(t, false)
@@ -618,6 +619,9 @@ func TestAuthAccountsE2E(t *testing.T) {
 		assertHealth(t, e, "ready", http.StatusServiceUnavailable)
 		assertHealth(t, e, "live", http.StatusOK)
 		expectHTTP(t, e.request(t, c, http.MethodGet, "/images/"+uuid.NewString(), e2eRequest{}), 503, "service_unavailable")
+		for _, path := range []string{"/catalog/categories", "/catalog/products", "/catalog/products/" + uuid.NewString()} {
+			expectHTTP(t, e.request(t, c, http.MethodGet, path, e2eRequest{}), 503, "service_unavailable")
+		}
 		expectHTTP(t, e.request(t, c, "POST", "/auth/register", e2eRequest{body: httpdto.EmailRequest{Email: "pg-down@example.test"}, origin: allowedOrigin}), 503, "service_unavailable")
 		mustE2E(t, e.redis.Close())
 		expectHTTP(t, e.request(t, c, "POST", "/auth/register", e2eRequest{body: httpdto.EmailRequest{Email: "redis-down@example.test"}, origin: allowedOrigin}), 503, "service_unavailable")
