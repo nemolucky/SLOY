@@ -58,12 +58,13 @@ func (h *Handler) PatchMe(w http.ResponseWriter, r *http.Request) {
 		httpresponse.AuthError(w, http.StatusUnauthorized)
 		return
 	}
-	if !httprequest.IsJSON(r) {
+	var input patchProfileRequest
+	switch err := httprequest.ReadJSON(w, r, &input); err {
+	case httprequest.ErrUnsupportedMediaType:
 		httpresponse.Error(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Expected application/json")
 		return
-	}
-	var input patchProfileRequest
-	if !httprequest.DecodeJSON(w, r, &input) {
+	case nil:
+	default:
 		httpresponse.Error(w, http.StatusBadRequest, "invalid_request", "Invalid request")
 		return
 	}
@@ -71,10 +72,6 @@ func (h *Handler) PatchMe(w http.ResponseWriter, r *http.Request) {
 		FirstName: input.FirstName.FieldUpdate, LastName: input.LastName.FieldUpdate,
 		MiddleName: input.MiddleName.FieldUpdate, Phone: input.Phone.FieldUpdate,
 		Telegram: input.Telegram.FieldUpdate,
-	}
-	if update.Empty() {
-		httpresponse.Error(w, http.StatusBadRequest, "invalid_request", "Invalid request")
-		return
 	}
 	profile, err := h.usecase.UpdateProfile(r.Context(), principal.AccountID, principal.AuthVersion, update)
 	writeProfile(w, profile, err)

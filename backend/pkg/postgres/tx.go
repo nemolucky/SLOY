@@ -56,6 +56,27 @@ func Executor(ctx context.Context, pool *pgxpool.Pool) (DBTX, error) {
 	return pool, nil
 }
 
+// AcquireExecutor borrows the transaction in ctx or acquires a pool connection.
+// After a successful call, the caller must release the executor after its last
+// use. Release is a no-op for a borrowed transaction and never ends it.
+func AcquireExecutor(ctx context.Context, pool *pgxpool.Pool) (DBTX, func(), error) {
+	db, err := Executor(ctx, pool)
+	if err != nil {
+		return nil, nil, err
+	}
+	if db != pool {
+		return db, func() {}, nil
+	}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			err = fmt.Errorf("%w: %w", ErrPoolUnavailable, err)
+		}
+		return nil, nil, err
+	}
+	return conn, conn.Release, nil
+}
+
 type TxManager struct {
 	pool     *pgxpool.Pool
 	rootOnly bool

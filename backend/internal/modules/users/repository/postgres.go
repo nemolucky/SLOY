@@ -53,9 +53,9 @@ func (r *Postgres) DeleteProfile(ctx context.Context, accountID uuid.UUID) error
 }
 
 func (r *Postgres) GetByID(ctx context.Context, id uuid.UUID) (*domain.Profile, error) {
-	db, release, err := r.acquireExecutor(ctx)
+	db, release, err := postgres.AcquireExecutor(ctx, r.pool)
 	if err != nil {
-		return nil, err
+		return nil, profileRepositoryError(err)
 	}
 	defer release()
 	return scanProfile(db.QueryRow(ctx, getByIDSQL, id))
@@ -65,9 +65,9 @@ func (r *Postgres) UpdateProfile(ctx context.Context, id uuid.UUID, update useca
 	if update.Empty() {
 		return r.GetByID(ctx, id)
 	}
-	db, release, err := r.acquireExecutor(ctx)
+	db, release, err := postgres.AcquireExecutor(ctx, r.pool)
 	if err != nil {
-		return nil, err
+		return nil, profileRepositoryError(err)
 	}
 	defer release()
 	return scanProfile(db.QueryRow(ctx, updateProfileSQL, id,
@@ -85,29 +85,15 @@ func scanProfile(row pgx.Row) (*domain.Profile, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrProfileNotFound
 	}
-	if postgres.ConnectionUnavailable(err) {
-		err = fmt.Errorf("%w: %w", usecase.ErrRepositoryUnavailable, err)
-	}
 	if err != nil {
-		return nil, fmt.Errorf("users: scan profile: %w", err)
+		return nil, fmt.Errorf("users: scan profile: %w", profileRepositoryError(err))
 	}
 	return &p, nil
 }
 
-func (r *Postgres) acquireExecutor(ctx context.Context) (postgres.DBTX, func(), error) {
-	db, err := postgres.Executor(ctx, r.pool)
-	if err != nil {
-		return nil, nil, err
+func profileRepositoryError(err error) error {
+	if postgres.ConnectionUnavailable(err) {
+		return fmt.Errorf("%w: %w", usecase.ErrRepositoryUnavailable, err)
 	}
-	if db != r.pool {
-		return db, func() {}, nil
-	}
-	conn, err := r.pool.Acquire(ctx)
-	if err != nil {
-		if !errors.Is(err, context.Canceled) {
-			err = fmt.Errorf("%w: %w", usecase.ErrRepositoryUnavailable, err)
-		}
-		return nil, nil, err
-	}
-	return conn, conn.Release, nil
+	return err
 }

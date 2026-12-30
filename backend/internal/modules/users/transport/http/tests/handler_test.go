@@ -42,21 +42,23 @@ func (p *profiles) UpdateProfile(ctx context.Context, id uuid.UUID, version int6
 func TestProfileHandlers(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, body, contentType string
-		noPrincipal                     bool
+		noPrincipal, noContentType      bool
+		emptyUpdate                     bool
 		err                             error
 		status                          int
 		code                            string
 	}{
 		{name: "get", method: http.MethodGet, status: 200},
 		{name: "patch", body: `{"first_name":"Анна","phone":null}`, status: 200},
-		{name: "empty", body: "{}", status: 400, code: "invalid_request"},
-		{name: "null body", body: "null", status: 400, code: "invalid_request"},
+		{name: "empty", body: "{}", emptyUpdate: true, err: domain.ErrInvalidProfile, status: 400, code: "invalid_request"},
+		{name: "null body", body: "null", emptyUpdate: true, err: domain.ErrInvalidProfile, status: 400, code: "invalid_request"},
 		{name: "unknown", body: `{"id":"other"}`, status: 400, code: "invalid_request"},
 		{name: "malformed", body: `{"first_name":`, status: 400, code: "invalid_request"},
 		{name: "trailing data", body: `{"first_name":"Анна"} {}`, status: 400, code: "invalid_request"},
 		{name: "wrong type", body: `{"phone":123}`, status: 400, code: "invalid_request"},
 		{name: "oversize", body: `{"first_name":"Анна"}` + strings.Repeat(" ", 4096), status: 400, code: "invalid_request"},
 		{name: "unsupported media", body: "{}", contentType: "text/plain", status: 415, code: "unsupported_media_type"},
+		{name: "missing media", body: "{}", noContentType: true, status: 415, code: "unsupported_media_type"},
 		{name: "unauthenticated", noPrincipal: true, status: 401, code: "unauthorized"},
 		{name: "stale profile principal", body: `{"first_name":"Анна"}`, err: accounts.ErrAccountStateConflict, status: 401, code: "unauthorized"},
 		{name: "invalid profile", body: `{"phone":"bad"}`, err: domain.ErrInvalidProfile, status: 400, code: "invalid_request"},
@@ -77,7 +79,9 @@ func TestProfileHandlers(t *testing.T) {
 			if contentType == "" {
 				contentType = "application/json"
 			}
-			req.Header.Set("Content-Type", contentType)
+			if !tc.noContentType {
+				req.Header.Set("Content-Type", contentType)
+			}
 			if !tc.noPrincipal {
 				req = req.WithContext(middleware.WithPrincipal(req.Context(), auth.Principal{AccountID: id, AuthVersion: 7}))
 			}
@@ -97,6 +101,9 @@ func TestProfileHandlers(t *testing.T) {
 			if tc.code != "" {
 				if body["code"] != tc.code || strings.Contains(w.Body.String(), "private SQL detail") {
 					t.Fatalf("unexpected error: %s", w.Body)
+				}
+				if tc.emptyUpdate && (p.id != id || p.version != 7 || !p.update.Empty() || body["message"] != "Invalid request") {
+					t.Fatalf("empty PATCH contract: id=%v update=%+v body=%s", p.id, p.update, w.Body)
 				}
 				if tc.err == nil && p.id != uuid.Nil {
 					t.Fatal("invalid request reached use case")

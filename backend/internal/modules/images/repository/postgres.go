@@ -98,21 +98,14 @@ func (r *Postgres) ListStalePending(ctx context.Context, cutoff time.Time, limit
 }
 
 func (r *Postgres) queryImage(ctx context.Context, operation, query string, args ...any) (*domain.Image, error) {
-	db, err := postgres.Executor(ctx, r.pool)
+	db, release, err := postgres.AcquireExecutor(ctx, r.pool)
 	if err != nil {
+		if errors.Is(err, postgres.ErrPoolUnavailable) {
+			return nil, fmt.Errorf("images: %s: %w", operation, err)
+		}
 		return nil, err
 	}
-	if db == r.pool {
-		conn, err := r.pool.Acquire(ctx)
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return nil, err
-			}
-			return nil, fmt.Errorf("images: %s: %w: %w", operation, postgres.ErrPoolUnavailable, err)
-		}
-		defer conn.Release()
-		db = conn
-	}
+	defer release()
 	image, err := scanImage(db.QueryRow(ctx, query, args...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrImageNotFound

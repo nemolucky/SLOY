@@ -37,7 +37,7 @@ type UseCase struct {
 
 Прогон включает выдачу и погашение OTP, откат регистрации при сбое Users, вход, refresh rotation и replay, logout, CSRF, удаление, восстановление, `auth_version` и отзыв сессий. SHA-256 OpenAPI: `d0ed515c443b2d63a22828e45152f14245ac6f849df1babf3c957f066e204498`.
 
-Матрица оценок и фрагменты «до» ниже относятся к исходному ревью. Оставшиеся замечания после 25.19.2.3 — CR-04–CR-06, CR-08–CR-10 и CR-12.
+Матрица оценок и фрагменты «до» ниже относятся к исходному ревью. Оставшиеся замечания после 25.19.2.4 — CR-08–CR-10 и CR-12.
 
 ## 25.19.2.3 · Images Refactoring
 
@@ -131,6 +131,150 @@ func (p *Processor) ProcessAndUse(ctx context.Context, input io.Reader, use func
 - Автоматическая очистка stale pending и расширение retention изменили бы поведение неопределённого Put. Reconciliation остаётся отдельной задачей.
 - Прослойка стриминга и буферизация ответа не нужны при `io.Copy` с существующим лимитом, проверкой длины и abort.
 - Второй semaphore и воркеры обработки не нужны. Существующий callback держит слот на всей операции Upload.
+
+## 25.19.2.4 · PostgreSQL & Users Refactoring
+
+Baseline — `feature/users-images` на `d5de2d5`. Рабочее дерево было чистым, staged и unstaged diff пусты. Предыдущий полный integration race дал 972 passed, 0 failed, 0 skipped. SHA-256 OpenAPI до изменений — `d0ed515c443b2d63a22828e45152f14245ac6f849df1babf3c957f066e204498`.
+
+### CR-05 — исправлен
+
+Раньше три репозитория сами определяли, когда брать соединение и кто его освобождает. Теперь `postgres.AcquireExecutor` использует pool affinity из `Executor`. При ошибке получения соединения он сохраняет причину через `%w`, а отмену возвращает напрямую. Acquired connection освобождает вызывающий. Release заимствованной транзакции ничего не делает. `Executor` остался у прямых Exec/Query и операций с обязательным TX. Accounts и Users по-прежнему преобразуют инфраструктурные ошибки в свои категории, Images добавляет контекст операции.
+
+```go
+func AcquireExecutor(ctx context.Context, pool *pgxpool.Pool) (DBTX, func(), error) {
+	db, err := Executor(ctx, pool)
+	if err != nil {
+		return nil, nil, err
+	}
+	if db != pool {
+		return db, func() {}, nil
+	}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			err = fmt.Errorf("%w: %w", ErrPoolUnavailable, err)
+		}
+		return nil, nil, err
+	}
+	return conn, conn.Release, nil
+}
+```
+
+Отдельный тест на реальном PostgreSQL с `MaxConns=1` проверяет release, отсутствие второго Acquire внутри TX, no-op release, pool mismatch, cancellation, deadline и причину ошибки закрытого pool. Существующие тесты покрывают nested TX, commit, rollback и запрет вложенного root TX. **Остаточный риск.** Вызывающий отвечает за release после завершения работы с результатом запроса. [Helper](../pkg/postgres/tx.go) · [Тест](../internal/modules/accounts/repository/tests/acquire_test.go) · [Users](../internal/modules/users/repository/postgres.go) · [Images](../internal/modules/images/repository/postgres.go)
+
+### CR-04 — исправлен
+
+Раньше `update` принимал позиционные ошибки и добавлял ID в отдельный слайс аргументов. Теперь `queryAccount` получает аргументы в порядке SQL placeholders, а `updateResult` читает именованную политику операции.
+
+```go
+func (r *Postgres) Restore(ctx context.Context, id uuid.UUID, now, cutoff time.Time, authVersion int64) (*domain.Account, error) {
+	account, err := r.queryAccount(ctx, restoreAccountSQL, id, now, cutoff, authVersion)
+	return r.updateResult(ctx, id, updatePolicy{
+		operation: "restore", deleted: domain.ErrRestorePeriodExpired, blocked: domain.ErrAccountBlocked,
+	}, account, err)
+}
+```
+
+```go
+func (r *Postgres) queryAccount(ctx context.Context, query string, args ...any) (*domain.Account, error) {
+	db, release, err := postgres.AcquireExecutor(ctx, r.pool)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return scanAccount(db.QueryRow(ctx, query, args...))
+}
+```
+
+`queryAccount` возвращает соединение до fallback GET. В том же TX оба запроса заимствуют одну транзакцию. Классификация по-прежнему проверяет ошибку чтения, anonymized, deleted, blocked и state conflict в этом порядке. SQL predicates, RETURNING, cutoff, auth_version и границы коммита сохранены. Добавлен сценарий с одним соединением для fallback снаружи и внутри TX и проверки отката restore. **Остаточный риск.** При конкурентном переходе вне TX классификация отражает состояние, наблюдаемое fallback GET, как и до рефакторинга. [Репозиторий](../internal/modules/accounts/repository/postgres.go) · [Accounts integration](../internal/modules/accounts/repository/tests/postgres_test.go)
+
+### CR-06 — исправлен полностью
+
+Раньше PATCH проверял Content-Type перед `DecodeJSON`, а затем отбрасывал пустое изменение до вызова UseCase. Теперь `ReadJSON` проверяет media type один раз и строго декодирует одно JSON-значение из тела до 4096 байт. Ошибка типа даёт прежний 415, остальные ошибки декодирования дают прежний 400. `DecodeJSON` сохраняет булеву сигнатуру и тот же контракт для Auth и Accounts. Пустой PATCH доходит до UseCase, который отклоняет его до TX, а handler по-прежнему отвечает `400 invalid_request`.
+
+```go
+func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return ReadJSON(w, r, dst) == nil
+}
+
+func ReadJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	if !IsJSON(r) {
+		return ErrUnsupportedMediaType
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(dst) != nil || !errors.Is(decoder.Decode(new(json.RawMessage)), io.EOF) {
+		return errInvalidJSON
+	}
+	return nil
+}
+```
+
+```go
+func (h *Handler) PatchMe(w http.ResponseWriter, r *http.Request) {
+	principal, ok := middleware.PrincipalFromContext(r.Context())
+	if !ok {
+		httpresponse.AuthError(w, http.StatusUnauthorized)
+		return
+	}
+	var input patchProfileRequest
+	switch err := httprequest.ReadJSON(w, r, &input); err {
+	case httprequest.ErrUnsupportedMediaType:
+		httpresponse.Error(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "Expected application/json")
+		return
+	case nil:
+	default:
+		httpresponse.Error(w, http.StatusBadRequest, "invalid_request", "Invalid request")
+		return
+	}
+	update := usecase.ProfileUpdate{
+		FirstName: input.FirstName.FieldUpdate, LastName: input.LastName.FieldUpdate,
+		MiddleName: input.MiddleName.FieldUpdate, Phone: input.Phone.FieldUpdate,
+		Telegram: input.Telegram.FieldUpdate,
+	}
+	profile, err := h.usecase.UpdateProfile(r.Context(), principal.AccountID, principal.AuthVersion, update)
+	writeProfile(w, profile, err)
+}
+```
+
+DTO missing/null/value, Principal, CSRF, Origin, состояние аккаунта, auth_version, блокировка и частичный UPDATE сохранены. Тесты проверяют отсутствующий и неподдерживаемый Content-Type, пустой и null body, malformed JSON, незнакомые поля, несколько значений и ограничение тела. **Остаточный риск.** Допущения стандартного JSON decoder о повторных ключах и регистре остались прежними. [Decoder](../internal/transport/httprequest/request.go) · [Handler](../internal/modules/users/transport/http/handler.go) · [HTTP tests](../internal/modules/users/transport/http/tests/handler_test.go) · [UseCase](../internal/modules/users/usecase/profile.go)
+
+### Метрики
+
+Физические Go LOC, включая комментарии и пустые строки. Строки `*_test.go` считаются отдельно. Интерфейсы — именованные production declarations. Тестовые функции — объявления `Test…` без subtests. В строках репозиториев учтены вложенные тестовые пакеты.
+
+| Область | Production LOC | Test LOC | Interfaces | Test functions |
+| --- | ---: | ---: | ---: | ---: |
+| pkg/postgres | 197 → 218 | 83 → 83 | 1 → 1 | 4 → 4 |
+| Accounts repository | 208 → 197 | 1561 → 1707 | 0 → 0 | 2 → 3 |
+| Users repository | 113 → 99 | 140 → 140 | 0 → 0 | 1 → 1 |
+| Images repository | 257 → 250 | 419 → 419 | 0 → 0 | 1 → 1 |
+| httprequest | 85 → 97 | 42 → 42 | 0 → 0 | 1 → 1 |
+| Users HTTP | 150 → 147 | 125 → 132 | 1 → 1 | 1 → 1 |
+
+### Результаты проверок
+
+Go 1.26.12. Счётчики включают верхнеуровневые тесты и subtests из `go test -json`.
+
+| Прогон | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| Baseline race из чистого снимка HEAD | 828 | 0 | 14 |
+| Отдельный race AcquireExecutor до CR-04 | 4 | 0 | 0 |
+| `go test -race -count=1 ./...` | 829 | 0 | 15 |
+| PostgreSQL, миграции, Accounts lifecycle, Users и Images repository под race | 75 | 0 | 0 |
+| Полный integration race с PostgreSQL, Redis и S3 (Silo) | 978 | 0 | 0 |
+| `make test-e2e` | 50 | 0 | 0 |
+
+15 пропусков стандартного прогона относятся к выключенным интеграционным флагам. Первые integration прогоны дали 73/2/0 и 976/2/0. Новый тест оставлял soft-deleted аккаунт в выборке следующего сценария. После проверки rollback тест теперь восстанавливает свою запись, оба повтора прошли.
+
+Прошли `gofmt`, `make fmt-check`, `git diff --check`, `make lint` (0 замечаний), `go vet ./...`, `go mod verify`, `make docs` и `make docker-check`. `cmp` подтвердил побайтовое совпадение OpenAPI с baseline. `govulncheck ./...` сообщил 0 достижимых уязвимостей.
+
+### Отклонённые варианты
+
+- Сплошная замена `Executor` добавила бы ручное владение соединениями там, где pgx уже управляет им.
+- Generic SQL runner или callback-политики скрыли бы порядок SQL и fallback. Локальный Accounts helper и именованные ошибки оставляют оба шага видимыми.
+- Публичный JSON decoder без проверки media type позволил бы случайно принять другие типы. `ReadJSON` сохраняет обязательную проверку, меняя только способ передачи причины вызывающему.
+- Изменение SQL переходов и общей политики JSON выходило бы за рамки рефакторинга.
 
 ## Executive summary
 
@@ -234,7 +378,7 @@ return nil, u.compensate(ctx, id, key, fmt.Errorf("mark image ready: %w", err), 
 
 **Выигрыш** На call site видна причина и нужная степень уверенности. **Риск** Средний. Оставить один bounded timeout на компенсацию, защиту от гонки с ready и `errors.Join` исходной и вторичной ошибок.
 
-### CR-04 · P2 · Смысл ошибок Accounts UPDATE частично закодирован позициями
+### CR-04 · P2 · исправлен в 25.19.2.4 · Смысл ошибок Accounts UPDATE частично закодирован позициями
 
 [Accounts repository, 98–108 и 152–183](../internal/modules/accounts/repository/postgres.go#L98)
 
@@ -251,7 +395,7 @@ return r.update(ctx, "restore", id, domain.ErrRestorePeriodExpired, domain.ErrAc
 
 **Выигрыш** Меньше позиционных соглашений и легче проверить SQL рядом с вызовом. **Риск** Средний. Сохранить приоритет anonymized/deleted/blocked и release соединения до fallback GET. Классификация по fallback GET — наблюдаемое состояние после неуспешного UPDATE.
 
-### CR-05 · P2 · Получение executor повторяется в трёх репозиториях
+### CR-05 · P2 · исправлен в 25.19.2.4 · Получение executor повторяется в трёх репозиториях
 
 [Users, 98–113](../internal/modules/users/repository/postgres.go#L98) · [Accounts, 70–86](../internal/modules/accounts/repository/postgres.go#L70) · [Images, 101–125](../internal/modules/images/repository/postgres.go#L101)
 
@@ -270,7 +414,7 @@ Accounts и Users почти дословно повторяют ветку тр
 
 **Выигрыш** Единый контракт ownership и меньше повторения, без generic repository. **Риск** Средний. Адресно проверить context canceled/deadline, pool mismatch и 500/503. Не распространить ручной Acquire на всё дерево механически.
 
-### CR-06 · P2 · HTTP Users берёт на себя повторные проверки PATCH
+### CR-06 · P2 · исправлен в 25.19.2.4 · HTTP Users берёт на себя повторные проверки PATCH
 
 [Users HTTP, 55–80](../internal/modules/users/transport/http/handler.go#L55) · [DecodeJSON, 11–17](../internal/transport/httprequest/request.go#L11) · [Users usecase, 36–39](../internal/modules/users/usecase/profile.go#L36)
 

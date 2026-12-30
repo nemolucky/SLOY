@@ -64,51 +64,27 @@ func (r *Postgres) Create(ctx context.Context, email string) (*domain.Account, e
 }
 
 func (r *Postgres) GetByID(ctx context.Context, id uuid.UUID) (*domain.Account, error) {
-	db, release, err := r.acquireExecutor(ctx)
-	if err != nil {
-		return accountResult("get by ID", nil, err)
-	}
-	defer release()
-	account, err := scanAccount(db.QueryRow(ctx, getAccountByIDSQL, id))
+	account, err := r.queryAccount(ctx, getAccountByIDSQL, id)
 	return accountResult("get by ID", account, err)
 }
 
-func (r *Postgres) acquireExecutor(ctx context.Context) (postgres.DBTX, func(), error) {
-	db, err := postgres.Executor(ctx, r.pool)
-	if err != nil {
-		return nil, nil, err
-	}
-	if db != r.pool {
-		return db, func() {}, nil
-	}
-	conn, err := r.pool.Acquire(ctx)
-	if err != nil {
-		if !errors.Is(err, context.Canceled) {
-			err = fmt.Errorf("%w: %w", usecase.ErrRepositoryUnavailable, err)
-		}
-		return nil, nil, err
-	}
-	return conn, conn.Release, nil
-}
-
 func (r *Postgres) GetByEmail(ctx context.Context, email string) (*domain.Account, error) {
-	db, release, err := r.acquireExecutor(ctx)
-	if err != nil {
-		return accountResult("get by email", nil, err)
-	}
-	defer release()
-	account, err := scanAccount(db.QueryRow(ctx, getAccountByEmailSQL, email))
+	account, err := r.queryAccount(ctx, getAccountByEmailSQL, email)
 	return accountResult("get by email", account, err)
 }
 
 func (r *Postgres) SoftDelete(ctx context.Context, id uuid.UUID, now time.Time, authVersion int64) (*domain.Account, error) {
-	return r.update(ctx, "soft delete", id, domain.ErrAccountDeleted, domain.ErrAccountBlocked,
-		softDeleteAccountSQL, now, authVersion)
+	account, err := r.queryAccount(ctx, softDeleteAccountSQL, id, now, authVersion)
+	return r.updateResult(ctx, id, updatePolicy{
+		operation: "soft delete", deleted: domain.ErrAccountDeleted, blocked: domain.ErrAccountBlocked,
+	}, account, err)
 }
 
 func (r *Postgres) Restore(ctx context.Context, id uuid.UUID, now, cutoff time.Time, authVersion int64) (*domain.Account, error) {
-	return r.update(ctx, "restore", id, domain.ErrRestorePeriodExpired, domain.ErrAccountBlocked,
-		restoreAccountSQL, now, cutoff, authVersion)
+	account, err := r.queryAccount(ctx, restoreAccountSQL, id, now, cutoff, authVersion)
+	return r.updateResult(ctx, id, updatePolicy{
+		operation: "restore", deleted: domain.ErrRestorePeriodExpired, blocked: domain.ErrAccountBlocked,
+	}, account, err)
 }
 
 func (r *Postgres) GetForUpdate(ctx context.Context, id uuid.UUID) (*domain.Account, error) {
@@ -152,34 +128,47 @@ func (r *Postgres) ListPendingAnonymization(ctx context.Context, cutoff time.Tim
 }
 
 func (r *Postgres) Anonymize(ctx context.Context, id uuid.UUID, now, cutoff time.Time) (*domain.Account, error) {
-	return r.update(ctx, "anonymize", id, domain.ErrAccountStateConflict, nil,
-		anonymizeAccountSQL, now, cutoff)
+	account, err := r.queryAccount(ctx, anonymizeAccountSQL, id, now, cutoff)
+	return r.updateResult(ctx, id, updatePolicy{
+		operation: "anonymize", deleted: domain.ErrAccountStateConflict,
+	}, account, err)
 }
 
-func (r *Postgres) update(ctx context.Context, operation string, id uuid.UUID, deletedError, blockedError error, query string, params ...any) (*domain.Account, error) {
-	db, release, err := r.acquireExecutor(ctx)
+type updatePolicy struct {
+	operation string
+	deleted   error
+	blocked   error
+}
+
+func (r *Postgres) queryAccount(ctx context.Context, query string, args ...any) (*domain.Account, error) {
+	db, release, err := postgres.AcquireExecutor(ctx, r.pool)
 	if err != nil {
-		return accountResult(operation, nil, err)
+		return nil, err
 	}
-	args := append([]any{id}, params...)
-	account, err := scanAccount(db.QueryRow(ctx, query, args...))
-	release()
-	if errors.Is(err, pgx.ErrNoRows) {
-		current, lookupErr := r.GetByID(ctx, id)
-		switch {
-		case lookupErr != nil:
-			err = lookupErr
-		case current.IsAnonymized():
-			err = domain.ErrAccountAnonymized
-		case current.IsDeleted():
-			err = deletedError
-		case blockedError != nil && current.IsBlocked():
-			err = blockedError
-		default:
-			err = domain.ErrAccountStateConflict
-		}
+	defer release()
+	return scanAccount(db.QueryRow(ctx, query, args...))
+}
+
+func (r *Postgres) updateResult(ctx context.Context, id uuid.UUID, policy updatePolicy, account *domain.Account, err error) (*domain.Account, error) {
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return accountResult(policy.operation, account, err)
 	}
-	return accountResult(operation, account, err)
+
+	// queryAccount has already released a standalone connection. A borrowed
+	// transaction remains in ctx for the fallback read.
+	current, err := r.GetByID(ctx, id)
+	switch {
+	case err != nil:
+	case current.IsAnonymized():
+		err = domain.ErrAccountAnonymized
+	case current.IsDeleted():
+		err = policy.deleted
+	case policy.blocked != nil && current.IsBlocked():
+		err = policy.blocked
+	default:
+		err = domain.ErrAccountStateConflict
+	}
+	return accountResult(policy.operation, nil, err)
 }
 
 func scanAccount(row pgx.Row) (*domain.Account, error) {

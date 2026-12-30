@@ -13,6 +13,7 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/testutil"
+	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 )
 
 // The DSN is built exclusively from the disposable Docker container.
@@ -52,6 +53,43 @@ func TestPostgresRepository(t *testing.T) {
 		closed.Close()
 		_, err = usecase.New(repository.NewPostgres(closed)).Me(ctx, uuid.New())
 		wantError(t, err, usecase.ErrRepositoryUnavailable)
+	})
+
+	t.Run("fallback with a single connection", func(t *testing.T) {
+		bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		cfg := pool.Config()
+		cfg.MaxConns = 1
+		single, err := pgxpool.NewWithConfig(bounded, cfg)
+		must(t, err)
+		defer single.Close()
+		repo := repository.NewPostgres(single)
+		account, err := repo.Create(bounded, "single-connection@example.test")
+		must(t, err)
+		deleted, err := repo.SoftDelete(bounded, account.ID, now, account.AuthVersion)
+		must(t, err)
+		_, err = repo.SoftDelete(bounded, account.ID, now, account.AuthVersion)
+		wantError(t, err, domain.ErrAccountDeleted)
+
+		rollback := errors.New("roll back restore")
+		err = postgres.NewRootTxManager(single).WithTx(bounded, func(txCtx context.Context) error {
+			_, err := repo.Restore(txCtx, account.ID, now.Add(time.Hour), now, deleted.AuthVersion)
+			wantError(t, err, domain.ErrRestorePeriodExpired)
+			_, err = repo.Restore(txCtx, account.ID, now.Add(time.Hour), now.Add(-time.Second), deleted.AuthVersion)
+			must(t, err)
+			_, err = repo.Restore(txCtx, account.ID, now.Add(time.Hour), now.Add(-time.Second), deleted.AuthVersion)
+			wantError(t, err, domain.ErrAccountStateConflict)
+			return rollback
+		})
+		wantError(t, err, rollback)
+		actual, err := repo.GetByID(bounded, account.ID)
+		must(t, err)
+		if !actual.IsDeleted() || actual.AuthVersion != deleted.AuthVersion {
+			t.Fatalf("restore escaped rollback: %+v", actual)
+		}
+		// Keep this fixture out of the following anonymization candidate tests.
+		_, err = repo.Restore(bounded, account.ID, now.Add(time.Hour), now.Add(-time.Second), deleted.AuthVersion)
+		must(t, err)
 	})
 
 	t.Run("create and lookups", func(t *testing.T) {
