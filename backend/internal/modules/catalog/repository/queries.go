@@ -1,0 +1,198 @@
+package repository
+
+import (
+	"context"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/nemolucky/SLOY/backend/internal/modules/catalog/domain"
+	"github.com/nemolucky/SLOY/backend/pkg/postgres"
+)
+
+type ListFilter struct {
+	CategoryID    *uuid.UUID
+	Search        string
+	Sort          string
+	Offset, Limit int
+}
+
+type CategoryRef struct {
+	ID    uuid.UUID `json:"id"`
+	Title string    `json:"title"`
+}
+
+type Membership struct {
+	CategoryRef
+	ParentID        *uuid.UUID    `json:"parent_id"`
+	IsActive        bool          `json:"is_active"`
+	EffectiveActive bool          `json:"effective_active"`
+	Path            []CategoryRef `json:"path"`
+}
+
+type ProductCard struct {
+	domain.Product
+	Visible    bool
+	ImageID    *uuid.UUID
+	Categories []Membership
+}
+
+type ProductPage struct {
+	Items   []ProductCard
+	HasMore bool
+}
+
+type ProductDetails struct {
+	domain.Product
+	Visible    bool
+	Nutrition  *domain.Nutrition
+	Categories []Membership
+	Images     []domain.ProductImage
+}
+
+const fields = "p.id,p.title,p.description,p.price,p.unit,p.weight_grams,p.is_active,p.created_at,p.updated_at"
+
+const membershipProjection = `COALESCE((
+	SELECT jsonb_agg(jsonb_build_object(
+		'id',c.id,'title',c.title,'parent_id',c.parent_id,'is_active',c.is_active,
+		'effective_active',COALESCE(t.effective_active,false),'path',COALESCE((
+			SELECT jsonb_agg(jsonb_build_object('id',ancestor.id,'title',ancestor.title) ORDER BY path.position)
+			FROM unnest(t.path) WITH ORDINALITY AS path(id,position)
+			JOIN catalog.categories ancestor ON ancestor.id=path.id
+		),'[]'::jsonb)) ORDER BY c.title,c.id)
+	FROM catalog.product_categories pc
+	JOIN catalog.categories c ON c.id=pc.category_id
+	LEFT JOIN category_tree t ON t.id=c.id
+	WHERE pc.product_id=p.id AND (NOT $2::boolean OR t.effective_active)
+),'[]'::jsonb)`
+
+const mainImage = `(
+	SELECT pi.image_id FROM catalog.product_images pi JOIN media.images i ON i.id=pi.image_id
+	WHERE pi.product_id=p.id AND i.status='ready' AND i.visibility='public'
+	ORDER BY pi.sort_order,pi.image_id LIMIT 1
+)`
+
+var searchEscape = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+
+func (r *Postgres) ListPublicProducts(ctx context.Context, f ListFilter) (ProductPage, error) {
+	return r.listProducts(ctx, f, true, nil)
+}
+
+func (r *Postgres) ListAdminProducts(ctx context.Context, f ListFilter, active *bool) (ProductPage, error) {
+	return r.listProducts(ctx, f, false, active)
+}
+
+func (r *Postgres) listProducts(ctx context.Context, f ListFilter, public bool, active *bool) (ProductPage, error) {
+	order, ok := productSort(f.Sort)
+	if !ok || f.Offset < 0 || f.Offset > 10000 || f.Limit < 1 || f.Limit > 100 {
+		return ProductPage{}, ErrInvalidList
+	}
+	db, err := postgres.Executor(ctx, r.pool)
+	if err != nil {
+		return ProductPage{}, err
+	}
+	categories := membershipProjection
+	if public {
+		categories = "'[]'::jsonb"
+	}
+	statement := visibleProducts + `
+	, selected_categories AS (
+		SELECT id,ARRAY[id] AS path FROM catalog.categories WHERE id=$1
+		UNION ALL
+		SELECT c.id,s.path || c.id FROM catalog.categories c JOIN selected_categories s ON c.parent_id=s.id
+		WHERE NOT c.id=ANY(s.path)
+	), page AS (
+		SELECT ` + fields + `,v.id IS NOT NULL AS visible
+		FROM catalog.products p LEFT JOIN visible_products v ON v.id=p.id
+		WHERE (NOT $2::boolean OR v.id IS NOT NULL)
+		  AND ($3::bool IS NULL OR p.is_active=$3)
+		  AND ($4::text='' OR p.title ILIKE $4 ESCAPE '!')
+		  AND ($1::uuid IS NULL OR EXISTS (
+			  SELECT 1 FROM catalog.product_categories pc JOIN selected_categories s ON s.id=pc.category_id
+			  LEFT JOIN category_tree t ON t.id=s.id
+			  WHERE pc.product_id=p.id AND (NOT $2 OR t.effective_active)
+		  ))
+		ORDER BY ` + order + ` LIMIT $5 OFFSET $6
+	)
+	SELECT ` + fields + `,p.visible,` + mainImage + `,` + categories + `
+	FROM page p ORDER BY ` + order
+	var pattern string
+	if q := strings.TrimSpace(f.Search); q != "" {
+		pattern = "%" + searchEscape.Replace(q) + "%"
+	}
+	rows, err := db.Query(ctx, statement, f.CategoryID, public, active, pattern, f.Limit+1, f.Offset)
+	if err != nil {
+		return ProductPage{}, queryError("list products", err)
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ProductCard, error) {
+		var c ProductCard
+		err := row.Scan(&c.ID, &c.Title, &c.Description, &c.Price, &c.Unit, &c.WeightGrams, &c.IsActive, &c.CreatedAt, &c.UpdatedAt,
+			&c.Visible, &c.ImageID, &c.Categories)
+		return c, err
+	})
+	if err != nil {
+		return ProductPage{}, queryError("list products", err)
+	}
+	hasMore := len(items) > f.Limit
+	if hasMore {
+		items = items[:f.Limit]
+	}
+	return ProductPage{Items: items, HasMore: hasMore}, nil
+}
+
+func productSort(sort string) (string, bool) {
+	switch sort {
+	case "", "newest":
+		return "p.created_at DESC,p.id DESC", true
+	case "title_asc":
+		return "p.title ASC,p.id ASC", true
+	case "title_desc":
+		return "p.title DESC,p.id DESC", true
+	case "price_asc":
+		return "p.price ASC,p.id ASC", true
+	case "price_desc":
+		return "p.price DESC,p.id DESC", true
+	default:
+		return "", false
+	}
+}
+
+func (r *Postgres) GetPublicProductDetails(ctx context.Context, id uuid.UUID) (ProductDetails, error) {
+	return r.productDetails(ctx, id, true)
+}
+
+func (r *Postgres) GetAdminProductDetails(ctx context.Context, id uuid.UUID) (ProductDetails, error) {
+	return r.productDetails(ctx, id, false)
+}
+
+func (r *Postgres) productDetails(ctx context.Context, id uuid.UUID, public bool) (ProductDetails, error) {
+	db, err := postgres.Executor(ctx, r.pool)
+	if err != nil {
+		return ProductDetails{}, err
+	}
+	statement := visibleProducts + `
+	SELECT ` + fields + `,v.id IS NOT NULL,n.product_id IS NOT NULL,n.calories,n.protein,n.fat,n.carbohydrates,` + membershipProjection + `,
+	COALESCE((
+		SELECT jsonb_agg(jsonb_build_object('ImageID',pi.image_id,'SortOrder',pi.sort_order) ORDER BY pi.sort_order,pi.image_id)
+		FROM catalog.product_images pi JOIN media.images i ON i.id=pi.image_id
+		WHERE pi.product_id=p.id AND (NOT $2 OR (i.status='ready' AND i.visibility='public'))
+	),'[]'::jsonb)
+	FROM catalog.products p LEFT JOIN visible_products v ON v.id=p.id
+	LEFT JOIN catalog.nutrition_facts n ON n.product_id=p.id
+	WHERE p.id=$1 AND (NOT $2 OR v.id IS NOT NULL)`
+	var d ProductDetails
+	var values [4]pgtype.Numeric
+	var hasNutrition bool
+	err = db.QueryRow(ctx, statement, id, public).Scan(
+		&d.ID, &d.Title, &d.Description, &d.Price, &d.Unit, &d.WeightGrams, &d.IsActive, &d.CreatedAt, &d.UpdatedAt,
+		&d.Visible, &hasNutrition, &values[0], &values[1], &values[2], &values[3], &d.Categories, &d.Images)
+	if err != nil {
+		return ProductDetails{}, queryError("product details", missing(err, ErrProductNotFound))
+	}
+	d.Nutrition, err = decodeNutrition(values)
+	if err == nil && hasNutrition && d.Nutrition == nil {
+		err = ErrInvalidNumeric
+	}
+	return d, queryError("product details", err)
+}
