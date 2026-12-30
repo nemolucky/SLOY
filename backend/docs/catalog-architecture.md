@@ -47,6 +47,48 @@ Fresh up применяет обе правки после исходной сх
 
 Сохраняются все пять таблиц, FK и PK. Slug, primary_category_id, category sort_order, inventory, draft, product version, deleted_at и новые таблицы не требуются. Индексы рассматриваются по планам конкретных запросов (§18). Предлагаемые границы КБЖУ применяются в UseCase; отдельные DB CHECK имеют смысл только после утверждения и проверки исторических значений.
 
+### Реализация 26.4
+
+Миграция `20261230102037_sloy_catalog_activation_price.sql` следует за baseline main `20261229180000`. Goose применяет её атомарно. `products_price_ck` сохраняет имя и проверяет `price > 0`. `categories.is_active` обязательно с default true. Down восстанавливает прежний CHECK и удаляет флаги активности. Повторный Up восстанавливает default, а не прежние значения флагов. [Миграция](../migrations/20261230102037_sloy_catalog_activation_price.sql) · [Тесты](../migrations/tests/catalog_test.go)
+
+Выполнить read-only preflight до rollout. Каждая строка содержит ID проблемной записи; при любом результате остановить rollout и согласовать исправление. SQL-миграция сама останавливается при прежних нулевых ценах. Циклы, глубина и повреждённые связи проверяются перед rollout, без автоматического исправления. В 26.4 запущенный локальный PostgreSQL Compose не обнаружен; development данные не проверялись.
+
+```sql
+BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL statement_timeout = '30s';
+
+WITH RECURSIVE ancestry(origin, id, parent_id, depth, path, cycle) AS (
+    SELECT id, id, parent_id, 1, ARRAY[id], false FROM catalog.categories
+    UNION ALL
+    SELECT a.origin, c.id, c.parent_id, a.depth + 1, a.path || c.id, c.id = ANY(a.path)
+    FROM ancestry a JOIN catalog.categories c ON c.id = a.parent_id
+    WHERE NOT a.cycle
+),
+issues(issue, id, related_id) AS (
+    SELECT 'nonpositive_price', id, NULL::uuid FROM catalog.products WHERE price <= 0
+    UNION SELECT 'category_cycle', origin, id FROM ancestry WHERE cycle
+    UNION SELECT 'category_depth', origin, id FROM ancestry WHERE parent_id IS NULL AND depth > 3
+    UNION SELECT 'missing_parent', c.id, c.parent_id FROM catalog.categories c
+      WHERE c.parent_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM catalog.categories p WHERE p.id = c.parent_id)
+    UNION SELECT 'orphan_nutrition', n.product_id, NULL FROM catalog.nutrition_facts n
+      WHERE NOT EXISTS (SELECT 1 FROM catalog.products p WHERE p.id = n.product_id)
+    UNION SELECT 'orphan_product_category', l.product_id, l.category_id FROM catalog.product_categories l
+      WHERE NOT EXISTS (SELECT 1 FROM catalog.products p WHERE p.id = l.product_id)
+         OR NOT EXISTS (SELECT 1 FROM catalog.categories c WHERE c.id = l.category_id)
+    UNION SELECT 'orphan_product_image', l.product_id, l.image_id FROM catalog.product_images l
+      WHERE NOT EXISTS (SELECT 1 FROM catalog.products p WHERE p.id = l.product_id)
+         OR NOT EXISTS (SELECT 1 FROM media.images i WHERE i.id = l.image_id)
+    UNION SELECT 'ineligible_product_image', l.product_id, l.image_id
+      FROM catalog.product_images l JOIN media.images i ON i.id = l.image_id
+      WHERE i.status <> 'ready' OR i.visibility <> 'public'
+    UNION SELECT 'orphan_order_product', i.id, i.product_id FROM orders.order_items i
+      WHERE NOT EXISTS (SELECT 1 FROM catalog.products p WHERE p.id = i.product_id)
+)
+SELECT issue, id, related_id FROM issues ORDER BY issue, id, related_id;
+ROLLBACK;
+```
+
 ## 6. Category Model
 
 `Category{ID uuid.UUID, ParentID *uuid.UUID, Title string, IsActive bool, CreatedAt time.Time, UpdatedAt time.Time}`. Root создаётся с NULL parent и depth=1. Create child требует известного родителя, rename — непустого после trim title, move — корректного дерева. Activate/deactivate меняют только собственный флаг. Администратор может создать пустую или скрытую ветку и получить её в admin tree. Hard delete вне предлагаемых границ MVP. [DDL](../migrations/20261221201317_sloy_catalog.sql#L23)
