@@ -31,15 +31,15 @@ func AuthFixture(t *testing.T) (usecase.Dependencies, usecase.Config) {
 	}
 	ports := unusedAuthPorts{t}
 	return usecase.Dependencies{
-		AccountLookup: ports, AccountStore: ports, Deletion: ports, Restoration: ports,
-		Profiles: ports, Transactions: ports, Challenges: unusedChallenges{ports},
-		Limiter: ports, Mailer: ports, GenerateOTP: otp.Generate, HashOTP: hasher.Hash,
-		Tokens: tokens, Sessions: unusedSessions{ports},
-	}, usecase.Config{
-		OTPLength: domain.OTPLength, OTPTTL: 5 * time.Minute, OTPMaxAttempts: 5,
-		OTPLimits:           usecase.OTPRateLimits{Cooldown: time.Minute, EmailPerHour: 5},
-		DeletionGracePeriod: 7 * 24 * time.Hour,
-	}
+			AccountLookup: ports, AccountStore: ports, Deletion: ports, Restoration: ports,
+			Profiles: ports, Transactions: ports, Challenges: unusedChallenges{ports},
+			Limiter: ports, Mailer: ports, GenerateOTP: otp.Generate, HashOTP: hasher.Hash,
+			Tokens: tokens, Sessions: unusedSessions{ports},
+		}, usecase.Config{
+			OTPLength: domain.OTPLength, OTPTTL: 5 * time.Minute, OTPMaxAttempts: 5,
+			OTPLimits:           usecase.OTPRateLimits{Cooldown: time.Minute, EmailPerHour: 5},
+			DeletionGracePeriod: 7 * 24 * time.Hour,
+		}
 }
 
 type unusedAuthPorts struct{ t *testing.T }
