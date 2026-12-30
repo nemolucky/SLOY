@@ -11,46 +11,6 @@ import (
 	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 )
 
-type ListFilter struct {
-	CategoryID    *uuid.UUID
-	Search        string
-	Sort          string
-	Offset, Limit int
-}
-
-type CategoryRef struct {
-	ID    uuid.UUID `json:"id"`
-	Title string    `json:"title"`
-}
-
-type Membership struct {
-	CategoryRef
-	ParentID        *uuid.UUID    `json:"parent_id"`
-	IsActive        bool          `json:"is_active"`
-	EffectiveActive bool          `json:"effective_active"`
-	Path            []CategoryRef `json:"path"`
-}
-
-type ProductCard struct {
-	domain.Product
-	Visible    bool
-	ImageID    *uuid.UUID
-	Categories []Membership
-}
-
-type ProductPage struct {
-	Items   []ProductCard
-	HasMore bool
-}
-
-type ProductDetails struct {
-	domain.Product
-	Visible    bool
-	Nutrition  *domain.Nutrition
-	Categories []Membership
-	Images     []domain.ProductImage
-}
-
 const fields = "p.id,p.title,p.description,p.price,p.unit,p.weight_grams,p.is_active,p.created_at,p.updated_at"
 
 const membershipProjection = `COALESCE((
@@ -75,22 +35,22 @@ const mainImage = `(
 
 var searchEscape = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
 
-func (r *Postgres) ListPublicProducts(ctx context.Context, f ListFilter) (ProductPage, error) {
+func (r *Postgres) ListPublicProducts(ctx context.Context, f domain.ListFilter) (domain.ProductPage, error) {
 	return r.listProducts(ctx, f, true, nil)
 }
 
-func (r *Postgres) ListAdminProducts(ctx context.Context, f ListFilter, active *bool) (ProductPage, error) {
+func (r *Postgres) ListAdminProducts(ctx context.Context, f domain.ListFilter, active *bool) (domain.ProductPage, error) {
 	return r.listProducts(ctx, f, false, active)
 }
 
-func (r *Postgres) listProducts(ctx context.Context, f ListFilter, public bool, active *bool) (ProductPage, error) {
+func (r *Postgres) listProducts(ctx context.Context, f domain.ListFilter, public bool, active *bool) (domain.ProductPage, error) {
 	order, ok := productSort(f.Sort)
 	if !ok || f.Offset < 0 || f.Offset > 10000 || f.Limit < 1 || f.Limit > 100 {
-		return ProductPage{}, ErrInvalidList
+		return domain.ProductPage{}, domain.ErrInvalidList
 	}
 	db, err := postgres.Executor(ctx, r.pool)
 	if err != nil {
-		return ProductPage{}, err
+		return domain.ProductPage{}, err
 	}
 	categories := membershipProjection
 	if public {
@@ -123,22 +83,22 @@ func (r *Postgres) listProducts(ctx context.Context, f ListFilter, public bool, 
 	}
 	rows, err := db.Query(ctx, statement, f.CategoryID, public, active, pattern, f.Limit+1, f.Offset)
 	if err != nil {
-		return ProductPage{}, queryError("list products", err)
+		return domain.ProductPage{}, queryError("list products", err)
 	}
-	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ProductCard, error) {
-		var c ProductCard
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.ProductCard, error) {
+		var c domain.ProductCard
 		err := row.Scan(&c.ID, &c.Title, &c.Description, &c.Price, &c.Unit, &c.WeightGrams, &c.IsActive, &c.CreatedAt, &c.UpdatedAt,
 			&c.Visible, &c.ImageID, &c.Categories)
 		return c, err
 	})
 	if err != nil {
-		return ProductPage{}, queryError("list products", err)
+		return domain.ProductPage{}, queryError("list products", err)
 	}
 	hasMore := len(items) > f.Limit
 	if hasMore {
 		items = items[:f.Limit]
 	}
-	return ProductPage{Items: items, HasMore: hasMore}, nil
+	return domain.ProductPage{Items: items, HasMore: hasMore}, nil
 }
 
 func productSort(sort string) (string, bool) {
@@ -158,18 +118,18 @@ func productSort(sort string) (string, bool) {
 	}
 }
 
-func (r *Postgres) GetPublicProductDetails(ctx context.Context, id uuid.UUID) (ProductDetails, error) {
+func (r *Postgres) GetPublicProductDetails(ctx context.Context, id uuid.UUID) (domain.ProductDetails, error) {
 	return r.productDetails(ctx, id, true)
 }
 
-func (r *Postgres) GetAdminProductDetails(ctx context.Context, id uuid.UUID) (ProductDetails, error) {
+func (r *Postgres) GetAdminProductDetails(ctx context.Context, id uuid.UUID) (domain.ProductDetails, error) {
 	return r.productDetails(ctx, id, false)
 }
 
-func (r *Postgres) productDetails(ctx context.Context, id uuid.UUID, public bool) (ProductDetails, error) {
+func (r *Postgres) productDetails(ctx context.Context, id uuid.UUID, public bool) (domain.ProductDetails, error) {
 	db, err := postgres.Executor(ctx, r.pool)
 	if err != nil {
-		return ProductDetails{}, err
+		return domain.ProductDetails{}, err
 	}
 	statement := visibleProducts + `
 	SELECT ` + fields + `,v.id IS NOT NULL,n.product_id IS NOT NULL,n.calories,n.protein,n.fat,n.carbohydrates,` + membershipProjection + `,
@@ -181,14 +141,14 @@ func (r *Postgres) productDetails(ctx context.Context, id uuid.UUID, public bool
 	FROM catalog.products p LEFT JOIN visible_products v ON v.id=p.id
 	LEFT JOIN catalog.nutrition_facts n ON n.product_id=p.id
 	WHERE p.id=$1 AND (NOT $2 OR v.id IS NOT NULL)`
-	var d ProductDetails
+	var d domain.ProductDetails
 	var values [4]pgtype.Numeric
 	var hasNutrition bool
 	err = db.QueryRow(ctx, statement, id, public).Scan(
 		&d.ID, &d.Title, &d.Description, &d.Price, &d.Unit, &d.WeightGrams, &d.IsActive, &d.CreatedAt, &d.UpdatedAt,
 		&d.Visible, &hasNutrition, &values[0], &values[1], &values[2], &values[3], &d.Categories, &d.Images)
 	if err != nil {
-		return ProductDetails{}, queryError("product details", missing(err, ErrProductNotFound))
+		return domain.ProductDetails{}, queryError("product details", missing(err, domain.ErrProductNotFound))
 	}
 	d.Nutrition, err = decodeNutrition(values)
 	if err == nil && hasNutrition && d.Nutrition == nil {

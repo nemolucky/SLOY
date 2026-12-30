@@ -85,7 +85,7 @@ func testHierarchy(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 		t.Fatalf("batch: %+v", batch)
 	}
 	_, err = r.GetCategory(ctx, uuid.New())
-	if !errors.Is(err, repository.ErrCategoryNotFound) {
+	if !errors.Is(err, domain.ErrCategoryNotFound) {
 		t.Fatalf("missing category: %v", err)
 	}
 	missing := uuid.New()
@@ -97,7 +97,7 @@ func testHierarchy(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	// Legacy or out-of-band writes can create a chain longer than the domain limit.
 	deep := category(t, ctx, r, &leaf.ID, "Depth four")
 	h, err = r.CategoryHierarchy(ctx, deep.ID)
-	if !errors.Is(err, repository.ErrInvalidTree) || h.Depth != 4 {
+	if !errors.Is(err, domain.ErrInvalidTree) || h.Depth != 4 {
 		t.Fatalf("deep hierarchy: %+v, %v", h, err)
 	}
 	// A direct self-reference is constrained, but longer cycles are not.
@@ -107,10 +107,10 @@ func testHierarchy(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 		_, err := pool.Exec(ctx, "UPDATE catalog.categories SET parent_id=NULL WHERE id=$1", root.ID)
 		must(t, err)
 	}()
-	if _, err = r.CategoryHierarchy(ctx, child.ID); !errors.Is(err, repository.ErrInvalidTree) {
+	if _, err = r.CategoryHierarchy(ctx, child.ID); !errors.Is(err, domain.ErrInvalidTree) {
 		t.Fatalf("cycle: %v", err)
 	}
-	if _, err = r.ListCategories(ctx); !errors.Is(err, repository.ErrInvalidTree) {
+	if _, err = r.ListCategories(ctx); !errors.Is(err, domain.ErrInvalidTree) {
 		t.Fatalf("admin tree: %v", err)
 	}
 	published, err := r.PublicCategories(ctx)
@@ -272,7 +272,7 @@ func testProducts(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 		t.Fatalf("product defaults: %+v", p)
 	}
 	_, err := r.GetProduct(ctx, uuid.New())
-	if !errors.Is(err, repository.ErrProductNotFound) {
+	if !errors.Is(err, domain.ErrProductNotFound) {
 		t.Fatalf("missing product: %v", err)
 	}
 	if n, err := r.GetNutrition(ctx, p.ID); n != nil || err != nil {
@@ -542,7 +542,7 @@ func testQueries(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	makeProduct("Query hidden", true, []uuid.UUID{hiddenLeaf.ID}, []uuid.UUID{ready})
 	makeProduct("Query no category", true, nil, []uuid.UUID{ready})
 	makeProduct("Query no image", true, []uuid.UUID{leaf.ID}, nil)
-	filter := repository.ListFilter{CategoryID: &root.ID, Search: "Query", Sort: "price_asc", Limit: 1}
+	filter := domain.ListFilter{CategoryID: &root.ID, Search: "Query", Sort: "price_asc", Limit: 1}
 	page, err := r.ListPublicProducts(ctx, filter)
 	must(t, err)
 	explain("public list with category")
@@ -555,19 +555,19 @@ func testQueries(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	if len(page.Items) != 1 || page.HasMore || page.Items[0].ID != second {
 		t.Fatalf("second page: %+v", page)
 	}
-	page, err = r.ListPublicProducts(ctx, repository.ListFilter{Search: "100%_!", Limit: 20})
+	page, err = r.ListPublicProducts(ctx, domain.ListFilter{Search: "100%_!", Limit: 20})
 	must(t, err)
 	explain("public list literal search")
 	if len(page.Items) != 1 || page.Items[0].ID != visible {
 		t.Fatalf("literal search: %+v", page)
 	}
-	page, err = r.ListPublicProducts(ctx, repository.ListFilter{CategoryID: &hidden.ID, Limit: 20})
+	page, err = r.ListPublicProducts(ctx, domain.ListFilter{CategoryID: &hidden.ID, Limit: 20})
 	must(t, err)
 	if len(page.Items) != 0 {
 		t.Fatal("hidden subtree appeared")
 	}
-	_, err = r.ListPublicProducts(ctx, repository.ListFilter{Sort: "invalid", Limit: 20})
-	if !errors.Is(err, repository.ErrInvalidList) {
+	_, err = r.ListPublicProducts(ctx, domain.ListFilter{Sort: "invalid", Limit: 20})
+	if !errors.Is(err, domain.ErrInvalidList) {
 		t.Fatalf("invalid sort: %v", err)
 	}
 	tree, err := r.PublicCategories(ctx)
@@ -583,7 +583,7 @@ func testQueries(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 		len(detail.Categories[0].Path) != 2 || detail.Categories[0].Path[0].ID != root.ID {
 		t.Fatalf("public detail: %+v", detail)
 	}
-	if _, err = r.GetPublicProductDetails(ctx, invalid); !errors.Is(err, repository.ErrProductNotFound) {
+	if _, err = r.GetPublicProductDetails(ctx, invalid); !errors.Is(err, domain.ErrProductNotFound) {
 		t.Fatalf("hidden details: %v", err)
 	}
 	admin, err := r.GetAdminProductDetails(ctx, visible)
@@ -591,14 +591,14 @@ func testQueries(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	if !admin.Visible || len(admin.Categories) != 3 || len(admin.Images) != 2 {
 		t.Fatalf("admin details: %+v", admin)
 	}
-	page, err = r.ListAdminProducts(ctx, repository.ListFilter{CategoryID: &hidden.ID, Limit: 20}, nil)
+	page, err = r.ListAdminProducts(ctx, domain.ListFilter{CategoryID: &hidden.ID, Limit: 20}, nil)
 	must(t, err)
 	explain("admin list")
 	if len(page.Items) != 2 || len(page.Items[0].Categories) == 0 {
 		t.Fatalf("admin hidden category listing: %+v", page)
 	}
 	off := false
-	page, err = r.ListAdminProducts(ctx, repository.ListFilter{Search: "Query", Limit: 20}, &off)
+	page, err = r.ListAdminProducts(ctx, domain.ListFilter{Search: "Query", Limit: 20}, &off)
 	must(t, err)
 	if len(page.Items) != 1 || page.Items[0].IsActive || page.Items[0].Visible {
 		t.Fatalf("admin inactive listing: %+v", page)

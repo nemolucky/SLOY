@@ -38,7 +38,7 @@ func (r *Postgres) GetProductForUpdate(ctx context.Context, id uuid.UUID) (domai
 		return domain.Product{}, err
 	}
 	p, err := scanProduct(db.QueryRow(ctx, "SELECT "+productColumns+" FROM catalog.products WHERE id=$1 FOR UPDATE", id))
-	return p, queryError("lock product", missing(err, ErrProductNotFound))
+	return p, queryError("lock product", missing(err, domain.ErrProductNotFound))
 }
 
 // TouchProduct is used after a child-only mutation in the caller's product transaction.
@@ -48,7 +48,7 @@ func (r *Postgres) TouchProduct(ctx context.Context, id uuid.UUID) (domain.Produ
 		return domain.Product{}, err
 	}
 	p, err := scanProduct(db.QueryRow(ctx, "UPDATE catalog.products SET updated_at=clock_timestamp() WHERE id=$1 RETURNING "+productColumns, id))
-	return p, queryError("touch product", missing(err, ErrProductNotFound))
+	return p, queryError("touch product", missing(err, domain.ErrProductNotFound))
 }
 
 func (r *Postgres) product(ctx context.Context, op, statement string, args ...any) (domain.Product, error) {
@@ -57,5 +57,5 @@ func (r *Postgres) product(ctx context.Context, op, statement string, args ...an
 		return domain.Product{}, err
 	}
 	p, err := scanProduct(db.QueryRow(ctx, statement, args...))
-	return p, queryError(op, missing(err, ErrProductNotFound))
+	return p, queryError(op, missing(err, domain.ErrProductNotFound))
 }

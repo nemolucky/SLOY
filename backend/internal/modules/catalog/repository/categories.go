@@ -28,20 +28,6 @@ var visibleProductsSQL string
 
 var visibleProducts = categoryTreeSQL + visibleProductsSQL
 
-type CategoryState struct {
-	domain.Category
-	EffectiveActive bool
-}
-
-type Hierarchy struct {
-	// Ancestors includes the requested category, first, then its parents.
-	Ancestors []uuid.UUID
-	// Descendants excludes the requested category.
-	Descendants     []uuid.UUID
-	Depth, Height   int
-	EffectiveActive bool
-}
-
 func (r *Postgres) LockCategoryTree(ctx context.Context) error {
 	return r.lockTree(ctx, "SELECT pg_advisory_xact_lock($1::integer,$2::integer)")
 }
@@ -80,22 +66,22 @@ func (r *Postgres) category(ctx context.Context, op, statement string, args ...a
 		return c, err
 	}
 	err = db.QueryRow(ctx, statement, args...).Scan(&c.ID, &c.ParentID, &c.Title, &c.IsActive, &c.CreatedAt, &c.UpdatedAt)
-	return c, queryError(op, missing(err, ErrCategoryNotFound))
+	return c, queryError(op, missing(err, domain.ErrCategoryNotFound))
 }
 
-func (r *Postgres) CategoryHierarchy(ctx context.Context, id uuid.UUID) (Hierarchy, error) {
+func (r *Postgres) CategoryHierarchy(ctx context.Context, id uuid.UUID) (domain.Hierarchy, error) {
 	db, err := postgres.Executor(ctx, r.pool)
 	if err != nil {
-		return Hierarchy{}, err
+		return domain.Hierarchy{}, err
 	}
-	var h Hierarchy
+	var h domain.Hierarchy
 	var valid bool
 	err = db.QueryRow(ctx, hierarchySQL, id).Scan(&h.Ancestors, &h.Descendants, &h.Depth, &h.Height, &h.EffectiveActive, &valid)
 	if err != nil {
-		return Hierarchy{}, queryError("read category hierarchy", missing(err, ErrCategoryNotFound))
+		return domain.Hierarchy{}, queryError("read category hierarchy", missing(err, domain.ErrCategoryNotFound))
 	}
 	if !valid || h.Depth+h.Height-1 > 3 {
-		return h, ErrInvalidTree
+		return h, domain.ErrInvalidTree
 	}
 	return h, nil
 }
@@ -105,15 +91,15 @@ SELECT c.id,c.parent_id,c.title,c.is_active,c.created_at,c.updated_at,
        COALESCE(t.effective_active,false),t.id IS NOT NULL
 FROM catalog.categories c LEFT JOIN category_tree t ON t.id=c.id`
 
-func (r *Postgres) ListCategories(ctx context.Context) ([]CategoryState, error) {
+func (r *Postgres) ListCategories(ctx context.Context) ([]domain.CategoryState, error) {
 	return r.categories(ctx, categoryTreeSQL+categoryProjection+" ORDER BY c.title,c.id")
 }
 
-func (r *Postgres) CategoriesByID(ctx context.Context, ids []uuid.UUID) ([]CategoryState, error) {
+func (r *Postgres) CategoriesByID(ctx context.Context, ids []uuid.UUID) ([]domain.CategoryState, error) {
 	return r.categories(ctx, categoryTreeSQL+categoryProjection+" WHERE c.id=ANY($1::uuid[]) ORDER BY c.title,c.id", ids)
 }
 
-func (r *Postgres) PublicCategories(ctx context.Context) ([]CategoryState, error) {
+func (r *Postgres) PublicCategories(ctx context.Context) ([]domain.CategoryState, error) {
 	return r.categories(ctx, visibleProducts+`
 	SELECT c.id,c.parent_id,c.title,c.is_active,c.created_at,c.updated_at,true,true
 	FROM category_tree c
@@ -126,7 +112,7 @@ func (r *Postgres) PublicCategories(ctx context.Context) ([]CategoryState, error
 	ORDER BY c.title,c.id`)
 }
 
-func (r *Postgres) categories(ctx context.Context, statement string, args ...any) ([]CategoryState, error) {
+func (r *Postgres) categories(ctx context.Context, statement string, args ...any) ([]domain.CategoryState, error) {
 	db, err := postgres.Executor(ctx, r.pool)
 	if err != nil {
 		return nil, err
@@ -135,12 +121,12 @@ func (r *Postgres) categories(ctx context.Context, statement string, args ...any
 	if err != nil {
 		return nil, queryError("read categories", err)
 	}
-	result, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (CategoryState, error) {
-		var c CategoryState
+	result, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.CategoryState, error) {
+		var c domain.CategoryState
 		var valid bool
 		err := row.Scan(&c.ID, &c.ParentID, &c.Title, &c.IsActive, &c.CreatedAt, &c.UpdatedAt, &c.EffectiveActive, &valid)
 		if err == nil && !valid {
-			err = ErrInvalidTree
+			err = domain.ErrInvalidTree
 		}
 		return c, err
 	})

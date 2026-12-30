@@ -12,13 +12,9 @@ import (
 )
 
 var (
-	ErrCategoryNotFound = errors.New("catalog category not found")
-	ErrProductNotFound  = errors.New("catalog product not found")
-	ErrInvalidTree      = errors.New("invalid catalog category tree")
-	ErrInvalidList      = errors.New("invalid catalog list parameters")
-	ErrInvalidNumeric   = errors.New("invalid stored catalog nutrition")
-	ErrConstraint       = errors.New("catalog constraint violation")
-	ErrUnavailable      = errors.New("catalog repository unavailable")
+	ErrInvalidNumeric = errors.New("invalid stored catalog nutrition")
+	ErrConstraint     = errors.New("catalog constraint violation")
+	ErrUnavailable    = errors.New("catalog repository unavailable")
 )
 
 type Postgres struct{ pool *pgxpool.Pool }
@@ -52,4 +48,15 @@ func missing(err, kind error) error {
 		return errors.Join(kind, err)
 	}
 	return err
+}
+
+// SetReadCommitted is called first in a Catalog write transaction, before any
+// lock wait or read. Each subsequent statement can see a newly committed writer.
+func (r *Postgres) SetReadCommitted(ctx context.Context) error {
+	db, err := r.transaction(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+	return queryError("set write isolation", err)
 }

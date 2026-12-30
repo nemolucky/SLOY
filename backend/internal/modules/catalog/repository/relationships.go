@@ -42,15 +42,6 @@ func (r *Postgres) ReplaceProductCategories(ctx context.Context, id uuid.UUID, i
 	return queryError("replace product categories", err)
 }
 
-type GalleryMetadata struct {
-	ProductID uuid.UUID
-	domain.ProductImage
-	ContentType *string
-	SizeBytes   *int64
-	Visibility  string
-	Status      string
-}
-
 func (r *Postgres) ProductGallery(ctx context.Context, id uuid.UUID) ([]domain.ProductImage, error) {
 	db, err := postgres.Executor(ctx, r.pool)
 	if err != nil {
@@ -69,7 +60,7 @@ func (r *Postgres) ProductGallery(ctx context.Context, id uuid.UUID) ([]domain.P
 	return images, queryError("read product gallery", err)
 }
 
-func (r *Postgres) GalleryMetadata(ctx context.Context, products []uuid.UUID) ([]GalleryMetadata, error) {
+func (r *Postgres) GalleryMetadata(ctx context.Context, products []uuid.UUID) ([]domain.GalleryMetadata, error) {
 	db, err := postgres.Executor(ctx, r.pool)
 	if err != nil {
 		return nil, err
@@ -80,8 +71,8 @@ func (r *Postgres) GalleryMetadata(ctx context.Context, products []uuid.UUID) ([
 	if err != nil {
 		return nil, queryError("read gallery metadata", err)
 	}
-	result, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (GalleryMetadata, error) {
-		var m GalleryMetadata
+	result, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.GalleryMetadata, error) {
+		var m domain.GalleryMetadata
 		err := row.Scan(&m.ProductID, &m.ImageID, &m.SortOrder, &m.ContentType, &m.SizeBytes, &m.Visibility, &m.Status)
 		return m, err
 	})
