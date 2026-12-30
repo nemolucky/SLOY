@@ -12,15 +12,12 @@ import (
 )
 
 func (r *UseCase) RequestRestore(ctx context.Context, input RequestRestoreInput) (*RegisterOutput, error) {
-	grace := r.verification.DeletionGracePeriod
-	if grace <= 0 || r.verification.Restoration == nil {
-		return nil, ErrVerificationUnavailable
-	}
+	grace := r.config.DeletionGracePeriod
 	email, err := r.reserveOTP(ctx, input.Email, input.IP)
 	if err != nil {
 		return nil, err
 	}
-	account, err := r.accounts.GetByEmail(ctx, email)
+	account, err := r.deps.AccountLookup.GetByEmail(ctx, email)
 	if errors.Is(err, accounts.ErrAccountNotFound) {
 		return r.challengeResponse()
 	}
@@ -37,24 +34,20 @@ func (r *UseCase) verifyRestore(ctx context.Context, challenge *domain.OTPChalle
 	if challenge.AccountID == nil || *challenge.AccountID == uuid.Nil || challenge.AuthVersion <= 0 {
 		return nil, domain.ErrInvalidOTP
 	}
-	v := r.verification
-	if v.Restoration == nil || v.DeletionGracePeriod <= 0 {
-		return nil, ErrVerificationUnavailable
-	}
 	id := *challenge.AccountID
-	account, err := v.Accounts.GetByID(ctx, id)
+	account, err := r.deps.AccountStore.GetByID(ctx, id)
 	if errors.Is(err, accounts.ErrAccountNotFound) {
 		return nil, accounts.ErrAccountStateConflict
 	}
 	if err != nil {
 		return nil, fmt.Errorf("restore: read account: %w", err)
 	}
-	if !canRestoreAccount(account, time.Now(), v.DeletionGracePeriod) || account.ID != id ||
+	if !canRestoreAccount(account, time.Now(), r.config.DeletionGracePeriod) || account.ID != id ||
 		account.AuthVersion != challenge.AuthVersion || *account.Email != challenge.Email {
 		return nil, accounts.ErrAccountStateConflict
 	}
 	now := time.Now().UTC()
-	restored, err := v.Restoration.Restore(ctx, id, now, now.Add(-v.DeletionGracePeriod), challenge.AuthVersion)
+	restored, err := r.deps.Restoration.Restore(ctx, id, now, now.Add(-r.config.DeletionGracePeriod), challenge.AuthVersion)
 	if err != nil {
 		return nil, fmt.Errorf("restore: update account: %w", err)
 	}

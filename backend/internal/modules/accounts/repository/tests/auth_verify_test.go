@@ -36,6 +36,7 @@ import (
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
 	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
 	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpdto"
@@ -119,7 +120,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	pool := disposablePostgres(t, ctx)
+	pool := testutil.DisposablePostgres(t, ctx)
 	client := verifyRedis(t, ctx)
 	must := func(t *testing.T, err error) {
 		t.Helper()
@@ -145,9 +146,18 @@ func TestAuthVerifyIntegration(t *testing.T) {
 	must(t, err)
 	tx := postgres.NewTxManager(pool)
 	newWithSessions := func(profiles auth.ProfileCreator, trans auth.TransactionManager, sessionRepo auth.SessionsRepository) *auth.UseCase {
-		return auth.New(accountsService, limiter, otpRepo, suppressOTPLog{}, func(int) (string, error) { return "012345", nil }, hasher.Hash,
-			auth.RegisterConfig{OTPLength: 6, OTPTTL: 5 * time.Minute, Limits: auth.OTPRateLimits{Cooldown: time.Minute, EmailPerHour: 5, GlobalMax: 300, GlobalWindow: time.Hour, IPMax: 50, IPWindow: time.Minute}},
-			auth.Verification{Accounts: accountsService, Deletion: accountsService, Restoration: accountsService, DeletionGracePeriod: 7 * 24 * time.Hour, Profiles: profiles, Transactions: trans, Tokens: manager, Sessions: sessionRepo, MaxAttempts: 5})
+		service, err := auth.New(auth.Dependencies{
+			AccountLookup: accountsService, AccountStore: accountsService,
+			Deletion: accountsService, Restoration: accountsService, Profiles: profiles, Transactions: trans,
+			Challenges: otpRepo, Limiter: limiter, Mailer: suppressOTPLog{},
+			GenerateOTP: func(int) (string, error) { return "012345", nil }, HashOTP: hasher.Hash,
+			Tokens: manager, Sessions: sessionRepo,
+		}, auth.Config{
+			OTPLength: 6, OTPTTL: 5 * time.Minute, OTPMaxAttempts: 5, DeletionGracePeriod: 7 * 24 * time.Hour,
+			OTPLimits: auth.OTPRateLimits{Cooldown: time.Minute, EmailPerHour: 5, GlobalMax: 300, GlobalWindow: time.Hour, IPMax: 50, IPWindow: time.Minute},
+		})
+		must(t, err)
+		return service
 	}
 	newUseCase := func(profiles auth.ProfileCreator, trans auth.TransactionManager) *auth.UseCase {
 		return newWithSessions(profiles, trans, sessions)
@@ -160,7 +170,7 @@ func TestAuthVerifyIntegration(t *testing.T) {
 			CreatedAt: now, ExpiresAt: now.Add(time.Minute)}, time.Minute))
 		return auth.VerifyInput{IP: verifyIP, ChallengeID: id, Code: "012345"}
 	}
-	profiles := users.NewProfiles(usersrepo.NewPostgres(pool))
+	profiles := users.New(usersrepo.NewPostgres(pool), accountsService, postgres.NewTxManager(pool))
 	r := newUseCase(profiles, tx)
 	accountsHandler := accountshttp.NewHandler(accountsService, r, cookies)
 	t.Run("register then login", func(t *testing.T) {

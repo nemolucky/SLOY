@@ -27,9 +27,9 @@ curl -i http://127.0.0.1:8080/health/ready
 ```
 
 `/health/live` возвращает 200, пока HTTP-сервер обрабатывает запросы.
-`/health/ready` проверяет PostgreSQL с таймаутом 2 секунды и возвращает 200 или 503.
-Redis и MinIO пока не проверяются при запуске и в readiness.
-Маршруты Auth и Accounts доступны под `/api/v1`.
+`/health/ready` проверяет PostgreSQL, Redis и настроенный S3 bucket с общим таймаутом 2 секунды.
+Ответ `503` сообщает о недоступности обязательной зависимости без внутренних деталей. Bucket также проверяется при запуске API.
+Маршруты Auth, Accounts, Users и Images доступны под `/api/v1`.
 
 ## Структура и зависимости
 
@@ -49,12 +49,12 @@ pkg                — конструкторы postgres, redis, minio и logger
 `pkg` принимает собственные структуры настроек и не импортирует `internal/config`.
 `internal/shared` преобразует настройки приложения, создаёт клиенты и проверяет PostgreSQL через Ping
 в пределах `STARTUP_TIMEOUT`. При ошибке созданные ресурсы освобождаются.
-`app.Run()` создаёт логгер, общие зависимости и HTTP-сервер. После остановки сервера закрываются Redis и пул PostgreSQL.
+`app.Run()` создаёт логгер и общие клиенты, вызывает `assembleApplication`, запускает workers и HTTP-сервер. E2E использует ту же сборку. При завершении HTTP останавливается первым, затем приложение ждёт workers и закрывает Redis и пул PostgreSQL.
 
 В `shared.Shared` доступны `Postgres`, `Redis` и `Minio`.
 Модули должны получать эти экземпляры извне и использовать один общий пул PostgreSQL.
 В `internal/app/router.go` подключаются health-маршруты и группы API под `/api/v1`.
-Модули регистрируют методы handlers в своём `transport/http/routes.go`. Общие cookies и middleware находятся в `internal/transport/http`.
+Модули регистрируют методы handlers в своих пакетах `transport/http`. Общие cookies и middleware находятся в `internal/transport/http`.
 
 ## Конфигурация
 
@@ -90,9 +90,24 @@ PostgreSQL использует нативный `pgxpool`. `POSTGRES_DSN` им�
 через `pgx/stdlib`, поскольку Goose требует `database/sql`.
 
 Для Redis задаются `REDIS_ADDR` и `REDIS_PASSWORD`.
-Для MinIO: `S3_ENDPOINT` без схемы, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_TLS`.
-Бакеты автоматически не создаются. Логгер пишет в stderr, настраивается до создания общих зависимостей
-и устанавливается как стандартный `slog.Logger`.
+Логгер пишет в stderr и устанавливается как стандартный `slog.Logger` до создания общих зависимостей.
+
+## Настройки S3
+
+| Переменная | По умолчанию | Назначение |
+| --- | --- | --- |
+| `S3_ENDPOINT` | `localhost:9000` | Хост с необязательным портом, без схемы и пути |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Обязательны | Credentials S3 |
+| `S3_TLS` | `false` | HTTPS, обязательно в production |
+| `S3_BUCKET` | `sloy-images` | Приватный bucket |
+| `S3_AUTO_CREATE_BUCKET` | `false` | Создание отсутствующего bucket при запуске |
+| `S3_OPERATION_TIMEOUT` | `15s` | Общий таймаут проверки, возможного создания и повторной проверки bucket |
+
+В development скопируйте `.env.example` в `.env` либо добавьте в существующий файл недостающие S3-настройки. В примере `S3_AUTO_CREATE_BUCKET=true`. При запуске Go на хосте используйте `localhost:9000`, а Compose задаёт API адрес `minio:9000`. Данные Silo сохраняются в томе `objects`.
+
+В production заранее создайте приватный bucket и выдайте credentials с правом проверки его доступности. Установите `APP_ENV=production`, `S3_TLS=true` и `S3_AUTO_CREATE_BUCKET=false`. Используйте endpoint TLS-хранилища с доверенным сертификатом. Compose-профиль для локальной разработки задаёт S3 без TLS.
+
+До запуска HTTP-сервера приложение проверяет, что bucket доступен. При разрешённом auto-create оно создаёт отсутствующий bucket и проверяет его снова, в том числе при конкурентном создании другим экземпляром. При ошибке доступа, недоступном S3 или отсутствии bucket при выключенном auto-create запуск завершается ошибкой. Таймаут S3 применяется отдельно от `STARTUP_TIMEOUT` PostgreSQL. Политика доступа bucket сохраняется.
 
 ## Настройки Auth и Accounts
 
@@ -200,7 +215,7 @@ make docs
 ```
 
 Экспорт сохраняет `docs/openapi.json` без подключения к сервисам.
-Генератор находится в `internal/docs/docs.go`; спецификация описывает health-маршруты и десять подключённых операций Auth/Accounts. Тесты сверяют пути и HTTP-методы с роутером.
+Генератор находится в `internal/docs/docs.go`; спецификация описывает два health-маршрута и 13 операций Auth, Accounts, Users и Images. Тесты сверяют пути и HTTP-методы с роутером.
 HTML-шаблон сохранён в `internal/docs/docs.html`. HTTP-маршруты `/docs` и `/openapi.json` пока не подключены.
 
 ## Проверки
@@ -235,7 +250,7 @@ make down
 
 Порты опубликованы на `127.0.0.1`: API — 8080, PostgreSQL — `POSTGRES_PORT`, Redis — 6379,
 S3 — 9000, консоль MinIO — 9001. Локальный Redis работает без пароля и постоянного тома.
-Для S3 используется Silo, сервис в Compose называется `minio`; вход в консоль — по `S3_ACCESS_KEY` и `S3_SECRET_KEY`.
+Для S3 используется Silo, сервис в Compose называется `minio`. Вход в консоль — по `S3_ACCESS_KEY` и `S3_SECRET_KEY`.
 
 После инициализации PostgreSQL меняйте пароль в самой БД и `.env` согласованно.
 `make db-shell` открывает psql в контейнере.

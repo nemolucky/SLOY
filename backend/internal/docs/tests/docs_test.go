@@ -103,6 +103,9 @@ func TestOperationsSecurityAndResponses(t *testing.T) {
 		{"/api/v1/accounts/me/delete", "post", "accountsRequestDelete", "202", []object{{"accessCookie": []string{}, "csrfToken": []string{}}}, false},
 		{"/api/v1/accounts/me", "delete", "accountsConfirmDelete", "204", []object{{"accessCookie": []string{}, "csrfToken": []string{}}}, true},
 		{"/api/v1/accounts/restore", "post", "accountsRestore", "202", []object{}, true},
+		{"/api/v1/users/me", "get", "usersMe", "200", []object{{"accessCookie": []string{}}}, false},
+		{"/api/v1/users/me", "patch", "usersPatchMe", "200", []object{{"accessCookie": []string{}, "csrfToken": []string{}}}, true},
+		{"/api/v1/images/{id}", "get", "imagesGet", "200", []object{}, false},
 	}
 	paths := spec["paths"].(map[string]any)
 	ids := map[string]bool{}
@@ -218,6 +221,9 @@ func TestExamplesMatchSchemas(t *testing.T) {
 func validateExample(t *testing.T, root object, schema object, value any) {
 	t.Helper()
 	schema = resolve(t, root, schema)
+	if value == nil && schema["nullable"] == true {
+		return
+	}
 	if choices, ok := schema["enum"].([]any); ok {
 		found := false
 		for _, choice := range choices {
@@ -233,7 +239,8 @@ func validateExample(t *testing.T, root object, schema object, value any) {
 		if !ok {
 			t.Fatal("example must be an object")
 		}
-		for _, required := range schema["required"].([]any) {
+		requiredFields, _ := schema["required"].([]any)
+		for _, required := range requiredFields {
 			if _, ok := v[required.(string)]; !ok {
 				t.Fatalf("example missing %s", required)
 			}
@@ -326,5 +333,64 @@ func TestAccountEnumsMatchSQLAndTimingMatchesConfig(t *testing.T) {
 		if pattern.MatchString(code) != want {
 			t.Fatal("OTP schema must accept exactly six ASCII digits")
 		}
+	}
+}
+
+func TestUsersProfileSchemas(t *testing.T) {
+	spec, _ := generatedSpec(t)
+	schemas := spec["components"].(object)["schemas"].(object)
+	for _, tc := range []struct {
+		name     string
+		response bool
+	}{
+		{"PatchProfileRequest", false}, {"ProfileResponse", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			schema := schemas[tc.name].(object)
+			properties := schema["properties"].(object)
+			required, _ := schema["required"].([]any)
+			if tc.response {
+				if len(required) != 8 || len(properties) != 8 {
+					t.Fatal("profile response must declare all eight fields")
+				}
+			} else if len(required) != 0 || len(properties) != 5 || schema["minProperties"] != float64(1) || schema["additionalProperties"] != false {
+				t.Fatal("PATCH must accept any non-empty subset of the five fields")
+			}
+			for _, field := range []string{"first_name", "last_name", "middle_name", "phone", "telegram"} {
+				property, ok := properties[field].(object)
+				if !ok || property["type"] != "string" || property["nullable"] != true {
+					t.Fatalf("%s must be a nullable string", field)
+				}
+			}
+		})
+	}
+}
+
+func TestImagesBinaryOpenAPI(t *testing.T) {
+	spec, _ := generatedSpec(t)
+	op := spec["paths"].(object)["/api/v1/images/{id}"].(object)["get"].(object)
+	params := op["parameters"].([]any)
+	if len(params) != 1 {
+		t.Fatal("expected one image path parameter")
+	}
+	id := params[0].(object)
+	if id["name"] != "id" || id["in"] != "path" || id["required"] != true || id["schema"].(object)["format"] != "uuid" {
+		t.Fatalf("unexpected UUID parameter: %v", id)
+	}
+	success := op["responses"].(object)["200"].(object)
+	content := success["content"].(object)
+	if len(content) != 2 {
+		t.Fatal("expected exactly two binary response types")
+	}
+	for _, mime := range []string{"image/jpeg", "image/png"} {
+		schema := content[mime].(object)["schema"].(object)
+		if schema["type"] != "string" || schema["format"] != "binary" {
+			t.Fatalf("unexpected %s schema: %v", mime, schema)
+		}
+	}
+	headers := success["headers"].(object)
+	if headers["X-Content-Type-Options"].(object)["example"] != "nosniff" ||
+		headers["Content-Length"].(object)["schema"].(object)["type"] != "integer" {
+		t.Fatal("missing binary response headers")
 	}
 }

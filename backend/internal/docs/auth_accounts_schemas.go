@@ -65,7 +65,7 @@ func authAccountsSchemas() object {
 			"type": "object", "additionalProperties": false, "required": []string{"code", "message"},
 			"properties": object{
 				"code": object{"type": "string", "enum": []string{
-					"invalid_request", "invalid_otp", "unauthorized", "origin_not_allowed", "csrf_invalid", "account_forbidden",
+					"invalid_request", "not_found", "unsupported_media_type", "invalid_otp", "unauthorized", "origin_not_allowed", "csrf_invalid", "account_forbidden",
 					"account_state_conflict", "rate_limited", "rate_limit_exceeded", "internal_error", "service_unavailable",
 				}},
 				"message": object{"type": "string", "minLength": 1, "description": "Безопасное пояснение для человека. Клиент использует code; текст не является стабильным идентификатором."},
@@ -138,6 +138,10 @@ func authAccountsErrors() object {
 			"csrf":    example("csrf_invalid", "Invalid CSRF token"),
 			"account": example("account_forbidden", "Account access is forbidden"),
 		}),
+		"InvalidProfileRequest":   errorResponse("Некорректный запрос профиля, пустой PATCH или превышен предел тела.", object{"invalidRequest": example("invalid_request", "Invalid request")}),
+		"ImageNotFound":           errorResponse("Изображение недоступно.", object{"notFound": example("not_found", "Image not found")}),
+		"ProfileNotFound":         errorResponse("Профиль отсутствует.", object{"notFound": example("not_found", "Profile not found")}),
+		"UnsupportedMediaType":    errorResponse("Требуется application/json.", object{"unsupported": example("unsupported_media_type", "Expected application/json")}),
 		"Conflict":                errorResponse("Конфликт состояния после подтверждения владения аккаунтом/авторизации: например, восстановление уже недопустимо или параллельно изменился lifecycle. Не используется для публичного запроса challenge.", object{"conflict": example("account_state_conflict", "Account state does not allow this operation")}),
 		"TooManyRequests":         limited,
 		"VerificationRateLimited": verificationLimited,

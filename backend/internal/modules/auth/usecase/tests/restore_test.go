@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	"net/netip"
 	"testing"
 	"time"
@@ -45,10 +46,12 @@ func TestRequestRestore(t *testing.T) {
 			case "expired":
 				deleted = now.Add(-grace - time.Hour)
 			}
-			u := usecase.New(d, d, d, d, func(int) (string, error) { return "012345", nil },
-				func(uuid.UUID, string) domain.Secret { return "fixture" },
-				usecase.RegisterConfig{OTPTTL: 5 * time.Minute, Limits: usecase.OTPRateLimits{Cooldown: time.Minute}},
-				usecase.Verification{DeletionGracePeriod: grace, Restoration: restoreFunc(nil)})
+			deps, cfg := testutil.AuthFixture(t)
+			deps.AccountLookup, deps.Limiter, deps.Challenges, deps.Mailer = d, d, d, d
+			deps.GenerateOTP = func(int) (string, error) { return "012345", nil }
+			deps.HashOTP = func(uuid.UUID, string) domain.Secret { return "fixture" }
+			cfg.DeletionGracePeriod = grace
+			u := mustAuth(t, deps, cfg)
 			out, err := u.RequestRestore(t.Context(), usecase.RequestRestoreInput{Email: " OWNER@EXAMPLE.TEST ", IP: netip.MustParseAddr("192.0.2.1")})
 			if err != nil || out == nil || out.ChallengeID == uuid.Nil || out.ExpiresIn != 300 || out.ResendAfter != 60 || d.email != email {
 				t.Fatalf("unexpected challenge: %v", err)
@@ -109,8 +112,12 @@ func TestVerifyRestore(t *testing.T) {
 				f.account = &updated
 				return &updated, nil
 			})
-			u := usecase.New(nil, nil, verifyOTPStub{flow: f}, nil, nil, func(uuid.UUID, string) domain.Secret { return "fixture" },
-				usecase.RegisterConfig{}, usecase.Verification{Accounts: f, Restoration: repository, DeletionGracePeriod: grace, Sessions: sessionStub{flow: f}, Tokens: manager, MaxAttempts: 5})
+			deps, cfg := testutil.AuthFixture(t)
+			deps.AccountStore, deps.Restoration, deps.Sessions, deps.Tokens = f, repository, sessionStub{flow: f}, manager
+			deps.Challenges = verifyOTPStub{flow: f}
+			deps.HashOTP = func(uuid.UUID, string) domain.Secret { return "fixture" }
+			cfg.DeletionGracePeriod = grace
+			u := mustAuth(t, deps, cfg)
 			input := usecase.VerifyInput{ChallengeID: cid, Code: "012345"}
 			got, err := u.Verify(t.Context(), input)
 			if !errors.Is(err, want) || (got != nil) != (want == nil) {

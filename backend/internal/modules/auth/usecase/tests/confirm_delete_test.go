@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"context"
 	"errors"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	"net/netip"
 	"slices"
 	"testing"
@@ -111,8 +112,11 @@ func TestConfirmDelete(t *testing.T) {
 			case "Redis revocation failure":
 				s.revokeErr = failure
 			}
-			u := usecase.New(nil, nil, confirmOTP{store: s}, nil, nil, func(uuid.UUID, string) domain.Secret { return "fixture" },
-				usecase.RegisterConfig{}, usecase.Verification{Accounts: a, Sessions: s, Deletion: s, MaxAttempts: 5})
+			deps, cfg := testutil.AuthFixture(t)
+			deps.AccountStore, deps.Sessions, deps.Deletion = a, s, s
+			deps.Challenges = confirmOTP{store: s}
+			deps.HashOTP = func(uuid.UUID, string) domain.Secret { return "fixture" }
+			u := mustAuth(t, deps, cfg)
 			err := u.ConfirmDelete(t.Context(), input)
 			if !errors.Is(err, tc.want) || !slices.Equal(s.calls, tc.calls) || s.deleted != (tc.want == nil) {
 				t.Fatalf("unexpected result: %v, calls %v, deleted %t", err, s.calls, s.deleted)

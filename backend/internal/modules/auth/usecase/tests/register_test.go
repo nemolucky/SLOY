@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"context"
 	"errors"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	"net/netip"
 	"reflect"
 	"testing"
@@ -163,17 +164,21 @@ func TestRegisterOccupiedEmail(t *testing.T) {
 
 func newTestUseCase(t *testing.T, d *registerDouble, generatorErr error) *usecase.UseCase {
 	t.Helper()
-	return usecase.New(d, d, d, d, func(length int) (string, error) {
+	deps, cfg := testutil.AuthFixture(t)
+	deps.AccountLookup, deps.Limiter, deps.Challenges, deps.Mailer = d, d, d, d
+	deps.GenerateOTP = func(length int) (string, error) {
 		d.calls = append(d.calls, "generate")
 		if length != 6 {
 			t.Errorf("wrong configured length: %d", length)
 		}
 		return "012345", generatorErr
-	}, func(id uuid.UUID, code string) domain.Secret {
+	}
+	deps.HashOTP = func(id uuid.UUID, code string) domain.Secret {
 		d.calls = append(d.calls, "hash")
 		if id == uuid.Nil || code != "012345" {
 			t.Error("incorrect hash input")
 		}
 		return "fixture-hash"
-	}, usecase.RegisterConfig{OTPLength: 6, OTPTTL: 5 * time.Minute, Limits: usecase.OTPRateLimits{Cooldown: time.Minute}}, usecase.Verification{})
+	}
+	return mustAuth(t, deps, cfg)
 }

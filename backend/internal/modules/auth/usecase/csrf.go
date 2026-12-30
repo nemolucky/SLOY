@@ -44,11 +44,7 @@ func (r *UseCase) GetCSRFToken(ctx context.Context, accessToken, refreshToken do
 	if refreshToken == "" {
 		return "", domain.ErrInvalidToken
 	}
-	v := r.verification
-	if v.Tokens == nil || v.Accounts == nil {
-		return "", ErrVerificationUnavailable
-	}
-	claims, err := v.Tokens.ValidateRefreshToken(refreshToken, time.Now())
+	claims, err := r.deps.Tokens.ValidateRefreshToken(refreshToken, time.Now())
 	if err != nil {
 		return "", err
 	}

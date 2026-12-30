@@ -6,6 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	usersdomain "github.com/nemolucky/SLOY/backend/internal/modules/users/domain"
+	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
+	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +26,7 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/token"
 	authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
+	imageshttp "github.com/nemolucky/SLOY/backend/internal/modules/images/transport/http"
 	httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
 	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 )
@@ -43,7 +49,7 @@ func testRouter(t *testing.T, auth routeAuth, accounts accountshttp.UseCase, rea
 	return newRouter(readiness, &authHTTP{
 		handler: authhttp.NewHandler(auth, cookies), requireOrigin: middleware.RequireOrigin([]string{allowedOrigin}),
 		authenticate: middleware.Authenticate(auth, cookies), requireCSRF: middleware.RequireCSRF(auth),
-	}, accountshttp.NewHandler(accounts, auth, cookies), nil)
+	}, accountshttp.NewHandler(accounts, auth, cookies), usershttp.NewHandler(&routeFixture{}), imageshttp.NewHandler(nil, slog.Default()), nil)
 }
 
 type routeFixture struct {
@@ -126,6 +132,14 @@ func browserRequest(method, path, body, origin, access, refresh, csrf string) *h
 	return req
 }
 
+func (f *routeFixture) GetProfile(_ context.Context, id uuid.UUID) (*usersdomain.Profile, error) {
+	return &usersdomain.Profile{ID: id}, nil
+}
+
+func (f *routeFixture) UpdateProfile(_ context.Context, id uuid.UUID, _ int64, update users.ProfileUpdate) (*usersdomain.Profile, error) {
+	return &usersdomain.Profile{ID: id, FirstName: update.FirstName.Value}, nil
+}
+
 func TestApplicationRoutes(t *testing.T) {
 	f := &routeFixture{}
 	router := testRouter(t, f, f, nil)
@@ -170,6 +184,11 @@ func TestApplicationRouteGuards(t *testing.T) {
 		name, method, path, body, origin, access, csrf, code string
 		want                                                 int
 	}{
+		{"users GET requires access", "GET", "/users/me", "", "", "", "", "unauthorized", 401},
+		{"users PATCH requires access", "PATCH", "/users/me", `{"first_name":"Anna"}`, allowedOrigin, "", "", "unauthorized", 401},
+		{"users PATCH requires CSRF", "PATCH", "/users/me", `{"first_name":"Anna"}`, allowedOrigin, "customer", "", "csrf_invalid", 403},
+		{"users GET without CSRF", "GET", "/users/me", "", "", "customer", "", "", 200},
+		{"users PATCH with CSRF", "PATCH", "/users/me", `{"first_name":"Anna"}`, allowedOrigin, "customer", "fixture-csrf", "", 200},
 		{"unauthenticated get", "GET", "/accounts/me", "", "", "", "", "unauthorized", 401},
 		{"unauthenticated request delete", "POST", "/accounts/me/delete", "", allowedOrigin, "", "", "unauthorized", 401},
 		{"unauthenticated confirm delete", "DELETE", "/accounts/me", otp, allowedOrigin, "", "", "unauthorized", 401},
@@ -232,7 +251,7 @@ func TestOpenAPIRoutesMatchApplication(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 0 || count != 10 {
+	if len(seen) != 0 || count != 13 {
 		t.Fatalf("unmatched routes: %v, business operations: %d", seen, count)
 	}
 }
@@ -266,7 +285,7 @@ func (s *sessionFixture) RevokeAuthenticated(_ context.Context, id, owner uuid.U
 }
 
 type accountFixture struct {
-	auth.VerificationAccounts
+	auth.AccountStore
 	account *accounts.Account
 }
 
@@ -296,7 +315,12 @@ func TestSessionRoutesWorkWithExpiredAccess(t *testing.T) {
 	}
 	sessions := &sessionFixture{session: &domain.Session{ID: claims.SessionID, AccountID: account.ID, AuthVersion: 1,
 		RefreshTokenHash: token.HashRefreshToken(pair.RefreshToken), CSRFToken: "fixture-csrf", ExpiresAt: claims.ExpiresAt}}
-	u := auth.New(nil, nil, nil, nil, nil, nil, auth.RegisterConfig{}, auth.Verification{Accounts: accountFixture{account: account}, Tokens: jwt, Sessions: sessions})
+	deps, cfg := testutil.AuthFixture(t)
+	deps.AccountStore, deps.Tokens, deps.Sessions = accountFixture{account: account}, jwt, sessions
+	u, err := auth.New(deps, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	router := testRouter(t, u, &routeFixture{}, nil)
 	request := func(method, path, refresh, csrf string) *httptest.ResponseRecorder {
 		t.Helper()

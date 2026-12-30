@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"errors"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	"testing"
 	"time"
 
@@ -80,7 +81,9 @@ func TestAuthenticate(t *testing.T) {
 				want = failure
 			}
 			original := *s.session
-			u := usecase.New(nil, nil, nil, nil, nil, nil, usecase.RegisterConfig{}, usecase.Verification{Accounts: a, Tokens: manager, Sessions: s})
+			deps, cfg := testutil.AuthFixture(t)
+			deps.AccountStore, deps.Tokens, deps.Sessions = a, manager, s
+			u := mustAuth(t, deps, cfg)
 			principal, err := u.Authenticate(t.Context(), raw)
 			if !errors.Is(err, want) || a.reads != lookups || s.reads != sessions || s.rotations != 0 || s.revoked != 0 || *s.session != original {
 				t.Fatalf("got %v, session reads %d, account reads %d", err, s.reads, a.reads)

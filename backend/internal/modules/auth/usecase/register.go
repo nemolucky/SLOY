@@ -12,7 +12,7 @@ func (r *UseCase) Register(ctx context.Context, input RegisterInput) (*RegisterO
 	if err != nil {
 		return nil, err
 	}
-	occupied, err := r.accounts.EmailExists(ctx, email)
+	occupied, err := r.deps.AccountLookup.EmailExists(ctx, email)
 	if err != nil {
 		return nil, fmt.Errorf("register: check email occupancy: %w", err)
 	}

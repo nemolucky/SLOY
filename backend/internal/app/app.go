@@ -5,16 +5,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/nemolucky/SLOY/backend/internal/config"
-	accountsrepo "github.com/nemolucky/SLOY/backend/internal/modules/accounts/repository"
-	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/accounts/worker"
-	usersrepo "github.com/nemolucky/SLOY/backend/internal/modules/users/repository"
-	users "github.com/nemolucky/SLOY/backend/internal/modules/users/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/shared"
 	"github.com/nemolucky/SLOY/backend/pkg/logger"
-	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 )
 
 func Run(ctx context.Context) error {
@@ -48,21 +44,22 @@ func Run(ctx context.Context) error {
 		}
 	}()
 
-	accountService := accounts.New(accountsrepo.NewPostgres(deps.Postgres))
-	profiles := users.NewProfiles(usersrepo.NewPostgres(deps.Postgres))
-	auth, err := newAuth(cfg.Auth, cfg.Accounts, deps, provider, accountService, profiles)
+	app, err := assembleApplication(*cfg, deps, provider, log)
 	if err != nil {
 		return err
 	}
+	stopImagesCleanup := startImagesCleanup(ctx, *cfg, app.images, app.imageRepo, log)
+	defer stopImagesCleanup()
 
-	anonymizer := accountService.NewAnonymizer(postgres.NewRootTxManager(deps.Postgres), profiles, auth.usecase, cfg.Accounts.DeletionGracePeriod)
-	anonymization := worker.NewAnonymization(anonymizer, log, cfg.Accounts.AnonymizationInterval, cfg.Accounts.AnonymizationBatchSize)
+	anonymization := worker.NewAnonymization(app.anonymizer, log, cfg.Accounts.AnonymizationInterval, cfg.Accounts.AnonymizationBatchSize)
 	stopAnonymization := startAnonymization(ctx, cfg.Accounts.AnonymizationEnabled, anonymization.Run, log)
 	defer stopAnonymization()
 
-	router := newRouter(deps.Postgres.Ping, auth, newAccountsHandler(accountService, auth), cfg.Server.TrustedProxies)
-	server := newHTTPServer(cfg.Server, router)
+	server := newHTTPServer(cfg.Server, app.router(app.images))
+	return serveHTTP(ctx, server, cfg.Server.ShutdownTimeout, log)
+}
 
+func serveHTTP(ctx context.Context, server *http.Server, shutdownTimeout time.Duration, log *slog.Logger) error {
 	done := make(chan error, 1)
 	go func() { done <- server.ListenAndServe() }()
 	log.Info("backend starting", "addr", server.Addr)
@@ -74,7 +71,7 @@ func Run(ctx context.Context) error {
 		}
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			_ = server.Close()

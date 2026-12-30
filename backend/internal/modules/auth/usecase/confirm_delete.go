@@ -20,10 +20,6 @@ func (r *UseCase) ConfirmDelete(ctx context.Context, input ConfirmDeleteInput) e
 	if input.AccountID == uuid.Nil || input.SessionID == uuid.Nil {
 		return domain.ErrSessionNotFound
 	}
-	v := r.verification
-	if v.Deletion == nil || v.MaxAttempts <= 0 {
-		return ErrVerificationUnavailable
-	}
 	account, err := r.accountForDeletion(ctx, input.AccountID)
 	if err != nil {
 		return err
@@ -39,8 +35,8 @@ func (r *UseCase) ConfirmDelete(ctx context.Context, input ConfirmDeleteInput) e
 	if !session.MatchesAuthVersion(account.AuthVersion) {
 		return domain.ErrSessionNotFound
 	}
-	challenge, err := r.challenges.VerifyAndConsume(ctx, input.ChallengeID, r.hash(input.ChallengeID, input.Code),
-		v.MaxAttempts, &OTPDeletionBinding{AuthVersion: account.AuthVersion, AccountID: input.AccountID, SessionID: input.SessionID}, input.IP)
+	challenge, err := r.deps.Challenges.VerifyAndConsume(ctx, input.ChallengeID, r.deps.HashOTP(input.ChallengeID, input.Code),
+		r.config.OTPMaxAttempts, &OTPDeletionBinding{AuthVersion: account.AuthVersion, AccountID: input.AccountID, SessionID: input.SessionID}, input.IP)
 	switch {
 	case invalidOTP(err):
 		return domain.ErrInvalidOTP
@@ -50,13 +46,13 @@ func (r *UseCase) ConfirmDelete(ctx context.Context, input ConfirmDeleteInput) e
 		return domain.ErrInvalidOTP
 	}
 
-	if err := v.Deletion.SoftDelete(ctx, input.AccountID, time.Now().UTC(), account.AuthVersion); err != nil {
+	if err := r.deps.Deletion.SoftDelete(ctx, input.AccountID, time.Now().UTC(), account.AuthVersion); err != nil {
 		return fmt.Errorf("confirm delete: soft delete: %w", err)
 	}
 
 	cleanup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := v.Sessions.RevokeAll(cleanup, input.AccountID, account.AuthVersion); err != nil {
+	if err := r.deps.Sessions.RevokeAll(cleanup, input.AccountID, account.AuthVersion); err != nil {
 		slog.ErrorContext(cleanup, "revoke sessions after account deletion", "account_id", input.AccountID, "error", err)
 	}
 	return nil

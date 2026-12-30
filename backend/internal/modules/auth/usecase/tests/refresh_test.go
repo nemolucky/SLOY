@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func (s *refreshSessions) Revoke(_ context.Context, id, owner uuid.UUID) error {
 }
 
 type refreshAccounts struct {
-	usecase.VerificationAccounts
+	usecase.AccountStore
 	current, latest     *accounts.Account
 	readErr, recheckErr error
 	reads               int
@@ -167,7 +168,9 @@ func TestRefresh(t *testing.T) {
 				want = failure
 				wantAccounts, wantRotate, wantRevoke = 2, 1, 1
 			}
-			r := usecase.New(nil, nil, nil, nil, nil, nil, usecase.RegisterConfig{}, usecase.Verification{Accounts: a, Tokens: tokens, Sessions: s})
+			deps, cfg := testutil.AuthFixture(t)
+			deps.AccountStore, deps.Tokens, deps.Sessions = a, tokens, s
+			r := mustAuth(t, deps, cfg)
 			result, err := r.Refresh(t.Context(), input)
 			if !errors.Is(err, want) || s.reads != wantReads || a.reads != wantAccounts || s.rotations != wantRotate || s.revoked != wantRevoke {
 				t.Fatalf("got error %v and calls session=%d account=%d rotate=%d revoke=%d", err, s.reads, a.reads, s.rotations, s.revoked)

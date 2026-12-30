@@ -2,69 +2,19 @@ package repository_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	repository "github.com/nemolucky/SLOY/backend/internal/modules/accounts/repository"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
-	"github.com/pressly/goose/v3"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
+	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 )
-
-func disposablePostgres(t *testing.T, ctx context.Context) *pgxpool.Pool {
-	t.Helper()
-	docker := func(args ...string) string {
-		t.Helper()
-		out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("docker %v: %v: %s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	id := docker("run", "--detach", "--rm", "--label", "sloy.accounts-test=true", "--publish", "127.0.0.1::5432", "--env", "POSTGRES_USER=sloy_test", "--env", "POSTGRES_PASSWORD=sloy-test-only", "--env", "POSTGRES_DB=sloy_test", "postgres:18-alpine")
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if out, err := exec.CommandContext(cleanup, "docker", "rm", "--force", id).CombinedOutput(); err != nil {
-			t.Errorf("remove test container: %v: %s", err, out)
-		}
-	})
-	address := docker("port", id, "5432/tcp")
-	dsn := "postgres://sloy_test:sloy-test-only@" + address + "/sloy_test?sslmode=disable"
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	for pool.Ping(ctx) != nil {
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(200 * time.Millisecond):
-		}
-	}
-	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	if err := goose.SetDialect("postgres"); err != nil {
-		t.Fatal(err)
-	}
-	if err := goose.UpContext(ctx, db, filepath.Join("..", "..", "..", "..", "..", "migrations")); err != nil {
-		t.Fatal(err)
-	}
-	return pool
-}
 
 // The DSN is built exclusively from the disposable Docker container.
 func TestPostgresRepository(t *testing.T) {
@@ -73,7 +23,7 @@ func TestPostgresRepository(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	pool := disposablePostgres(t, ctx)
+	pool := testutil.DisposablePostgres(t, ctx)
 	repo := repository.NewPostgres(pool)
 	t.Run("transactions", func(t *testing.T) { testTransactions(t, ctx, pool) })
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -103,6 +53,43 @@ func TestPostgresRepository(t *testing.T) {
 		closed.Close()
 		_, err = usecase.New(repository.NewPostgres(closed)).Me(ctx, uuid.New())
 		wantError(t, err, usecase.ErrRepositoryUnavailable)
+	})
+
+	t.Run("fallback with a single connection", func(t *testing.T) {
+		bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		cfg := pool.Config()
+		cfg.MaxConns = 1
+		single, err := pgxpool.NewWithConfig(bounded, cfg)
+		must(t, err)
+		defer single.Close()
+		repo := repository.NewPostgres(single)
+		account, err := repo.Create(bounded, "single-connection@example.test")
+		must(t, err)
+		deleted, err := repo.SoftDelete(bounded, account.ID, now, account.AuthVersion)
+		must(t, err)
+		_, err = repo.SoftDelete(bounded, account.ID, now, account.AuthVersion)
+		wantError(t, err, domain.ErrAccountDeleted)
+
+		rollback := errors.New("roll back restore")
+		err = postgres.NewRootTxManager(single).WithTx(bounded, func(txCtx context.Context) error {
+			_, err := repo.Restore(txCtx, account.ID, now.Add(time.Hour), now, deleted.AuthVersion)
+			wantError(t, err, domain.ErrRestorePeriodExpired)
+			_, err = repo.Restore(txCtx, account.ID, now.Add(time.Hour), now.Add(-time.Second), deleted.AuthVersion)
+			must(t, err)
+			_, err = repo.Restore(txCtx, account.ID, now.Add(time.Hour), now.Add(-time.Second), deleted.AuthVersion)
+			wantError(t, err, domain.ErrAccountStateConflict)
+			return rollback
+		})
+		wantError(t, err, rollback)
+		actual, err := repo.GetByID(bounded, account.ID)
+		must(t, err)
+		if !actual.IsDeleted() || actual.AuthVersion != deleted.AuthVersion {
+			t.Fatalf("restore escaped rollback: %+v", actual)
+		}
+		// Keep this fixture out of the following anonymization candidate tests.
+		_, err = repo.Restore(bounded, account.ID, now.Add(time.Hour), now.Add(-time.Second), deleted.AuthVersion)
+		must(t, err)
 	})
 
 	t.Run("create and lookups", func(t *testing.T) {

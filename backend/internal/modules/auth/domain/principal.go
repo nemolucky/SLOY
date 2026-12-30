@@ -6,7 +6,8 @@ import (
 )
 
 type Principal struct {
-	AccountID uuid.UUID
-	SessionID uuid.UUID
-	Role      accounts.Role
+	AccountID   uuid.UUID
+	SessionID   uuid.UUID
+	Role        accounts.Role
+	AuthVersion int64
 }

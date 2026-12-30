@@ -38,6 +38,14 @@ func extractTx(ctx context.Context) (transaction, bool) {
 	return tx, ok
 }
 
+// RequireNoTransaction guards operations that need independently committed writes.
+func RequireNoTransaction(ctx context.Context) error {
+	if _, ok := extractTx(ctx); ok {
+		return ErrNestedTransaction
+	}
+	return nil
+}
+
 func Executor(ctx context.Context, pool *pgxpool.Pool) (DBTX, error) {
 	if current, ok := extractTx(ctx); ok {
 		if current.pool != pool {
@@ -46,6 +54,27 @@ func Executor(ctx context.Context, pool *pgxpool.Pool) (DBTX, error) {
 		return current.tx, nil
 	}
 	return pool, nil
+}
+
+// AcquireExecutor borrows the transaction in ctx or acquires a pool connection.
+// After a successful call, the caller must release the executor after its last
+// use. Release is a no-op for a borrowed transaction and never ends it.
+func AcquireExecutor(ctx context.Context, pool *pgxpool.Pool) (DBTX, func(), error) {
+	db, err := Executor(ctx, pool)
+	if err != nil {
+		return nil, nil, err
+	}
+	if db != pool {
+		return db, func() {}, nil
+	}
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			err = fmt.Errorf("%w: %w", ErrPoolUnavailable, err)
+		}
+		return nil, nil, err
+	}
+	return conn, conn.Release, nil
 }
 
 type TxManager struct {

@@ -37,21 +37,33 @@ func TestServerConfig(t *testing.T) {
 	for _, key := range []string{"HTTP_ADDR", "HTTP_READ_HEADER_TIMEOUT", "HTTP_READ_TIMEOUT", "HTTP_WRITE_TIMEOUT", "HTTP_IDLE_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT"} {
 		t.Setenv(key, "")
 	}
-	c, err := readServer()
+	var c Config
+	err := parseEnv(&c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Addr != "127.0.0.1:8080" || c.ReadHeaderTimeout != 5*time.Second || c.ShutdownTimeout != 10*time.Second {
+	if err := c.Server.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if c.Server.Addr != "127.0.0.1:8080" || c.Server.ReadHeaderTimeout != 5*time.Second || c.Server.ShutdownTimeout != 10*time.Second {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
 	t.Setenv("HTTP_READ_TIMEOUT", "25s")
-	c, err = readServer()
-	if err != nil || c.ReadTimeout != 25*time.Second {
-		t.Fatalf("override: %v, %v", c.ReadTimeout, err)
+	err = parseEnv(&c)
+	if err != nil || c.Server.ReadTimeout != 25*time.Second {
+		t.Fatalf("override: %v, %v", c.Server.ReadTimeout, err)
+	}
+	if err := c.Server.validate(); err != nil {
+		t.Fatal(err)
 	}
 	for _, value := range []string{"invalid", "-1s", "0s"} {
 		t.Setenv("HTTP_READ_TIMEOUT", value)
-		if _, err := readServer(); err == nil || (!strings.Contains(err.Error(), "HTTP_READ_TIMEOUT") && !strings.Contains(err.Error(), "ReadTimeout")) {
+		var c Config
+		err := parseEnv(&c)
+		if err == nil {
+			err = c.validate()
+		}
+		if err == nil || (!strings.Contains(err.Error(), "HTTP_READ_TIMEOUT") && !strings.Contains(err.Error(), "ReadTimeout")) {
 			t.Fatalf("expected named error for %q, got %v", value, err)
 		}
 	}
