@@ -581,6 +581,35 @@
         ],
         "type": "object"
       },
+      "AddBasketItemRequest": {
+        "additionalProperties": false,
+        "example": {
+          "product_id": "11111111-1111-4111-8111-111111111111",
+          "quantity": 2
+        },
+        "properties": {
+          "product_id": {
+            "format": "uuid",
+            "not": {
+              "enum": [
+                "00000000-0000-0000-0000-000000000000"
+              ]
+            },
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "quantity": {
+            "maximum": 99,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "product_id",
+          "quantity"
+        ],
+        "type": "object"
+      },
       "AdminCategoryNode": {
         "additionalProperties": false,
         "properties": {
@@ -898,6 +927,180 @@
         "required": [
           "items",
           "pagination"
+        ],
+        "type": "object"
+      },
+      "Basket": {
+        "additionalProperties": false,
+        "properties": {
+          "can_checkout": {
+            "type": "boolean"
+          },
+          "checkout_blockers": {
+            "items": {
+              "$ref": "#/components/schemas/BasketCheckoutBlocker"
+            },
+            "maxItems": 3,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BasketItem"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "revision": {
+            "format": "uuid",
+            "not": {
+              "enum": [
+                "00000000-0000-0000-0000-000000000000"
+              ]
+            },
+            "nullable": true,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "subtotal_price": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "nullable": true,
+            "type": "integer"
+          },
+          "total_quantity": {
+            "maximum": 4950,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "items",
+          "total_quantity",
+          "subtotal_price",
+          "can_checkout",
+          "checkout_blockers"
+        ],
+        "type": "object"
+      },
+      "BasketCheckoutBlocker": {
+        "enum": [
+          "empty_basket",
+          "unavailable_items",
+          "amount_overflow"
+        ],
+        "type": "string"
+      },
+      "BasketErrorResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              "invalid_request",
+              "invalid_product_id",
+              "invalid_quantity",
+              "unauthorized",
+              "account_forbidden",
+              "origin_not_allowed",
+              "csrf_invalid",
+              "basket_item_not_found",
+              "basket_revision_conflict",
+              "basket_product_limit_exceeded",
+              "basket_quantity_limit_exceeded",
+              "product_unavailable",
+              "unsupported_media_type",
+              "internal_error",
+              "basket_corrupted",
+              "service_unavailable",
+              "basket_catalog_unavailable",
+              "basket_redis_unavailable",
+              "basket_mutation_outcome_unknown",
+              "basket_mutation_committed_view_unavailable"
+            ],
+            "type": "string"
+          },
+          "message": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "BasketItem": {
+        "additionalProperties": false,
+        "properties": {
+          "image_id": {
+            "format": "uuid",
+            "not": {
+              "enum": [
+                "00000000-0000-0000-0000-000000000000"
+              ]
+            },
+            "nullable": true,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "is_available": {
+            "type": "boolean"
+          },
+          "product_id": {
+            "format": "uuid",
+            "not": {
+              "enum": [
+                "00000000-0000-0000-0000-000000000000"
+              ]
+            },
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+            "type": "string"
+          },
+          "quantity": {
+            "maximum": 99,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": {
+            "nullable": true,
+            "type": "string"
+          },
+          "total_price": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          },
+          "unit": {
+            "enum": [
+              "piece",
+              "set",
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "unit_price": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "product_id",
+          "title",
+          "unit",
+          "unit_price",
+          "quantity",
+          "total_price",
+          "image_id",
+          "is_available"
         ],
         "type": "object"
       },
@@ -1669,6 +1872,23 @@
         ],
         "type": "object"
       },
+      "SetBasketQuantityRequest": {
+        "additionalProperties": false,
+        "example": {
+          "quantity": 3
+        },
+        "properties": {
+          "quantity": {
+            "maximum": 99,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "quantity"
+        ],
+        "type": "object"
+      },
       "UploadedImage": {
         "additionalProperties": false,
         "example": {
@@ -1758,7 +1978,7 @@
     }
   },
   "info": {
-    "description": "REST API Auth, Accounts, Users, Images и Catalog.",
+    "description": "REST API Auth, Accounts, Users, Images, Catalog и Basket.",
     "title": "backend",
     "version": "0.1.0"
   },
@@ -3187,6 +3407,1472 @@
         "x-implementation-status": "implemented"
       }
     },
+    "/api/v1/basket": {
+      "delete": {
+        "description": "Account ID берётся из серверной сессии. Cache-Control: no-store. Требуется доверенный Origin либо Referer и X-CSRF-Token. При конфликте или неопределённом результате перечитайте корзину. Тело запроса отсутствует. Query parameters отсутствуют.",
+        "operationId": "basketClear",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
+          },
+          {
+            "description": "Ровно одно значение. Ненулевой канонический lowercase UUID либо empty для отсутствующей ревизии.",
+            "examples": {
+              "empty": {
+                "value": "empty"
+              },
+              "existing": {
+                "value": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+              }
+            },
+            "in": "header",
+            "name": "X-Basket-Revision",
+            "required": true,
+            "schema": {
+              "not": {
+                "enum": [
+                  "00000000-0000-0000-0000-000000000000"
+                ]
+              },
+              "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|empty)$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "available": {
+                    "value": {
+                      "can_checkout": true,
+                      "checkout_blockers": [],
+                      "items": [
+                        {
+                          "image_id": "22222222-2222-4222-8222-222222222222",
+                          "is_available": true,
+                          "product_id": "11111111-1111-4111-8111-111111111111",
+                          "quantity": 2,
+                          "title": "Медовик",
+                          "total_price": 300000,
+                          "unit": "piece",
+                          "unit_price": 150000
+                        }
+                      ],
+                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "subtotal_price": 300000,
+                      "total_quantity": 2
+                    }
+                  },
+                  "empty": {
+                    "value": {
+                      "can_checkout": false,
+                      "checkout_blockers": [
+                        "empty_basket"
+                      ],
+                      "items": [],
+                      "revision": null,
+                      "subtotal_price": 0,
+                      "total_quantity": 0
+                    }
+                  },
+                  "overflow": {
+                    "value": {
+                      "can_checkout": false,
+                      "checkout_blockers": [
+                        "amount_overflow"
+                      ],
+                      "items": [
+                        {
+                          "image_id": "22222222-2222-4222-8222-222222222222",
+                          "is_available": true,
+                          "product_id": "11111111-1111-4111-8111-111111111111",
+                          "quantity": 2,
+                          "title": "Медовик",
+                          "total_price": null,
+                          "unit": "piece",
+                          "unit_price": 9007199254740991
+                        }
+                      ],
+                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "subtotal_price": null,
+                      "total_quantity": 2
+                    }
+                  },
+                  "unavailable": {
+                    "value": {
+                      "can_checkout": false,
+                      "checkout_blockers": [
+                        "unavailable_items"
+                      ],
+                      "items": [
+                        {
+                          "image_id": null,
+                          "is_available": false,
+                          "product_id": "11111111-1111-4111-8111-111111111111",
+                          "quantity": 2,
+                          "title": null,
+                          "total_price": null,
+                          "unit": null,
+                          "unit_price": null
+                        }
+                      ],
+                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "subtotal_price": null,
+                      "total_quantity": 2
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Basket"
+                }
+              }
+            },
+            "description": "Актуальные данные Catalog для снимка корзины.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "code": "invalid_request",
+                      "message": "Invalid request"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "basket_revision_conflict": {
+                    "value": {
+                      "code": "basket_revision_conflict",
+                      "message": "Basket changed. Reload it before making another change."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "basket_corrupted": {
+                    "value": {
+                      "code": "basket_corrupted",
+                      "message": "Basket state could not be read"
+                    }
+                  },
+                  "internal_error": {
+                    "value": {
+                      "code": "internal_error",
+                      "message": "Internal server error"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "basket_mutation_committed_view_unavailable": {
+                    "value": {
+                      "code": "basket_mutation_committed_view_unavailable",
+                      "message": "The basket changed, but its updated view is temporarily unavailable."
+                    }
+                  },
+                  "basket_mutation_outcome_unknown": {
+                    "value": {
+                      "code": "basket_mutation_outcome_unknown",
+                      "message": "The basket may have changed. Reload it before making another change."
+                    }
+                  },
+                  "basket_redis_unavailable": {
+                    "value": {
+                      "code": "basket_redis_unavailable",
+                      "message": "Basket storage temporarily unavailable"
+                    }
+                  },
+                  "service_unavailable": {
+                    "value": {
+                      "code": "service_unavailable",
+                      "message": "Service temporarily unavailable"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accessCookie": [],
+            "csrfToken": []
+          }
+        ],
+        "summary": "Очистить корзину",
+        "tags": [
+          "Basket"
+        ],
+        "x-implementation-status": "implemented"
+      },
+      "get": {
+        "description": "Account ID берётся из серверной сессии. Cache-Control: no-store. Тело запроса отсутствует. Query parameters отсутствуют.",
+        "operationId": "basketGet",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "available": {
+                    "value": {
+                      "can_checkout": true,
+                      "checkout_blockers": [],
+                      "items": [
+                        {
+                          "image_id": "22222222-2222-4222-8222-222222222222",
+                          "is_available": true,
+                          "product_id": "11111111-1111-4111-8111-111111111111",
+                          "quantity": 2,
+                          "title": "Медовик",
+                          "total_price": 300000,
+                          "unit": "piece",
+                          "unit_price": 150000
+                        }
+                      ],
+                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "subtotal_price": 300000,
+                      "total_quantity": 2
+                    }
+                  },
+                  "empty": {
+                    "value": {
+                      "can_checkout": false,
+                      "checkout_blockers": [
+                        "empty_basket"
+                      ],
+                      "items": [],
+                      "revision": null,
+                      "subtotal_price": 0,
+                      "total_quantity": 0
+                    }
+                  },
+                  "overflow": {
+                    "value": {
+                      "can_checkout": false,
+                      "checkout_blockers": [
+                        "amount_overflow"
+                      ],
+                      "items": [
+                        {
+                          "image_id": "22222222-2222-4222-8222-222222222222",
+                          "is_available": true,
+                          "product_id": "11111111-1111-4111-8111-111111111111",
+                          "quantity": 2,
+                          "title": "Медовик",
+                          "total_price": null,
+                          "unit": "piece",
+                          "unit_price": 9007199254740991
+                        }
+                      ],
+                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "subtotal_price": null,
+                      "total_quantity": 2
+                    }
+                  },
+                  "unavailable": {
+                    "value": {
+                      "can_checkout": false,
+                      "checkout_blockers": [
+                        "unavailable_items"
+                      ],
+                      "items": [
+                        {
+                          "image_id": null,
+                          "is_available": false,
+                          "product_id": "11111111-1111-4111-8111-111111111111",
+                          "quantity": 2,
+                          "title": null,
+                          "total_price": null,
+                          "unit": null,
+                          "unit_price": null
+                        }
+                      ],
+                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "subtotal_price": null,
+                      "total_quantity": 2
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Basket"
+                }
+              }
+            },
+            "description": "Актуальные данные Catalog для снимка корзины.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_request": {
+                    "value": {
+                      "code": "invalid_request",
+                      "message": "Invalid request"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "basket_corrupted": {
+                    "value": {
+                      "code": "basket_corrupted",
+                      "message": "Basket state could not be read"
+                    }
+                  },
+                  "internal_error": {
+                    "value": {
+                      "code": "internal_error",
+                      "message": "Internal server error"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "basket_catalog_unavailable": {
+                    "value": {
+                      "code": "basket_catalog_unavailable",
+                      "message": "Catalog temporarily unavailable"
+                    }
+                  },
+                  "basket_redis_unavailable": {
+                    "value": {
+                      "code": "basket_redis_unavailable",
+                      "message": "Basket storage temporarily unavailable"
+                    }
+                  },
+                  "service_unavailable": {
+                    "value": {
+                      "code": "service_unavailable",
+                      "message": "Service temporarily unavailable"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accessCookie": []
+          }
+        ],
+        "summary": "Получить корзину",
+        "tags": [
+          "Basket"
+        ],
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/v1/basket/items": {
+      "post": {
+        "description": "Account ID берётся из серверной сессии. Cache-Control: no-store. Требуется доверенный Origin либо Referer и X-CSRF-Token. При конфликте или неопределённом результате перечитайте корзину. Один UTF-8 JSON object, максимум 1024 байта. Дубли и неизвестные поля отклоняются. Query parameters отсутствуют.",
+        "operationId": "basketAddItem",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
+          },
+          {
+            "description": "Ровно одно значение. Ненулевой канонический lowercase UUID либо empty для отсутствующей ревизии.",
+            "examples": {
+              "empty": {
+                "value": "empty"
+              },
+              "existing": {
+                "value": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+              }
+            },
+            "in": "header",
+            "name": "X-Basket-Revision",
+            "required": true,
+            "schema": {
+              "not": {
+                "enum": [
+                  "00000000-0000-0000-0000-000000000000"
+                ]
+              },
+              "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|empty)$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddBasketItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "available": {
+                    "value": {
+                      "can_checkout": true,
+                      "checkout_blockers": [],
+                      "items": [
+                        {
+                          "image_id": "22222222-2222-4222-8222-222222222222",
+                          "is_available": true,
+                          "product_id": "11111111-1111-4111-8111-111111111111",
+                          "quantity": 2,
+                          "title": "Медовик",
+                          "total_price": 300000,
+                          "unit": "piece",
+                          "unit_price": 150000
+                        }
+                      ],
+                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "subtotal_price": 300000,
+                      "total_quantity": 2
+                    }
+                  },
+                  "empty": {
+                    "value": {
+                      "can_checkout": false,
+                      "checkout_blockers": [
+                        "empty_basket"
+                      ],
+                      "items": [],
+                      "revision": null,
+                      "subtotal_price": 0,
+                      "total_quantity": 0
+                    }
+                  },
+                  "overflow": {
+                    "value": {
+                      "can_checkout": false,
+                      "checkout_blockers": [
+                        "amount_overflow"
+                      ],
+                      "items": [
+                        {
+                          "image_id": "22222222-2222-4222-8222-222222222222",
+                          "is_available": true,
+                          "product_id": "11111111-1111-4111-8111-111111111111",
+                          "quantity": 2,
+                          "title": "Медовик",
+                          "total_price": null,
+                          "unit": "piece",
+                          "unit_price": 9007199254740991
+                        }
+                      ],
+                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "subtotal_price": null,
+                      "total_quantity": 2
+                    }
+                  },
+                  "unavailable": {
+                    "value": {
+                      "can_checkout": false,
+                      "checkout_blockers": [
+                        "unavailable_items"
+                      ],
+                      "items": [
+                        {
+                          "image_id": null,
+                          "is_available": false,
+                          "product_id": "11111111-1111-4111-8111-111111111111",
+                          "quantity": 2,
+                          "title": null,
+                          "total_price": null,
+                          "unit": null,
+                          "unit_price": null
+                        }
+                      ],
+                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "subtotal_price": null,
+                      "total_quantity": 2
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Basket"
+                }
+              }
+            },
+            "description": "Актуальные данные Catalog для снимка корзины.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_product_id": {
+                    "value": {
+                      "code": "invalid_product_id",
+                      "message": "Invalid product ID"
+                    }
+                  },
+                  "invalid_quantity": {
+                    "value": {
+                      "code": "invalid_quantity",
+                      "message": "Invalid quantity"
+                    }
+                  },
+                  "invalid_request": {
+                    "value": {
+                      "code": "invalid_request",
+                      "message": "Invalid request"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "basket_product_limit_exceeded": {
+                    "value": {
+                      "code": "basket_product_limit_exceeded",
+                      "message": "Basket product limit exceeded"
+                    }
+                  },
+                  "basket_quantity_limit_exceeded": {
+                    "value": {
+                      "code": "basket_quantity_limit_exceeded",
+                      "message": "Basket quantity limit exceeded"
+                    }
+                  },
+                  "basket_revision_conflict": {
+                    "value": {
+                      "code": "basket_revision_conflict",
+                      "message": "Basket changed. Reload it before making another change."
+                    }
+                  },
+                  "product_unavailable": {
+                    "value": {
+                      "code": "product_unavailable",
+                      "message": "Product unavailable"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "unsupported_media_type": {
+                    "value": {
+                      "code": "unsupported_media_type",
+                      "message": "Expected application/json"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "basket_corrupted": {
+                    "value": {
+                      "code": "basket_corrupted",
+                      "message": "Basket state could not be read"
+                    }
+                  },
+                  "internal_error": {
+                    "value": {
+                      "code": "internal_error",
+                      "message": "Internal server error"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "basket_catalog_unavailable": {
+                    "value": {
+                      "code": "basket_catalog_unavailable",
+                      "message": "Catalog temporarily unavailable"
+                    }
+                  },
+                  "basket_mutation_committed_view_unavailable": {
+                    "value": {
+                      "code": "basket_mutation_committed_view_unavailable",
+                      "message": "The basket changed, but its updated view is temporarily unavailable."
+                    }
+                  },
+                  "basket_mutation_outcome_unknown": {
+                    "value": {
+                      "code": "basket_mutation_outcome_unknown",
+                      "message": "The basket may have changed. Reload it before making another change."
+                    }
+                  },
+                  "basket_redis_unavailable": {
+                    "value": {
+                      "code": "basket_redis_unavailable",
+                      "message": "Basket storage temporarily unavailable"
+                    }
+                  },
+                  "service_unavailable": {
+                    "value": {
+                      "code": "service_unavailable",
+                      "message": "Service temporarily unavailable"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accessCookie": [],
+            "csrfToken": []
+          }
+        ],
+        "summary": "Добавить количество товара",
+        "tags": [
+          "Basket"
+        ],
+        "x-implementation-status": "implemented"
+      }
+    },
+    "/api/v1/basket/items/{product_id}": {
+      "delete": {
+        "description": "Account ID берётся из серверной сессии. Cache-Control: no-store. Требуется доверенный Origin либо Referer и X-CSRF-Token. При конфликте или неопределённом результате перечитайте корзину. Тело запроса отсутствует. Query parameters отсутствуют.",
+        "operationId": "basketRemoveItem",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
+          },
+          {
+            "description": "Ровно одно значение. Ненулевой канонический lowercase UUID либо empty для отсутствующей ревизии.",
+            "examples": {
+              "empty": {
+                "value": "empty"
+              },
+              "existing": {
+                "value": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+              }
+            },
+            "in": "header",
+            "name": "X-Basket-Revision",
+            "required": true,
+            "schema": {
+              "not": {
+                "enum": [
+                  "00000000-0000-0000-0000-000000000000"
+                ]
+              },
+              "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|empty)$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "not": {
+                "enum": [
+                  "00000000-0000-0000-0000-000000000000"
+                ]
+              },
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "available": {
+                    "value": {
+                      "can_checkout": true,
+                      "checkout_blockers": [],
+                      "items": [
+                        {
+                          "image_id": "22222222-2222-4222-8222-222222222222",
+                          "is_available": true,
+                          "product_id": "11111111-1111-4111-8111-111111111111",
+                          "quantity": 2,
+                          "title": "Медовик",
+                          "total_price": 300000,
+                          "unit": "piece",
+                          "unit_price": 150000
+                        }
+                      ],
+                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "subtotal_price": 300000,
+                      "total_quantity": 2
+                    }
+                  },
+                  "empty": {
+                    "value": {
+                      "can_checkout": false,
+                      "checkout_blockers": [
+                        "empty_basket"
+                      ],
+                      "items": [],
+                      "revision": null,
+                      "subtotal_price": 0,
+                      "total_quantity": 0
+                    }
+                  },
+                  "overflow": {
+                    "value": {
+                      "can_checkout": false,
+                      "checkout_blockers": [
+                        "amount_overflow"
+                      ],
+                      "items": [
+                        {
+                          "image_id": "22222222-2222-4222-8222-222222222222",
+                          "is_available": true,
+                          "product_id": "11111111-1111-4111-8111-111111111111",
+                          "quantity": 2,
+                          "title": "Медовик",
+                          "total_price": null,
+                          "unit": "piece",
+                          "unit_price": 9007199254740991
+                        }
+                      ],
+                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "subtotal_price": null,
+                      "total_quantity": 2
+                    }
+                  },
+                  "unavailable": {
+                    "value": {
+                      "can_checkout": false,
+                      "checkout_blockers": [
+                        "unavailable_items"
+                      ],
+                      "items": [
+                        {
+                          "image_id": null,
+                          "is_available": false,
+                          "product_id": "11111111-1111-4111-8111-111111111111",
+                          "quantity": 2,
+                          "title": null,
+                          "total_price": null,
+                          "unit": null,
+                          "unit_price": null
+                        }
+                      ],
+                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "subtotal_price": null,
+                      "total_quantity": 2
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Basket"
+                }
+              }
+            },
+            "description": "Актуальные данные Catalog для снимка корзины.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_product_id": {
+                    "value": {
+                      "code": "invalid_product_id",
+                      "message": "Invalid product ID"
+                    }
+                  },
+                  "invalid_request": {
+                    "value": {
+                      "code": "invalid_request",
+                      "message": "Invalid request"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "basket_revision_conflict": {
+                    "value": {
+                      "code": "basket_revision_conflict",
+                      "message": "Basket changed. Reload it before making another change."
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "basket_corrupted": {
+                    "value": {
+                      "code": "basket_corrupted",
+                      "message": "Basket state could not be read"
+                    }
+                  },
+                  "internal_error": {
+                    "value": {
+                      "code": "internal_error",
+                      "message": "Internal server error"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "basket_catalog_unavailable": {
+                    "value": {
+                      "code": "basket_catalog_unavailable",
+                      "message": "Catalog temporarily unavailable"
+                    }
+                  },
+                  "basket_mutation_committed_view_unavailable": {
+                    "value": {
+                      "code": "basket_mutation_committed_view_unavailable",
+                      "message": "The basket changed, but its updated view is temporarily unavailable."
+                    }
+                  },
+                  "basket_mutation_outcome_unknown": {
+                    "value": {
+                      "code": "basket_mutation_outcome_unknown",
+                      "message": "The basket may have changed. Reload it before making another change."
+                    }
+                  },
+                  "basket_redis_unavailable": {
+                    "value": {
+                      "code": "basket_redis_unavailable",
+                      "message": "Basket storage temporarily unavailable"
+                    }
+                  },
+                  "service_unavailable": {
+                    "value": {
+                      "code": "service_unavailable",
+                      "message": "Service temporarily unavailable"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accessCookie": [],
+            "csrfToken": []
+          }
+        ],
+        "summary": "Удалить товар",
+        "tags": [
+          "Basket"
+        ],
+        "x-implementation-status": "implemented"
+      },
+      "patch": {
+        "description": "Account ID берётся из серверной сессии. Cache-Control: no-store. Требуется доверенный Origin либо Referer и X-CSRF-Token. При конфликте или неопределённом результате перечитайте корзину. Один UTF-8 JSON object, максимум 1024 байта. Дубли и неизвестные поля отклоняются. Query parameters отсутствуют.",
+        "operationId": "basketSetQuantity",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/Referer"
+          },
+          {
+            "description": "Ровно одно значение. Ненулевой канонический lowercase UUID либо empty для отсутствующей ревизии.",
+            "examples": {
+              "empty": {
+                "value": "empty"
+              },
+              "existing": {
+                "value": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+              }
+            },
+            "in": "header",
+            "name": "X-Basket-Revision",
+            "required": true,
+            "schema": {
+              "not": {
+                "enum": [
+                  "00000000-0000-0000-0000-000000000000"
+                ]
+              },
+              "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|empty)$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "not": {
+                "enum": [
+                  "00000000-0000-0000-0000-000000000000"
+                ]
+              },
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetBasketQuantityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "available": {
+                    "value": {
+                      "can_checkout": true,
+                      "checkout_blockers": [],
+                      "items": [
+                        {
+                          "image_id": "22222222-2222-4222-8222-222222222222",
+                          "is_available": true,
+                          "product_id": "11111111-1111-4111-8111-111111111111",
+                          "quantity": 2,
+                          "title": "Медовик",
+                          "total_price": 300000,
+                          "unit": "piece",
+                          "unit_price": 150000
+                        }
+                      ],
+                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "subtotal_price": 300000,
+                      "total_quantity": 2
+                    }
+                  },
+                  "empty": {
+                    "value": {
+                      "can_checkout": false,
+                      "checkout_blockers": [
+                        "empty_basket"
+                      ],
+                      "items": [],
+                      "revision": null,
+                      "subtotal_price": 0,
+                      "total_quantity": 0
+                    }
+                  },
+                  "overflow": {
+                    "value": {
+                      "can_checkout": false,
+                      "checkout_blockers": [
+                        "amount_overflow"
+                      ],
+                      "items": [
+                        {
+                          "image_id": "22222222-2222-4222-8222-222222222222",
+                          "is_available": true,
+                          "product_id": "11111111-1111-4111-8111-111111111111",
+                          "quantity": 2,
+                          "title": "Медовик",
+                          "total_price": null,
+                          "unit": "piece",
+                          "unit_price": 9007199254740991
+                        }
+                      ],
+                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "subtotal_price": null,
+                      "total_quantity": 2
+                    }
+                  },
+                  "unavailable": {
+                    "value": {
+                      "can_checkout": false,
+                      "checkout_blockers": [
+                        "unavailable_items"
+                      ],
+                      "items": [
+                        {
+                          "image_id": null,
+                          "is_available": false,
+                          "product_id": "11111111-1111-4111-8111-111111111111",
+                          "quantity": 2,
+                          "title": null,
+                          "total_price": null,
+                          "unit": null,
+                          "unit_price": null
+                        }
+                      ],
+                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "subtotal_price": null,
+                      "total_quantity": 2
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Basket"
+                }
+              }
+            },
+            "description": "Актуальные данные Catalog для снимка корзины.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid_product_id": {
+                    "value": {
+                      "code": "invalid_product_id",
+                      "message": "Invalid product ID"
+                    }
+                  },
+                  "invalid_quantity": {
+                    "value": {
+                      "code": "invalid_quantity",
+                      "message": "Invalid quantity"
+                    }
+                  },
+                  "invalid_request": {
+                    "value": {
+                      "code": "invalid_request",
+                      "message": "Invalid request"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "basket_item_not_found": {
+                    "value": {
+                      "code": "basket_item_not_found",
+                      "message": "Basket item not found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "basket_revision_conflict": {
+                    "value": {
+                      "code": "basket_revision_conflict",
+                      "message": "Basket changed. Reload it before making another change."
+                    }
+                  },
+                  "product_unavailable": {
+                    "value": {
+                      "code": "product_unavailable",
+                      "message": "Product unavailable"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "unsupported_media_type": {
+                    "value": {
+                      "code": "unsupported_media_type",
+                      "message": "Expected application/json"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "basket_corrupted": {
+                    "value": {
+                      "code": "basket_corrupted",
+                      "message": "Basket state could not be read"
+                    }
+                  },
+                  "internal_error": {
+                    "value": {
+                      "code": "internal_error",
+                      "message": "Internal server error"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "basket_catalog_unavailable": {
+                    "value": {
+                      "code": "basket_catalog_unavailable",
+                      "message": "Catalog temporarily unavailable"
+                    }
+                  },
+                  "basket_mutation_committed_view_unavailable": {
+                    "value": {
+                      "code": "basket_mutation_committed_view_unavailable",
+                      "message": "The basket changed, but its updated view is temporarily unavailable."
+                    }
+                  },
+                  "basket_mutation_outcome_unknown": {
+                    "value": {
+                      "code": "basket_mutation_outcome_unknown",
+                      "message": "The basket may have changed. Reload it before making another change."
+                    }
+                  },
+                  "basket_redis_unavailable": {
+                    "value": {
+                      "code": "basket_redis_unavailable",
+                      "message": "Basket storage temporarily unavailable"
+                    }
+                  },
+                  "service_unavailable": {
+                    "value": {
+                      "code": "service_unavailable",
+                      "message": "Service temporarily unavailable"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "accessCookie": [],
+            "csrfToken": []
+          }
+        ],
+        "summary": "Установить количество товара",
+        "tags": [
+          "Basket"
+        ],
+        "x-implementation-status": "implemented"
+      }
+    },
     "/api/v1/catalog/categories": {
       "get": {
         "description": "Публичная проекция доступна без авторизации. Cache-Control: no-store.",
@@ -3611,6 +5297,9 @@
     },
     {
       "name": "Admin Catalog"
+    },
+    {
+      "name": "Basket"
     }
   ]
 }

@@ -14,6 +14,7 @@ import (
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
 	basketrepo "github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
+	baskethttp "github.com/nemolucky/SLOY/backend/internal/modules/basket/transport/http"
 	basket "github.com/nemolucky/SLOY/backend/internal/modules/basket/usecase"
 	catalogrepo "github.com/nemolucky/SLOY/backend/internal/modules/catalog/repository"
 	cataloghttp "github.com/nemolucky/SLOY/backend/internal/modules/catalog/transport/http"
@@ -66,6 +67,7 @@ func assembleApplication(cfg config.Config, deps *shared.Shared, provider *mail.
 		return nil, fmt.Errorf("wire Basket repository: %w", err)
 	}
 	basketService := basket.New(basketRepo, basketCatalog{lookup: catalogService.GetAvailableProducts})
+	basketHandler := baskethttp.NewHandler(basketService)
 	catalogHandler := cataloghttp.NewHandler(catalogService, images, cfg.Images.MaxSizeBytes, cfg.Images.MaxConcurrentProcessing, log)
 	readiness := func(ctx context.Context) error { return deps.Ready(ctx, cfg.S3.Bucket) }
 	return &application{
@@ -76,7 +78,7 @@ func assembleApplication(cfg config.Config, deps *shared.Shared, provider *mail.
 		auth:       auth.usecase,
 		anonymizer: anonymizer,
 		router: func(source imageshttp.UseCase) http.Handler {
-			return newRouter(readiness, auth, accountHandler, profileHandler, imageshttp.NewHandler(source, log), catalogHandler, cfg.Server.TrustedProxies)
+			return newRouter(readiness, auth, accountHandler, profileHandler, imageshttp.NewHandler(source, log), catalogHandler, basketHandler, cfg.Server.TrustedProxies)
 		},
 	}, nil
 }

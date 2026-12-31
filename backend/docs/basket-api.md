@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-Проект REST-контракта для авторизованной корзины. Реализация появится на следующих этапах. Текущая OpenAPI 3.0.3 содержит 26 операций под `/api/v1` и две health-операции. После подключения Basket ожидается 31 операция под `/api/v1`, 33 с health.
+REST-контракт авторизованной корзины реализован на 27.8. OpenAPI 3.0.3 содержит 31 операцию под `/api/v1` и две health-операции. Предыдущие 26 операций сохраняют свои контракты.
 
 | Метод и путь | Operation ID | Вход | Успех |
 |---|---|---|---|
@@ -68,7 +68,7 @@ Missing/invalid precondition — 400 `invalid_request`. В Redis expected empty 
 
 ### Валидация запросов
 
-Query parameters отсутствуют на всех пяти маршрутах. Неизвестные поля, включая account ID, отклоняются. Для POST/PATCH использовать `application/json`, допускаются поддерживаемые существующим `IsJSON` параметры media type. Локальный лимит 1 KiB после чтения, типовое компактное тело Add около 67 байт, Set меньше 20. Лимит покрывает пробельное форматирование с запасом. Неподдерживаемый тип — 415, превышение лимита — 400 `invalid_request` в проектируемом Basket-контракте. Глобальные лимиты не меняются.
+Query parameters отсутствуют на всех пяти маршрутах. Неизвестные поля, включая account ID, отклоняются. Для POST/PATCH использовать `application/json`, допускаются поддерживаемые существующим `IsJSON` параметры media type. Локальный лимит 1 KiB после чтения, типовое компактное тело Add около 67 байт, Set меньше 20. Лимит покрывает пробельное форматирование с запасом. Неподдерживаемый тип — 415, превышение лимита — 400 `invalid_request` в Basket-контракте. Глобальные лимиты не меняются.
 
 Принимать один UTF-8 JSON object. Отклонять malformed JSON, второй документ, неизвестные, повторные и неверно написанные ключи, отсутствие и null у обязательных полей. Сопоставлять точные декодированные имена ключей до typed decode по примеру Catalog, чтобы избежать case-insensitive matching стандартного Go decoder. Quantity принимается только как целочисленный JSON token из десятичных цифр, без дроби, экспоненты, строки и знака. Проверять UUID через парсинг и точное каноническое представление. Валидный объект с полем неверного типа или значения получает `invalid_product_id` либо `invalid_quantity`. Структурная ошибка, null или отсутствующее обязательное поле — `invalid_request`.
 
@@ -165,7 +165,7 @@ Blockers в фиксированном порядке `empty_basket`, `unavailab
 | 409 | `basket_revision_conflict` | CAS не совпал |
 | 415 | `unsupported_media_type` | POST/PATCH с неподдерживаемым Content-Type |
 | 500 | `basket_corrupted` | Обнаружено некорректное сохранённое состояние до изменения |
-| 500 | `internal_error` | Неожиданная ошибка до записи, без отдельной безопасной классификации |
+| 500 | `internal_error` | Нарушение контракта Catalog либо неожиданная ошибка без отдельной публичной категории |
 | 503 | `basket_redis_unavailable` | Сбой хранилища при чтении или достоверный отказ до записи. Auth middleware при собственном сбое сохраняет `service_unavailable`. |
 | 503 | `basket_catalog_unavailable` | Отказ Catalog при GET, до мутации или при обогащении подтверждённого no-op |
 | 503 | `basket_mutation_outcome_unknown` | Команда могла примениться, подтверждения нет |
@@ -272,7 +272,7 @@ Soft delete сохраняет Redis Hash и его обычный TTL. Auth о�
 
 Schemas `Basket`, `BasketItem`, `AddBasketItemRequest`, `SetBasketQuantityRequest`, `BasketCheckoutBlocker`. Required поля согласно §4. Request objects — `additionalProperties: false`. Для nullable scalar в OpenAPI 3.0.3 задавать type и `nullable: true` в одном schema object. Nullable unit описать inline с допустимыми `piece`, `set` и null. Nullable UUID — type string, format uuid, nullable true. Money — type integer, format int64, maximum 9007199254740991. Quantity 1–99, total_quantity 0–4950, items maxItems=50, blockers без повторов. Explicit null и обязательность присутствия полей — отдельные свойства схемы.
 
-GET и DELETE без requestBody. POST/PATCH required JSON requestBody. Примеры empty, available, unavailable и overflow. Для ошибок использовать существующую `ErrorResponse`. При реализации генератора расширить текущий enum `ErrorResponse.code` новыми Basket codes из §12 и добавить отдельные examples на статус, включая конфликт, unknown outcome и committed view unavailable. GET описывает 200/400/401/403/500/503, POST/PATCH — 200/400/401/403/409/415/500/503, дополнительно 404 для PATCH. DELETE — 200/400/401/403/409/500/503. Проверить count 31 под API, сохранение прежних 26 и двух health operations. На этом этапе generated JSON остаётся без изменений. [Генератор](../internal/docs/docs.go) · [Catalog generator](../internal/docs/catalog.go) · [Users/Images API](users-images-api.md)
+GET и DELETE без requestBody. POST/PATCH required JSON requestBody. Примеры empty, available, unavailable и overflow. JSON ошибок использует общий envelope `code/message`. В OpenAPI отдельная схема `BasketErrorResponse` описывает коды Basket, сохраняя исходную `ErrorResponse` действующих операций. Добавлены примеры конфликта, неизвестного исхода и подтверждённой записи при недоступном представлении. GET описывает 200/400/401/403/500/503, POST/PATCH — 200/400/401/403/409/415/500/503, дополнительно 404 для PATCH. DELETE — 200/400/401/403/409/500/503. Генерация `make docs` даёт 31 API operation и две health operations. Предыдущие 26 операций и общие компоненты сохранены. [Генератор](../internal/docs/docs.go) · [Catalog generator](../internal/docs/catalog.go) · [Users/Images API](users-images-api.md)
 
 Пример overflow. При `unit_price=9007199254740991` и `quantity=2` JSON сохраняет unit price, возвращает `total_price:null`, `subtotal_price:null`, `can_checkout:false`, `checkout_blockers:["amount_overflow"]`.
 
@@ -327,6 +327,6 @@ GET и DELETE без requestBody. POST/PATCH required JSON requestBody. Прим
 ## 21. Remaining Decisions and Blockers
 
 - **Retry safety** — закрыто на 27.5 для проверенного Redis 7. Будущий HTTP-клиент должен сохранять правило reload без автоматического Add retry при неизвестном исходе.
-- **HTTP-предложения к согласованию** — `X-Basket-Revision: empty`, строгий canonical UUID, ответ 400 при превышении согласованного локального предела JSON 1 KiB, no-op Remove для отсутствующего товара и три различимых класса mutation failure. Уменьшение unavailable согласовано на 27.4. Nullable subtotal при unavailable/overflow описан в проекте контракта.
+- **HTTP E2E** — на этапе 27.9 проверить пять операций с реальными Auth, Redis и PostgreSQL, включая конфликт ревизии, отсутствие повтора после неопределённого исхода и обрыв HTTP-ответа после записи.
 - **Lifecycle** — best-effort anonymization с bounded timeout и TTL fallback согласован для MVP. Строгий срок хранения и durable retry требуют отдельного privacy-контракта.
 - **Этап Orders** — wire-форма подтверждения цены, точка финальной проверки относительно commit и исполнитель reconciliation. Approved compare-and-delete и оформление всей корзины остаются обязательными.
