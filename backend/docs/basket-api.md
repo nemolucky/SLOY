@@ -110,7 +110,7 @@ X-Basket-Revision: empty
 
 `PATCH /api/v1/basket/items/{product_id}`, тело `{"quantity":3}`. Устанавливает абсолютное количество существующей строки. При совпавшей ревизии отсутствующая позиция даёт 404 `basket_item_not_found`. Значение 0 запрещено. Для удаления используется DELETE.
 
-Техническое предложение — разрешить увеличение и уменьшение доступного товара, для unavailable разрешить уменьшение и удалить строку через DELETE. Увеличение unavailable даёт 409 `product_unavailable`. При равном количестве CAS всё равно проверяется, затем возвращается 200 с текущим представлением этого снимка. Ревизия и TTL остаются прежними. При выборе политики UseCase сверяет количество в снимке той же ревизии, Catalog lookup нужен перед увеличением, Redis CAS проверяет неизменность предпосылки. Для итогового ответа действует обогащение из §13.
+Доступному товару можно увеличить или уменьшить количество. Для unavailable разрешены уменьшение и удаление через DELETE. Увеличение unavailable даёт 409 `product_unavailable`. При равном количестве CAS всё равно проверяется, затем возвращается 200 с текущим представлением этого снимка. Ревизия и TTL остаются прежними. При применении политики UseCase сверяет количество в снимке той же ревизии, Catalog lookup нужен перед увеличением, Redis CAS проверяет неизменность предпосылки. Для итогового ответа действует обогащение из §13.
 
 ## 8. DELETE RemoveItem
 
@@ -212,7 +212,7 @@ Blockers в фиксированном порядке `empty_basket`, `unavailab
 
 На текущем общем клиенте обычные `Eval/EvalSha/Script.Run` не дают гарантии «не повторять после возможной отправки». `Conn()` наследует опции и тот же механизм командных retries, `WithTimeout` меняет socket timeouts, а не MaxRetries. `Options()` предназначен для чтения. Простая замена на TxPipeline также недостаточна: закреплённый SDK разрешает повтор после ошибки записи pipeline, а неоднозначная socket write не гарантирует, что сервер не получил EXEC. Deadline сам по себе не различает «не отправили» и «не получили ответ».
 
-**Блокер реализации.** Нужно согласовать и проверить путь без автоматического replay для Basket mutations и не включать маршруты до прохождения теста с потерянным ответом и промежуточным Clear. Минимальное техническое предложение, если путь на общем клиенте не найден, — явно согласованное исключение из архитектуры 27.2. Один выделенный mutation client на приложение к тому же Redis с `MaxRetries: -1`, ограниченным пулом и bounded context. Только Redis mutations получают этот клиент, GET остаётся на Shared.Redis. Владелец — startup/shutdown composition root, создание один раз, закрытие после остановки обработчиков и lifecycle callers, освобождение при ошибке сборки. Auth использует прежний клиент и политику. Дополнительные соединения учитываются в общем Redis budget. Не создавать клиент на запрос и не менять общую retry configuration. Альтернатива — доказанный per-operation механизм на общем пуле, если его найдут на этапе реализации. Без approval и wire-level тестов решение остаётся открытым. Exactly-once не обещается. [Go module](../go.mod) · [Инициализация клиента](../pkg/redis/redis.go) · [Архитектура retries](basket-architecture.md#9-retry-and-failure-semantics)
+**Блокер реализации.** На 27.4 согласован один выделенный mutation client на приложение с `MaxRetries: -1` к тому же Redis server и database. Чтения остаются на `Shared.Redis`. Конфигурация Auth сохраняется. Владелец дополнительного клиента — composition root, с закрытием после остановки вызывающих компонентов и при ошибке сборки. Маршруты мутаций подключаются после fault-injection tests потери ответа и промежуточного Clear. Тесты должны подтвердить отсутствие replay после возможной отправки. Exactly-once не гарантируется. [Go module](../go.mod) · [Инициализация клиента](../pkg/redis/redis.go) · [Архитектура retries](basket-architecture.md#9-retry-and-failure-semantics)
 
 ## 15. Catalog Integration Contract
 
@@ -251,7 +251,7 @@ DDL содержит `orders.orders.basket_revision`, уникальность `
 
 Soft delete сохраняет Redis Hash и его обычный TTL. Auth отклоняет новые запросы. Restore с тем же account UUID возвращает доступ, если ключ ещё жив.
 
-При анонимизации Accounts после SQL commit вызывает узкую операцию `DeleteAnonymizedAccountBasket(ctx, accountID) error` на стороне Basket. Имя проектное. Accounts repository не работает с Redis key. MVP-предложение — отдельный ограниченный timeout, best-effort cleanup, безопасный лог об ошибке и TTL fallback. Ошибка очистки не отменяет commit и не должна теряться за результатом отзыва сессий.
+При анонимизации Accounts после SQL commit вызывает узкую операцию `DeleteAnonymizedAccountBasket(ctx, accountID) error` на стороне Basket. Имя проектное. Accounts repository не работает с Redis key. Для MVP согласованы отдельный ограниченный timeout, best-effort cleanup, безопасный лог об ошибке и TTL fallback. Ошибка очистки не отменяет commit и не должна теряться за результатом отзыва сессий.
 
 Сбой Redis или crash после commit могут оставить ключ до expiry. Durable retry отсутствует. Уже допущенная мутация может записать ключ после cleanup и начать новый TTL, поэтому строгий срок физического удаления не гарантирован. Повторная регистрация с тем же email имеет новый UUID. Tombstones, fences и новые таблицы требуют отдельного решения. [Anonymizer](../internal/modules/accounts/usecase/anonymize.go) · [Account lifecycle architecture](basket-architecture.md#19-account-lifecycle)
 
@@ -324,7 +324,7 @@ GET и DELETE без requestBody. POST/PATCH required JSON requestBody. Прим
 
 ## 21. Remaining Decisions and Blockers
 
-- **Блокер реализации мутаций** — доказать отсутствие driver replay после потенциальной отправки, включая Add с expected empty, потерю ответа и конкурентный Clear. Выделенный no-retry клиент предлагается только как согласованное исключение из shared-client архитектуры 27.2. Глобальный конфиг Auth остаётся прежним.
-- **HTTP-предложения к согласованию** — `X-Basket-Revision: empty`, строгий canonical UUID, локальный предел JSON 1 KiB с 400 при переполнении, no-op Remove для отсутствующего товара и три различимых класса mutation failure. Правило уменьшения unavailable и null subtotal при unavailable/overflow закреплены здесь как проект контракта.
-- **Lifecycle-предложение** — best effort anonymization с bounded timeout и TTL fallback. Допустимый срок сохранения данных и необходимость durable retry остаются решением до production.
+- **Блокер реализации мутаций** — доказать отсутствие driver replay после потенциальной отправки, включая Add с expected empty, потерю ответа и конкурентный Clear. Выделенный no-retry клиент согласован на 27.4. Глобальный конфиг Auth остаётся прежним.
+- **HTTP-предложения к согласованию** — `X-Basket-Revision: empty`, строгий canonical UUID, ответ 400 при превышении согласованного локального предела JSON 1 KiB, no-op Remove для отсутствующего товара и три различимых класса mutation failure. Уменьшение unavailable согласовано на 27.4. Nullable subtotal при unavailable/overflow описан в проекте контракта.
+- **Lifecycle** — best-effort anonymization с bounded timeout и TTL fallback согласован для MVP. Строгий срок хранения и durable retry требуют отдельного privacy-контракта.
 - **Этап Orders** — wire-форма подтверждения цены, точка финальной проверки относительно commit и исполнитель reconciliation. Approved compare-and-delete и оформление всей корзины остаются обязательными.
