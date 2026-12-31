@@ -30,6 +30,7 @@ import (
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/token"
+	basket "github.com/nemolucky/SLOY/backend/internal/modules/basket/usecase"
 	imagesrepo "github.com/nemolucky/SLOY/backend/internal/modules/images/repository"
 	imageshttp "github.com/nemolucky/SLOY/backend/internal/modules/images/transport/http"
 	images "github.com/nemolucky/SLOY/backend/internal/modules/images/usecase"
@@ -91,6 +92,8 @@ type e2eResponse struct {
 }
 
 type e2eAPI struct {
+	basket       *basket.UseCase
+	basketWrite  *redis.Client
 	profiles     *users.UseCase
 	authenticate func(context.Context, domain.Secret) (*domain.Principal, error)
 	imageRouter  func(imageshttp.UseCase) http.Handler
@@ -129,6 +132,7 @@ func (e *e2eAPI) client(t *testing.T, jar bool) *http.Client {
 }
 
 type e2eRequest struct {
+	headers http.Header
 	body    any
 	raw     []byte
 	csrf    string
@@ -164,6 +168,11 @@ func (e *e2eAPI) send(c *http.Client, method, path string, input e2eRequest) (e2
 	}
 	if input.csrf != "" {
 		req.Header.Set("X-CSRF-Token", input.csrf)
+	}
+	for key, values := range input.headers {
+		for _, value := range values {
+			req.Header.Add(key, value)
+		}
 	}
 	for _, token := range input.cookies {
 		req.AddCookie(token)
@@ -373,7 +382,7 @@ func newE2EAPI(t *testing.T) (*e2eAPI, *accounts.Anonymizer) {
 	server := httptest.NewTLSServer(app.router(app.images))
 	t.Cleanup(server.Close)
 	return &e2eAPI{
-		profiles: app.profiles, authenticate: app.auth.Authenticate,
+		basket: app.basket, basketWrite: deps.BasketMutations, profiles: app.profiles, authenticate: app.auth.Authenticate,
 		imageRouter: app.router, imageRepo: app.imageRepo, images: app.images,
 		objectClient: deps.Minio, objectBucket: cfg.S3.Bucket, s3Timeout: cfg.S3.OperationTimeout,
 		ctx: ctx, server: server, pool: deps.Postgres, redis: deps.Redis,

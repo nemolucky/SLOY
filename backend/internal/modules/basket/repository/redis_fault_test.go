@@ -1,7 +1,6 @@
 package repository_test
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"net"
 	"os"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,69 +15,7 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
 	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	client "github.com/nemolucky/SLOY/backend/pkg/redis"
-	"github.com/redis/go-redis/v9"
 )
-
-// dropHook instruments a real TCP connection and discards the first successful
-// script response after the other client has observed and cleared the write.
-type dropHook struct {
-	mutation string
-	sha      atomic.Int32
-	eval     atomic.Int32
-	dropped  atomic.Bool
-	observed error
-	after    func() error
-}
-
-func (h *dropHook) DialHook(next redis.DialHook) redis.DialHook {
-	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		conn, err := next(ctx, network, addr)
-		if err != nil {
-			return nil, err
-		}
-		return &dropConn{Conn: conn, hook: h}, nil
-	}
-}
-
-func (*dropHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook { return next }
-func (*dropHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
-	return next
-}
-
-type dropConn struct {
-	net.Conn
-	hook    *dropHook
-	pending bool
-	lost    bool
-}
-
-func (c *dropConn) Write(p []byte) (int, error) {
-	if bytes.Contains(p, []byte("\r\n$7\r\nevalsha\r\n")) {
-		c.hook.sha.Add(1)
-		c.pending = c.hook.mutation == "evalsha"
-	}
-	if bytes.Contains(p, []byte("\r\n$4\r\neval\r\n")) {
-		c.hook.eval.Add(1)
-		c.pending = c.hook.mutation == "eval"
-	}
-	return c.Conn.Write(p)
-}
-
-func (c *dropConn) Read(p []byte) (int, error) {
-	if c.lost {
-		return 0, io.EOF
-	}
-	n, err := c.Conn.Read(p)
-	if c.pending && n > 0 {
-		c.pending = false
-		if p[0] == '*' && c.hook.dropped.CompareAndSwap(false, true) {
-			c.hook.observed = c.hook.after()
-			c.lost = true
-			return 0, io.EOF
-		}
-	}
-	return n, err
-}
 
 func TestRedisLostReplyEmptyABA(t *testing.T) {
 	read, observer := redisFixture(t)
@@ -94,28 +30,31 @@ func TestRedisLostReplyEmptyABA(t *testing.T) {
 			}
 			write := client.NewMutationClient(client.Config{Addr: read.Options().Addr})
 			t.Cleanup(func() { _ = write.Close() })
-			hook := &dropHook{mutation: command, after: func() error {
+			hook := testutil.NewRedisReplyDrop(command, func() error {
 				basket, err := observer.Get(ctx, account)
 				if err != nil || basket.Revision == nil || *basket.Revision != candidate || basket.TotalQuantity() != 1 {
 					return fmt.Errorf("observe write before drop: %+v, %v", basket, err)
 				}
 				_, err = observer.Clear(ctx, account, &candidate)
 				return err
-			}}
+			})
 			write.AddHook(hook)
 			repo := newRepository(t, read, write, 3*time.Second)
 			_, err := repo.Add(ctx, account, nil, candidate, product, 1)
 			expectError(t, err, repository.ErrMutationUnknown)
 			expectError(t, err, io.EOF)
-			if !hook.dropped.Load() || hook.observed != nil {
-				t.Fatalf("successful response not dropped after clear: dropped=%v err=%v", hook.dropped.Load(), hook.observed)
+			select {
+			case err := <-hook.Observed():
+				expectError(t, err, nil)
+			default:
+				t.Fatal("successful response not dropped after clear")
 			}
 			wantEval := int32(0)
 			if command == "eval" {
 				wantEval = 1
 			}
-			if hook.sha.Load() != 1 || hook.eval.Load() != wantEval {
-				t.Fatalf("script requests after lost response: EVALSHA=%d EVAL=%d", hook.sha.Load(), hook.eval.Load())
+			if sha, eval := hook.Attempts(); sha != 1 || eval != wantEval {
+				t.Fatalf("script requests after lost response: EVALSHA=%d EVAL=%d", sha, eval)
 			}
 			expectStored(t, read, keyFor(t, account), nil, nil)
 		})
