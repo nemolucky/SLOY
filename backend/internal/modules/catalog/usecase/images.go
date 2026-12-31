@@ -9,8 +9,8 @@ import (
 	imagedomain "github.com/nemolucky/SLOY/backend/internal/modules/images/domain"
 )
 
-func (u *UseCase) prepareGallery(ctx context.Context, current []domain.ProductImage, update Field[[]uuid.UUID], activate, active bool) ([]uuid.UUID, bool, error) {
-	if !update.Present && !activate {
+func (u *UseCase) lockAndCheckGallery(ctx context.Context, current []domain.ProductImage, update Field[[]uuid.UUID], explicitActivation, resultingActive bool) ([]uuid.UUID, bool, error) {
+	if !update.Present && !explicitActivation {
 		return nil, false, nil
 	}
 	old := make([]uuid.UUID, len(current))
@@ -29,10 +29,10 @@ func (u *UseCase) prepareGallery(ctx context.Context, current []domain.ProductIm
 			}
 		}
 	}
-	if active && len(next) == 0 {
+	if resultingActive && len(next) == 0 {
 		return nil, false, ErrPublicationRequirements
 	}
-	if activate {
+	if explicitActivation {
 		if _, err := domain.NewGallery(next); err != nil {
 			return nil, false, ErrPublicationRequirements
 		}
@@ -40,7 +40,8 @@ func (u *UseCase) prepareGallery(ctx context.Context, current []domain.ProductIm
 	sameMembership := len(old) == len(next) && !slices.ContainsFunc(old, func(id uuid.UUID) bool {
 		return !slices.Contains(next, id)
 	})
-	if activate || !sameMembership {
+	// A pure reorder cannot introduce references and is serialized by the product lock.
+	if explicitActivation || !sameMembership {
 		affected := slices.Clone(old)
 		for _, id := range next {
 			if !slices.Contains(old, id) {

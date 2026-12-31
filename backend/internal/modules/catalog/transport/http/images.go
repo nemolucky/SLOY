@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"errors"
 	"io"
 	"math"
@@ -81,25 +82,12 @@ func (h *Handler) uploadImage(w http.ResponseWriter, r *http.Request) {
 	if err := r.Context().Err(); err != nil {
 		return
 	}
-	controller := http.NewResponseController(w)
-	// Interrupt a stalled body without replacing an earlier server deadline.
-	deadlineDone := make(chan struct{})
-	timer := time.AfterFunc(10*time.Second, func() {
-		defer close(deadlineDone)
-		_ = controller.SetReadDeadline(time.Now())
-	})
 	file, err := h.stageUpload(w, r, boundary)
-	if !timer.Stop() {
-		<-deadlineDone
-	}
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	defer func() {
-		_ = file.Close()
-		_ = os.Remove(file.Name())
-	}()
+	defer h.discardStaging(r.Context(), file)
 	if r.Context().Err() != nil {
 		return
 	}
@@ -117,7 +105,28 @@ func (h *Handler) uploadImage(w http.ResponseWriter, r *http.Request) {
 
 var errInvalidUploadResult = errors.New("invalid image upload result")
 
+func (h *Handler) discardStaging(ctx context.Context, file *os.File) {
+	if err := file.Close(); err != nil {
+		h.log.WarnContext(ctx, "catalog staging cleanup failed", "stage", "close", "category", "filesystem")
+	}
+	if err := os.Remove(file.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		h.log.WarnContext(ctx, "catalog staging cleanup failed", "stage", "remove", "category", "filesystem")
+	}
+}
+
 func (h *Handler) stageUpload(w http.ResponseWriter, r *http.Request, boundary string) (*os.File, error) {
+	controller := http.NewResponseController(w)
+	// Interrupt a stalled read without replacing an earlier server deadline.
+	done := make(chan struct{})
+	timer := time.AfterFunc(10*time.Second, func() {
+		defer close(done)
+		_ = controller.SetReadDeadline(time.Now())
+	})
+	defer func() {
+		if !timer.Stop() {
+			<-done
+		}
+	}()
 	bodyLimit := min(h.maxFile, math.MaxInt64-multipartOverhead) + multipartOverhead
 	if r.ContentLength > bodyLimit {
 		return nil, errPayload
@@ -146,8 +155,7 @@ func (h *Handler) stageUpload(w http.ResponseWriter, r *http.Request, boundary s
 	staged := false
 	defer func() {
 		if !staged {
-			_ = file.Close()
-			_ = os.Remove(file.Name())
+			h.discardStaging(r.Context(), file)
 		}
 	}()
 	n, err := io.Copy(file, io.LimitReader(part, h.maxFile+1))

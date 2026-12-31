@@ -1,6 +1,7 @@
 package http
 
 import (
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -13,10 +14,11 @@ type Handler struct {
 	uploader ImageUploader
 	maxFile  int64
 	uploads  chan struct{}
+	log      *slog.Logger
 }
 
-func NewHandler(catalog UseCase, uploader ImageUploader, maxFile int64, concurrent int) *Handler {
-	return &Handler{catalog: catalog, uploader: uploader, maxFile: maxFile, uploads: make(chan struct{}, concurrent)}
+func NewHandler(catalog UseCase, uploader ImageUploader, maxFile int64, concurrent int, log *slog.Logger) *Handler {
+	return &Handler{catalog: catalog, uploader: uploader, maxFile: maxFile, uploads: make(chan struct{}, concurrent), log: log}
 }
 
 func (h *Handler) RegisterPublicRoutes(r chi.Router) {

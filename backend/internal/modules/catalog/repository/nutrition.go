@@ -70,6 +70,17 @@ func numeric(value *int32) pgtype.Numeric {
 }
 
 func decodeNutrition(values [4]pgtype.Numeric) (*domain.Nutrition, error) {
+	n, err := decodeStoredNutrition(values)
+	if err != nil || n == nil {
+		return n, err
+	}
+	if err := n.Validate(); err != nil {
+		return nil, errors.Join(ErrInvalidNumeric, err)
+	}
+	return n, nil
+}
+
+func decodeStoredNutrition(values [4]pgtype.Numeric) (*domain.Nutrition, error) {
 	var n domain.Nutrition
 	for i, dst := range []**int32{&n.Calories, &n.Protein, &n.Fat, &n.Carbohydrates} {
 		value, err := hundredths(values[i])
@@ -80,9 +91,6 @@ func decodeNutrition(values [4]pgtype.Numeric) (*domain.Nutrition, error) {
 	}
 	if n.Empty() {
 		return nil, nil
-	}
-	if err := n.Validate(); err != nil {
-		return nil, errors.Join(ErrInvalidNumeric, err)
 	}
 	return &n, nil
 }

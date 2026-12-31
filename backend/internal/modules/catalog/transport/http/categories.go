@@ -25,7 +25,7 @@ func (h *Handler) adminCategories(w http.ResponseWriter, r *http.Request) {
 }
 func (h *Handler) createCategory(w http.ResponseWriter, r *http.Request) {
 	var in categoryRequest
-	if err := readJSON(w, r, &in, "title parent_id"); err != nil {
+	if err := readJSON(w, r, &in, categoryFields); err != nil {
 		writeError(w, err)
 		return
 	}
@@ -46,7 +46,7 @@ func (h *Handler) updateCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in categoryRequest
-	if err := readJSON(w, r, &in, "title parent_id is_active"); err != nil {
+	if err := readJSON(w, r, &in, categoryFields+" is_active"); err != nil {
 		writeError(w, err)
 		return
 	}

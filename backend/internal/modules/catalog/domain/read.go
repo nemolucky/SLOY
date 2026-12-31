@@ -55,12 +55,3 @@ type ProductDetails struct {
 	Categories []Membership
 	Images     []ProductImage
 }
-
-type GalleryMetadata struct {
-	ProductID uuid.UUID
-	ProductImage
-	ContentType *string
-	SizeBytes   *int64
-	Visibility  string
-	Status      string
-}

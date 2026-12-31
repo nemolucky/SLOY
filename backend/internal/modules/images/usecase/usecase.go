@@ -31,10 +31,10 @@ func (u *UseCase) getPublicMetadata(ctx context.Context, id uuid.UUID) (*domain.
 	if err != nil {
 		return nil, err
 	}
-	if image.Status != domain.StatusReady || image.Visibility != domain.VisibilityPublic {
-		return nil, domain.ErrImageNotFound
-	}
-	if err := image.Validate(); err != nil {
+	if err := validatePublicReady(*image); err != nil {
+		if errors.Is(err, domain.ErrImageNotReady) {
+			return nil, domain.ErrImageNotFound
+		}
 		return nil, err
 	}
 	return image, nil

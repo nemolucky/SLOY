@@ -85,7 +85,7 @@ func (u *UseCase) UpdateProduct(ctx context.Context, id uuid.UUID, in UpdateProd
 		if err != nil {
 			return err
 		}
-		before, err := u.repo.GetAdminProductDetails(ctx, id)
+		before, err := u.repo.GetProductForMutation(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -113,7 +113,7 @@ func (u *UseCase) UpdateProduct(ctx context.Context, id uuid.UUID, in UpdateProd
 		if next.IsActive && (activate || in.CategoryIDs.Present) && !effective {
 			return ErrPublicationRequirements
 		}
-		gallery, galleryChanged, err := u.prepareGallery(ctx, before.Images, in.ImageIDs, activate, next.IsActive)
+		gallery, galleryChanged, err := u.lockAndCheckGallery(ctx, before.Images, in.ImageIDs, activate, next.IsActive)
 		if err != nil {
 			return err
 		}

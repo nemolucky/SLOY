@@ -25,6 +25,7 @@ type Repository interface {
 	CategoriesByID(context.Context, []uuid.UUID) ([]domain.CategoryState, error)
 	CreateProduct(context.Context, domain.Product) (domain.Product, error)
 	GetProductForUpdate(context.Context, uuid.UUID) (domain.Product, error)
+	GetProductForMutation(context.Context, uuid.UUID) (domain.ProductDetails, error)
 	UpdateProduct(context.Context, domain.Product) (domain.Product, error)
 	TouchProduct(context.Context, uuid.UUID) (domain.Product, error)
 	ReplaceProductCategories(context.Context, uuid.UUID, []uuid.UUID) error

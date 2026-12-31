@@ -126,3 +126,7 @@ Catalog блокирует строки изображений в своей REA
 `DeletePublicReady` владеет отдельной корневой READ COMMITTED транзакцией. После блокировки изображения отдельный SQL statement проверяет актуальные ссылки из `catalog.product_images` и `chat.message_attachments`. Ссылки дают conflict. Private и неизвестные ID дают одну ошибку отсутствия, pending отклоняется, public deleted без ссылок идемпотентен до purge. Успешный переход ready → deleted сохраняет `upload_completed` и заполняет `deleted_at` и `updated_at`. Существующий cleanup подтверждает `object_deleted_at` только после успешного S3 Delete. Неопределённые загрузки остаются вне автоматической физической очистки.
 
 Протокол обязателен для будущих Chat writers: заблокировать image row, проверить состояние и допустимую для Chat видимость, записать ссылку в этой же транзакции. Тестовые Chat ссылки создаются SQL fixtures и проверяют обнаружение ссылок. Прямые SQL writers должны соблюдать тот же протокол. [Images UseCase](../internal/modules/images/usecase/attachments.go) · [Протокол Catalog](catalog-architecture.md)
+
+### Публичная готовность metadata после 26.10.3
+
+Публичная выдача и новые Catalog attachments требуют ready, public, upload_completed, JPEG/PNG и положительного размера. SQL-библиотека готовых public изображений применяет тот же критерий. GET отдельно сверяет объект и его метаданные в S3. Исторические связи видны в admin Catalog для безопасной отвязки. [Ремедиация и предзапусковая проверка](catalog-remediation.md)

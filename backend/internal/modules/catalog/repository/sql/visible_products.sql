@@ -1,3 +1,8 @@
+, public_images AS NOT MATERIALIZED (
+ SELECT id FROM media.images
+ WHERE status='ready' AND visibility='public' AND upload_completed
+   AND content_type IN ('image/jpeg','image/png') AND size_bytes > 0
+)
 , visible_products AS (
 	SELECT p.id FROM catalog.products p
 	WHERE p.is_active
@@ -11,8 +16,8 @@
 		  WHERE pc.product_id=p.id
 	  )
 	  AND EXISTS (
-		  SELECT 1 FROM catalog.product_images pi JOIN media.images i ON i.id=pi.image_id
-		  WHERE pi.product_id=p.id AND i.status='ready' AND i.visibility='public'
+		  SELECT 1 FROM catalog.product_images pi JOIN public_images i ON i.id=pi.image_id
+		  WHERE pi.product_id=p.id
 	  )
 	  AND (SELECT count(*) FROM catalog.product_images pi WHERE pi.product_id=p.id) <= 5
 )

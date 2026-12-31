@@ -250,3 +250,7 @@ gallery, galleryChanged, err := u.lockAndCheckGallery(ctx, before.Images, in.Ima
 ## 22. Final Verdict
 
 **Ready for Remediation.** Исправить CAT-CR-01, CAT-SA-01 и CAT-SA-02 в 26.10.3 и подтвердить regression в 26.10.4. Текущие модульные границы и transactional lock protocol стоит сохранить.
+
+## Статус после 26.10.3
+
+CAT-CR-01 закрыт узкой mutation projection под product row lock и проверкой итогового КБЖУ. Strict reads сохранены. CAT-CR-03/04/05 закрыты локальными изменениями тестовой проекции, именования gallery lock и проверки ключей DTO. CAT-CR-02/06/07 остаются отложенными; исторические оценки ревью выше не пересчитывались. [Ремедиация](catalog-remediation.md)

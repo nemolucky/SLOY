@@ -60,25 +60,6 @@ func (r *Postgres) ProductGallery(ctx context.Context, id uuid.UUID) ([]domain.P
 	return images, queryError("read product gallery", err)
 }
 
-func (r *Postgres) GalleryMetadata(ctx context.Context, products []uuid.UUID) ([]domain.GalleryMetadata, error) {
-	db, err := postgres.Executor(ctx, r.pool)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.Query(ctx, `SELECT pi.product_id,pi.image_id,pi.sort_order,i.content_type,i.size_bytes,i.visibility,i.status
-	FROM catalog.product_images pi JOIN media.images i ON i.id=pi.image_id
-	WHERE pi.product_id=ANY($1::uuid[]) ORDER BY pi.product_id,pi.sort_order,pi.image_id`, products)
-	if err != nil {
-		return nil, queryError("read gallery metadata", err)
-	}
-	result, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.GalleryMetadata, error) {
-		var m domain.GalleryMetadata
-		err := row.Scan(&m.ProductID, &m.ImageID, &m.SortOrder, &m.ContentType, &m.SizeBytes, &m.Visibility, &m.Status)
-		return m, err
-	})
-	return result, queryError("read gallery metadata", err)
-}
-
 // ReplaceProductGallery is a persistence primitive. Callers must acquire product
 // and the image lifecycle locks required by the mutation. Pure reorder only
 // needs the product lock because it keeps every existing reference.

@@ -47,7 +47,7 @@ func TestGalleryLockPlan(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			locks := &galleryLocks{err: tc.lockErr}
 			u := New(nil, nil, locks)
-			gallery, changed, err := u.prepareGallery(t.Context(), current, tc.update, tc.activate, tc.active)
+			gallery, changed, err := u.lockAndCheckGallery(t.Context(), current, tc.update, tc.activate, tc.active)
 			if changed != tc.changed || !errors.Is(err, tc.wantErr) {
 				t.Fatalf("got %v / %t / %v", gallery, changed, err)
 			}

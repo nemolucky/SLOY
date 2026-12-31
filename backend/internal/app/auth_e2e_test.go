@@ -612,6 +612,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 	t.Run("Images use case", func(t *testing.T) { testImagesUseCase(t, e) })
 	t.Run("Catalog HTTP", func(t *testing.T) { testCatalogHTTP(t, e) })
 	t.Run("Catalog matrix", func(t *testing.T) { testCatalogMatrix(t, e) })
+	t.Run("Catalog legacy repair", func(t *testing.T) { testCatalogLegacyRepair(t, e) })
 
 	t.Run("reject dependency failures at the HTTP boundary", func(t *testing.T) {
 		c := e.client(t, false)
@@ -627,6 +628,7 @@ func TestAuthAccountsE2E(t *testing.T) {
 		expectHTTP(t, e.request(t, c, "POST", "/auth/register", e2eRequest{body: httpdto.EmailRequest{Email: "redis-down@example.test"}, origin: allowedOrigin}), 503, "service_unavailable")
 		expectHTTP(t, e.request(t, c, "POST", "/auth/verify", e2eRequest{body: httpdto.OTPVerificationRequest{ChallengeID: uuid.New(), Code: "012345"}, origin: allowedOrigin}), 503, "service_unavailable")
 	})
+	t.Run("Catalog audit regressions", testCatalogAuditRegressions)
 }
 
 func assertHealth(t *testing.T, e *e2eAPI, path string, status int) {

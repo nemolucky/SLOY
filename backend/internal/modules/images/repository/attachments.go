@@ -90,7 +90,8 @@ func (r *Postgres) ListPublicReady(ctx context.Context, unusedOnly bool, offset,
 	}
 	const query = `SELECT id, content_type, size_bytes, created_at, NOT (` + noImageReferences + `)
  FROM media.images i
- WHERE status='ready' AND visibility='public' AND upload_completed AND (NOT $1 OR (` + noImageReferences + `))
+ WHERE status='ready' AND visibility='public' AND upload_completed
+   AND content_type IN ('image/jpeg','image/png') AND size_bytes > 0 AND (NOT $1 OR (` + noImageReferences + `))
  ORDER BY created_at DESC,id DESC OFFSET $2 LIMIT $3`
 	rows, err := db.Query(ctx, query, unusedOnly, offset, limit)
 	if err != nil {

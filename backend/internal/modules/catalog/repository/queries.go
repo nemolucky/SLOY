@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/google/uuid"
@@ -28,8 +29,8 @@ const membershipProjection = `COALESCE((
 ),'[]'::jsonb)`
 
 const mainImage = `(
-	SELECT pi.image_id FROM catalog.product_images pi JOIN media.images i ON i.id=pi.image_id
-	WHERE pi.product_id=p.id AND i.status='ready' AND i.visibility='public'
+	SELECT pi.image_id FROM catalog.product_images pi JOIN public_images i ON i.id=pi.image_id
+	WHERE pi.product_id=p.id
 	ORDER BY pi.sort_order,pi.image_id LIMIT 1
 )`
 
@@ -133,12 +134,32 @@ func (r *Postgres) productDetails(ctx context.Context, id uuid.UUID, public bool
 		return domain.ProductDetails{}, err
 	}
 	defer release()
+	d, err := readProductDetails(ctx, db, id, public)
+	if err == nil && d.Nutrition != nil {
+		if validation := d.Nutrition.Validate(); validation != nil {
+			return domain.ProductDetails{}, queryError("product details", errors.Join(ErrInvalidNumeric, validation))
+		}
+	}
+	return d, err
+}
+
+// GetProductForMutation reads representable historical nutrition after the
+// caller takes the product row lock. The resulting aggregate is validated after PATCH.
+func (r *Postgres) GetProductForMutation(ctx context.Context, id uuid.UUID) (domain.ProductDetails, error) {
+	db, err := r.transaction(ctx)
+	if err != nil {
+		return domain.ProductDetails{}, err
+	}
+	return readProductDetails(ctx, db, id, false)
+}
+
+func readProductDetails(ctx context.Context, db postgres.DBTX, id uuid.UUID, public bool) (domain.ProductDetails, error) {
 	statement := visibleProducts + `
 	SELECT ` + fields + `,v.id IS NOT NULL,n.product_id IS NOT NULL,n.calories,n.protein,n.fat,n.carbohydrates,` + membershipProjection + `,
 	COALESCE((
 		SELECT jsonb_agg(jsonb_build_object('ImageID',pi.image_id,'SortOrder',pi.sort_order) ORDER BY pi.sort_order,pi.image_id)
-		FROM catalog.product_images pi JOIN media.images i ON i.id=pi.image_id
-		WHERE pi.product_id=p.id AND (NOT $2 OR (i.status='ready' AND i.visibility='public'))
+		FROM catalog.product_images pi
+		WHERE pi.product_id=p.id AND (NOT $2 OR EXISTS (SELECT 1 FROM public_images i WHERE i.id=pi.image_id))
 	),'[]'::jsonb)
 	FROM catalog.products p LEFT JOIN visible_products v ON v.id=p.id
 	LEFT JOIN catalog.nutrition_facts n ON n.product_id=p.id
@@ -146,13 +167,13 @@ func (r *Postgres) productDetails(ctx context.Context, id uuid.UUID, public bool
 	var d domain.ProductDetails
 	var values [4]pgtype.Numeric
 	var hasNutrition bool
-	err = db.QueryRow(ctx, statement, id, public).Scan(
+	err := db.QueryRow(ctx, statement, id, public).Scan(
 		&d.ID, &d.Title, &d.Description, &d.Price, &d.Unit, &d.WeightGrams, &d.IsActive, &d.CreatedAt, &d.UpdatedAt,
 		&d.Visible, &hasNutrition, &values[0], &values[1], &values[2], &values[3], &d.Categories, &d.Images)
 	if err != nil {
 		return domain.ProductDetails{}, queryError("product details", missing(err, domain.ErrProductNotFound))
 	}
-	d.Nutrition, err = decodeNutrition(values)
+	d.Nutrition, err = decodeStoredNutrition(values)
 	if err == nil && hasNutrition && d.Nutrition == nil {
 		err = ErrInvalidNumeric
 	}

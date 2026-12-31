@@ -214,3 +214,7 @@ Git-скан Gitleaks с редактированием вывода прове�
 | UI-SA-08 | Open | Fresh, upgrade и rollback/up прошли в тестовой PostgreSQL. Смешанный deployment, блокировки на production объёме и порядок production rollout отдельно не проверялись. |
 
 [Отчёт Catalog 26.9](catalog-test-report.md) · [Auth/Accounts audit](auth-accounts-security-audit.md)
+
+## Статус после 26.10.3
+
+Граница UI-SA-03 остаётся **Partially Fixed**. Readiness predicate уточнён без изменения протокола блокировок и uncertain Put handling. Для CAT-SA-02 штатный cleanup и timer lifecycle проверены на уровне приложения, эксплуатационная quota и изоляция staging требуют подтверждения отдельно. Production findings сохраняют прежние статусы. [Ремедиация Catalog](catalog-remediation.md)

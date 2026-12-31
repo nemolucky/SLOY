@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nemolucky/SLOY/backend/internal/modules/catalog/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/catalog/repository"
@@ -32,6 +33,15 @@ func want(t *testing.T, err, expected error) {
 		t.Fatalf("got %v, want %v", err, expected)
 	}
 }
+
+type statementCount int
+
+func (c *statementCount) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	(*c)++
+	return ctx
+}
+
+func (*statementCount) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestCatalogUseCasePostgres(t *testing.T) {
 	if os.Getenv("SLOY_MIGRATION_TEST") != "1" {
@@ -61,6 +71,102 @@ func TestCatalogUseCasePostgres(t *testing.T) {
 		must(t, err)
 		return p
 	}
+
+	t.Run("repair historical nutrition", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			fat     any
+			update  usecase.UpdateProductInput
+			reject  bool
+			protein *int32
+		}{
+			{"clear whole row", nil, usecase.UpdateProductInput{Nutrition: usecase.Field[usecase.NutritionUpdate]{Present: true}}, false, nil},
+			{"clear offending field", nil, usecase.UpdateProductInput{Nutrition: value(usecase.NutritionUpdate{Protein: usecase.Field[int32]{Present: true}})}, false, nil},
+			{"set valid replacement", "102.00", usecase.UpdateProductInput{Nutrition: value(usecase.NutritionUpdate{Protein: value(int32(0)), Fat: value(int32(250))})}, false, pointer(int32(0))},
+			{"repair one field", nil, usecase.UpdateProductInput{Nutrition: value(usecase.NutritionUpdate{Protein: value(int32(520))})}, false, pointer(int32(520))},
+			{"unrepaired fat", "102.00", usecase.UpdateProductInput{Nutrition: value(usecase.NutritionUpdate{Protein: value(int32(520))})}, true, nil},
+			{"unrelated scalar", nil, usecase.UpdateProductInput{Price: value(int64(500))}, true, nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				p := product(t, usecase.CreateProductInput{Title: "Historical nutrition"})
+				_, err := pool.Exec(ctx, `INSERT INTO catalog.nutrition_facts(product_id,protein,fat) VALUES ($1,101.00,$2::text::numeric)`, p.ID, tc.fat)
+				must(t, err)
+				_, err = u.GetAdminProduct(ctx, p.ID)
+				want(t, err, repository.ErrInvalidNumeric)
+				got, err := u.UpdateProduct(ctx, p.ID, tc.update)
+				if tc.reject {
+					want(t, err, domain.ErrInvalidNutrition)
+					var amount string
+					var at time.Time
+					var price int64
+					must(t, pool.QueryRow(ctx, `SELECT p.price,p.updated_at,n.protein::text FROM catalog.products p
+					 JOIN catalog.nutrition_facts n ON n.product_id=p.id WHERE p.id=$1`, p.ID).Scan(&price, &at, &amount))
+					if price != p.Price || !at.Equal(p.UpdatedAt) || amount != "101.00" {
+						t.Fatal("rejected repair changed stored state")
+					}
+					return
+				}
+				must(t, err)
+				if !got.UpdatedAt.After(p.UpdatedAt) {
+					t.Fatal("repair did not update timestamp")
+				}
+				if tc.protein == nil {
+					var exists bool
+					must(t, pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM catalog.nutrition_facts WHERE product_id=$1)", p.ID).Scan(&exists))
+					if got.Nutrition != nil || exists {
+						t.Fatal("repair retained empty row")
+					}
+				} else if got.Nutrition == nil || got.Nutrition.Protein == nil || *got.Nutrition.Protein != *tc.protein {
+					t.Fatalf("unexpected repaired nutrition: %+v", got.Nutrition)
+				}
+				noOp, err := u.UpdateProduct(ctx, p.ID, tc.update)
+				must(t, err)
+				if !noOp.UpdatedAt.Equal(got.UpdatedAt) {
+					t.Fatal("no-op repair changed timestamp")
+				}
+			})
+		}
+		t.Run("rollback after deleting legacy row", func(t *testing.T) {
+			p := product(t, usecase.CreateProductInput{Title: "Historical nutrition rollback"})
+			_, err := pool.Exec(ctx, "INSERT INTO catalog.nutrition_facts(product_id,protein) VALUES ($1,101.00)", p.ID)
+			must(t, err)
+			failure := errors.New("rollback after repair")
+			failing := usecase.New(writeFault{Repository: repo, failAt: "timestamp", failure: failure}, tx, images)
+			_, err = failing.UpdateProduct(ctx, p.ID, usecase.UpdateProductInput{Nutrition: usecase.Field[usecase.NutritionUpdate]{Present: true}})
+			want(t, err, failure)
+			var protein string
+			var at time.Time
+			must(t, pool.QueryRow(ctx, `SELECT p.updated_at,n.protein::text FROM catalog.products p
+			 JOIN catalog.nutrition_facts n ON n.product_id=p.id WHERE p.id=$1`, p.ID).Scan(&at, &protein))
+			if protein != "101.00" || !at.Equal(p.UpdatedAt) {
+				t.Fatal("rollback did not restore row")
+			}
+		})
+	})
+
+	t.Run("repair SQL statement budget", func(t *testing.T) {
+		p := product(t, usecase.CreateProductInput{Title: "Nutrition statement budget"})
+		_, err := pool.Exec(ctx, "INSERT INTO catalog.nutrition_facts(product_id,protein) VALUES ($1,101.00)", p.ID)
+		must(t, err)
+		cfg := pool.Config()
+		cfg.MaxConns = 1
+		var statements statementCount
+		cfg.ConnConfig.Tracer = &statements
+		traced, err := pgxpool.NewWithConfig(ctx, cfg)
+		must(t, err)
+		defer traced.Close()
+		must(t, traced.Ping(ctx))
+		service := usecase.New(repository.NewPostgres(traced), postgres.NewRootTxManager(traced), nil)
+		patch := usecase.UpdateProductInput{Nutrition: usecase.Field[usecase.NutritionUpdate]{Present: true}}
+		for _, expected := range []int{8, 5} {
+			before := statements
+			_, err := service.UpdateProduct(ctx, p.ID, patch)
+			must(t, err)
+			if got := int(statements - before); got != expected {
+				t.Fatalf("repair/no-op SQL statements = %d, want %d", got, expected)
+			}
+		}
+	})
 
 	t.Run("category rules and rollback", func(t *testing.T) {
 		root := category(t, "Top", nil)

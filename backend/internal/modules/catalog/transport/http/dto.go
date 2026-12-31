@@ -12,7 +12,11 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/catalog/usecase"
 )
 
-const productFields = "title description price unit weight_grams nutrition category_ids image_ids"
+const (
+	productFields   = "title description price unit weight_grams nutrition category_ids image_ids"
+	categoryFields  = "title parent_id"
+	nutritionFields = "calories protein fat carbohydrates"
+)
 
 type productRequest struct {
 	Title       field[string]           `json:"title"`
@@ -59,7 +63,7 @@ type nutritionRequest struct {
 func (n *nutritionRequest) UnmarshalJSON(data []byte) error {
 	type plain nutritionRequest
 	var p plain
-	if err := decodeObject(data, &p, "calories protein fat carbohydrates"); err != nil {
+	if err := decodeObject(data, &p, nutritionFields); err != nil {
 		return err
 	}
 	if !p.Calories.Present && !p.Protein.Present && !p.Fat.Present && !p.Carbs.Present {

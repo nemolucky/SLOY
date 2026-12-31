@@ -242,7 +242,7 @@ func TestPublicRead(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fixture{t: t, metadata: tc.metadata, openErr: tc.openErr, image: domain.Image{
-				ID: uuid.New(), UploadedBy: uuid.New(), ObjectKey: "images/example", Status: tc.status, Visibility: tc.visibility, ContentType: &mime, SizeBytes: &size,
+				ID: uuid.New(), UploadedBy: uuid.New(), ObjectKey: "images/example", Status: tc.status, Visibility: tc.visibility, ContentType: &mime, SizeBytes: &size, UploadCompleted: tc.status == domain.StatusReady,
 			}}
 			if tc.openErr == nil {
 				f.stream = &trackedStream{Reader: strings.NewReader("encoded")}

@@ -231,3 +231,11 @@ Parity, локальные refs, уникальные IDs, public/no security, a
 ## 29. Final Verdict
 
 **Ready with limitations.** Catalog готов к Code Review и этапу 26.10.3. Повтор полной интеграционной регрессии требуется в 26.10.4. Production release зависит от P1/P2, существующих security findings и принимаемой политики для следующих writers.
+
+## Статус после 26.10.3
+
+- **CAT-SA-01 — Fixed для кода.** Public Catalog, библиотека, attach и Images GET согласованы по ready/public/completed, MIME и размеру. Исторические связи остаются доступны admin для исправления. Production preflight не запускался.
+- **CAT-SA-02 — Partially Fixed.** Таймер ограничен staging scope, отказ cleanup диагностируется без путей. Постоянные E2E подтверждают отмену и освобождение слотов. Одноразовый Docker fixture подтвердил ограниченный tmpfs при container restart/SIGKILL/recreate. Production выделение, quota и process-restart policy остаются открытыми.
+- **UI-SA-03 — Partially Fixed.** Lock order и reference checks сохранены. Future Chat writer и неопределённые Put не входят в закрытую область.
+
+[Изменения и доказательства](catalog-remediation.md)

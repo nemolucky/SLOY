@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -345,10 +346,13 @@ func testProducts(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	if len(reordered) != 2 || reordered[0].ImageID != b || reordered[1].SortOrder != 1 {
 		t.Fatalf("gallery order: %+v", reordered)
 	}
-	batch, err := r.GalleryMetadata(ctx, []uuid.UUID{p.ID, other.ID})
+	admin, err := r.GetAdminProductDetails(ctx, p.ID)
 	must(t, err)
-	if len(batch) != 3 {
-		t.Fatalf("shared gallery metadata: %+v", batch)
+	shared, err := r.GetAdminProductDetails(ctx, other.ID)
+	must(t, err)
+	if !slices.Equal(admin.Images, reordered) || len(shared.Images) != 1 ||
+		shared.Images[0].ImageID != a || shared.Images[0].SortOrder != 0 {
+		t.Fatalf("shared admin gallery: first=%+v second=%+v", admin.Images, shared.Images)
 	}
 	var same bool
 	must(t, pool.QueryRow(ctx, `SELECT (SELECT created_at=$2 FROM catalog.product_categories WHERE product_id=$1 AND category_id=$3)

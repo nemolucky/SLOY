@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -82,7 +83,7 @@ func catalogRouter(h *Handler) *chi.Mux {
 
 func TestCatalogRoutesAndDTO(t *testing.T) {
 	f := &catalogFixture{id: uuid.New()}
-	r := catalogRouter(NewHandler(f, nil, 1024, 1))
+	r := catalogRouter(NewHandler(f, nil, 1024, 1, slog.Default()))
 	id := f.id.String()
 	for _, tc := range []struct {
 		method, path, body, includes, excludes string
@@ -191,7 +192,7 @@ func TestMultipartValidationAndAdmission(t *testing.T) {
 		mime, n := "image/png", int64(len(data))
 		return &images.Image{ID: uuid.New(), UploadedBy: id, ObjectKey: "secret", Visibility: v, Status: images.StatusReady,
 			UploadCompleted: true, ContentType: &mime, SizeBytes: &n, CreatedAt: time.Now()}, nil
-	}), 8, 1)
+	}), 8, 1, slog.Default())
 	request := func(data, extra string) (*http.Request, *bytes.Buffer) {
 		t.Helper()
 		var b bytes.Buffer

@@ -56,7 +56,7 @@ func assembleApplication(cfg config.Config, deps *shared.Shared, provider *mail.
 	accountHandler := accountshttp.NewHandler(accountService, auth.usecase, auth.cookies)
 	profileHandler := usershttp.NewHandler(profiles)
 	catalogService := catalog.New(catalogrepo.NewPostgres(deps.Postgres), postgres.NewRootTxManager(deps.Postgres), images)
-	catalogHandler := cataloghttp.NewHandler(catalogService, images, cfg.Images.MaxSizeBytes, cfg.Images.MaxConcurrentProcessing)
+	catalogHandler := cataloghttp.NewHandler(catalogService, images, cfg.Images.MaxSizeBytes, cfg.Images.MaxConcurrentProcessing, log)
 	readiness := func(ctx context.Context) error { return deps.Ready(ctx, cfg.S3.Bucket) }
 	return &application{
 		images:     images,

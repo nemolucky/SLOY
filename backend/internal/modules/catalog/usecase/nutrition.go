@@ -4,7 +4,10 @@ import "github.com/nemolucky/SLOY/backend/internal/modules/catalog/domain"
 
 func mergeNutrition(current *domain.Nutrition, field Field[NutritionUpdate]) (*domain.Nutrition, error) {
 	if !field.Present {
-		return current, nil
+		if current != nil {
+			return current, current.Validate()
+		}
+		return nil, nil
 	}
 	if field.Value == nil {
 		return nil, nil
