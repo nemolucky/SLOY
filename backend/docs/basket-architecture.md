@@ -147,6 +147,14 @@ Catalog application layer использует свой repository и один �
 | GET/mutation | Получаем один целостный Redis snapshot. Во время Catalog enrichment уже может появиться новая версия. Snapshot сохраняет свою исходную ревизию. |
 | Потеря ответа | Правила §9. Новая ревизия из перечитанного состояния не используется для автоматического повтора инкремента. |
 
+### Basket UseCase · 27.6
+
+`New(repo Repository, catalog CatalogReader) *UseCase` принимает порты Basket. Репозиторий отдаёт доменный снимок и исход операции, Catalog — ограниченную проекцию по UUID. Входной batch содержит уникальные идентификаторы проверенного снимка. Дубликаты, лишние ID, некорректные unit/price и отсутствие title или main image дают `ErrInvalidProjection`. Отсутствие проекции после успешного lookup означает unavailable. Реализация Catalog-порта запланирована на 27.7.
+
+`View` отделён от `domain.Basket` и HTTP DTO. Умножение и сложение проверяют меньшую денежную границу `2^53−1` до операции, поэтому покрывают также int64 overflow. Blockers идут в порядке empty, unavailable, overflow. Вычисления суммы выполняются и для доступных строк в корзине с unavailable, чтобы одновременно выявить overflow, но subtotal такой корзины остаётся null.
+
+Успешная мутация использует возвращённый repository snapshot. При ошибке обогащения после подтверждённой записи `CommittedError` содержит результирующую ревизию и сохраняет исходную ошибку через `Unwrap`. Подтверждённый no-op получает обычную ошибку чтения Catalog. `GetSnapshot` копирует slice позиций и ревизию без Catalog. `ClearIfRevision` и `DeleteAnonymizedAccountBasket` делегируют операции хранилищу в переданном context с его operation timeout. [Basket UseCase](../internal/modules/basket/usecase)
+
 ## 14. Cross-Storage Consistency
 
 PostgreSQL Catalog и Redis Basket не имеют общей транзакции. Между проверкой доступности Add и записью Redis администратор может деактивировать товар. Такая позиция допустима для MVP, следующее чтение покажет unavailable, Checkout перепроверит Catalog. Аналогично Basket не фиксирует цену до SQL commit. Catalog query и блокировки завершаются до Redis I/O. Гарантия атомарности относится к Redis snapshot и мутациям своего Hash, SQL snapshot относится к одному Catalog statement.
