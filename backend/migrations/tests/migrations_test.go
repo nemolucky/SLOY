@@ -81,6 +81,8 @@ func TestMigrations(t *testing.T) {
 	run(goose.Up(db, ".."))
 	run(goose.Up(db, ".."))
 	run(goose.Status(db, ".."))
+	t.Run("catalog fresh schema", func(t *testing.T) { checkCatalogSchema(t, db) })
+	t.Run("catalog upgrade and rollback", func(t *testing.T) { testCatalogUpgrade(t, db) })
 	var count int
 	run(db.QueryRow("SELECT count(*) FROM information_schema.tables WHERE table_schema IN ('auth','users','media','catalog','orders','chat') AND table_type='BASE TABLE'").Scan(&count))
 	if count != 14 {

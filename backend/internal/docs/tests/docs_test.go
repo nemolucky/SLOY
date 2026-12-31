@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -187,7 +188,9 @@ func TestExamplesMatchSchemas(t *testing.T) {
 	components := spec["components"].(map[string]any)
 	for name, raw := range components["schemas"].(map[string]any) {
 		schema := raw.(map[string]any)
-		t.Run(name, func(t *testing.T) { validateExample(t, spec, schema, schema["example"]) })
+		if example, ok := schema["example"]; ok {
+			t.Run(name, func(t *testing.T) { validateExample(t, spec, schema, example) })
+		}
 		if properties, ok := schema["properties"].(map[string]any); ok {
 			for _, forbidden := range []string{"access_token", "refresh_token", "access_jwt", "refresh_jwt"} {
 				if _, ok := properties[forbidden]; ok {
@@ -199,7 +202,8 @@ func TestExamplesMatchSchemas(t *testing.T) {
 	for _, raw := range components["responses"].(map[string]any) {
 		response := raw.(map[string]any)
 		content := response["content"].(map[string]any)["application/json"].(map[string]any)
-		for _, rawExample := range content["examples"].(map[string]any) {
+		examples, _ := content["examples"].(map[string]any)
+		for _, rawExample := range examples {
 			validateExample(t, spec, content["schema"].(map[string]any), rawExample.(map[string]any)["value"])
 		}
 	}
@@ -234,6 +238,18 @@ func validateExample(t *testing.T, root object, schema object, value any) {
 		}
 	}
 	switch schema["type"] {
+	case "boolean":
+		if _, ok := value.(bool); !ok {
+			t.Fatal("example must be boolean")
+		}
+	case "array":
+		items, ok := value.([]any)
+		if !ok {
+			t.Fatal("example must be array")
+		}
+		for _, item := range items {
+			validateExample(t, root, schema["items"].(object), item)
+		}
 	case "object":
 		v, ok := value.(map[string]any)
 		if !ok {
@@ -392,5 +408,97 @@ func TestImagesBinaryOpenAPI(t *testing.T) {
 	if headers["X-Content-Type-Options"].(object)["example"] != "nosniff" ||
 		headers["Content-Length"].(object)["schema"].(object)["type"] != "integer" {
 		t.Fatal("missing binary response headers")
+	}
+}
+
+func TestCatalogOpenAPI(t *testing.T) {
+	spec, _ := generatedSpec(t)
+	paths := spec["paths"].(object)
+	count := 0
+	for path, raw := range paths {
+		if !strings.Contains(path, "/catalog/") {
+			continue
+		}
+		for method, raw := range raw.(object) {
+			count++
+			op := raw.(object)
+			want := []object{}
+			if strings.Contains(path, "/admin/") {
+				want = append(want, object{"accessCookie": []string{}})
+				if method != "get" {
+					want[0]["csrfToken"] = []string{}
+				}
+			}
+			a, _ := json.Marshal(op["security"])
+			b, _ := json.Marshal(want)
+			if !bytes.Equal(a, b) {
+				t.Fatalf("%s %s security = %s; want %s", method, path, a, b)
+			}
+		}
+	}
+	if count != 13 {
+		t.Fatalf("Catalog operations: %d", count)
+	}
+	patch := paths["/api/v1/admin/catalog/products/{id}"].(object)["patch"].(object)
+	jsonMedia := patch["requestBody"].(object)["content"].(object)["application/json"].(object)
+	for name, raw := range jsonMedia["examples"].(object) {
+		t.Run(name, func(t *testing.T) { validateExample(t, spec, jsonMedia["schema"].(object), raw.(object)["value"]) })
+	}
+	schemas := spec["components"].(object)["schemas"].(object)
+	fields := schemas["PatchProduct"].(object)["properties"].(object)
+	for _, key := range []string{"price", "is_active", "category_ids", "image_ids"} {
+		if fields[key].(object)["nullable"] == true {
+			t.Fatalf("%s is nullable", key)
+		}
+	}
+	for _, key := range []string{"description", "weight_grams", "nutrition"} {
+		if resolve(t, spec, fields[key].(object))["nullable"] != true {
+			t.Fatalf("%s is non-nullable", key)
+		}
+	}
+	upload := paths["/api/v1/admin/catalog/images"].(object)["post"].(object)
+	schema := upload["requestBody"].(object)["content"].(object)["multipart/form-data"].(object)["schema"].(object)
+	if schema["properties"].(object)["file"].(object)["format"] != "binary" || !reflect.DeepEqual(schema["required"], []any{"file"}) {
+		t.Fatal("multipart contract must require a binary file")
+	}
+}
+
+func TestCatalogSchemaLimits(t *testing.T) {
+	spec, _ := generatedSpec(t)
+	schemas := spec["components"].(object)["schemas"].(object)
+	create := schemas["CreateProduct"].(object)
+	if !reflect.DeepEqual(create["required"], []any{"title", "price", "unit"}) || create["additionalProperties"] != false {
+		t.Fatal("creation request field contract changed")
+	}
+	fields := create["properties"].(object)
+	price := fields["price"].(object)
+	if price["type"] != "integer" || price["minimum"] != float64(1) || price["maximum"] != float64(9007199254740991) {
+		t.Fatalf("unexpected price schema: %v", price)
+	}
+	if !reflect.DeepEqual(fields["unit"].(object)["enum"], []any{"piece", "set"}) {
+		t.Fatal("product unit enum changed")
+	}
+	for name, maxItems := range map[string]int{"category_ids": 20, "image_ids": 5} {
+		field := fields[name].(object)
+		if field["maxItems"] != float64(maxItems) || field["uniqueItems"] != true || field["nullable"] == true {
+			t.Fatalf("%s limit or nullable semantics changed: %v", name, field)
+		}
+	}
+	for _, name := range []string{"Nutrition", "NutritionInput"} {
+		schema := schemas[name].(object)
+		child := schema["properties"].(object)["calories"].(object)
+		if schema["nullable"] != true || child["nullable"] != true || child["type"] != "string" {
+			t.Fatalf("%s must preserve nullable decimal strings", name)
+		}
+	}
+	pagination := schemas["CatalogPagination"].(object)
+	if !reflect.DeepEqual(pagination["required"], []any{"has_more", "limit", "offset"}) {
+		t.Fatal("pagination response contract changed")
+	}
+	errors := schemas["CatalogErrorResponse"].(object)["properties"].(object)["code"].(object)["enum"].([]any)
+	for _, code := range []string{"category_cycle", "publication_requirements_not_met", "image_referenced", "payload_too_large"} {
+		if !slices.Contains(errors, any(code)) {
+			t.Fatalf("missing Catalog error code %s", code)
+		}
 	}
 }

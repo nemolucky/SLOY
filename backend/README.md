@@ -29,7 +29,7 @@ curl -i http://127.0.0.1:8080/health/ready
 `/health/live` возвращает 200, пока HTTP-сервер обрабатывает запросы.
 `/health/ready` проверяет PostgreSQL, Redis и настроенный S3 bucket с общим таймаутом 2 секунды.
 Ответ `503` сообщает о недоступности обязательной зависимости без внутренних деталей. Bucket также проверяется при запуске API.
-Маршруты Auth, Accounts, Users и Images доступны под `/api/v1`.
+Маршруты Auth, Accounts, Users, Images и Catalog доступны под `/api/v1`. Catalog разделён на публичную группу `/catalog` и административную `/admin/catalog`. [Контракт Catalog](docs/catalog-api.md) · [Финальная проверка Catalog](docs/catalog-final-verification.md)
 
 ## Структура и зависимости
 

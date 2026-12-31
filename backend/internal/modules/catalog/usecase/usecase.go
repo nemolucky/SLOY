@@ -2,22 +2,38 @@ package usecase
 
 import (
 	"context"
+	"errors"
 
-	"github.com/nemolucky/SLOY/backend/internal/modules/catalog/domain"
+	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 )
 
-var ErrName = domain.ErrName
+var (
+	ErrInvalidUpdate           = errors.New("invalid catalog update")
+	ErrCategoryCycle           = errors.New("category cycle")
+	ErrCategoryDepthExceeded   = errors.New("category depth exceeded")
+	ErrInvalidMembership       = errors.New("invalid category membership")
+	ErrPublicationRequirements = errors.New("publication requirements not met")
+)
 
-type UseCase struct{ repo Repository }
-
-func New(repo Repository) UseCase { return UseCase{repo: repo} }
-
-func (u UseCase) Create(ctx context.Context, raw string) (domain.Item, error) {
-	item, err := domain.NewItem(raw)
-	if err != nil {
-		return domain.Item{}, err
-	}
-	return u.repo.Create(ctx, item)
+type UseCase struct {
+	repo   Repository
+	tx     TransactionManager
+	images Images
 }
 
-func (u UseCase) List(ctx context.Context) ([]domain.Item, error) { return u.repo.List(ctx) }
+func New(repo Repository, tx TransactionManager, images Images) *UseCase {
+	return &UseCase{repo: repo, tx: tx, images: images}
+}
+
+func (u *UseCase) write(ctx context.Context, fn func(context.Context) error) error {
+	// A write owns the commit boundary and sets isolation before its first lock.
+	if err := postgres.RequireNoTransaction(ctx); err != nil {
+		return err
+	}
+	return u.tx.WithTx(ctx, func(ctx context.Context) error {
+		if err := u.repo.SetReadCommitted(ctx); err != nil {
+			return err
+		}
+		return fn(ctx)
+	})
+}

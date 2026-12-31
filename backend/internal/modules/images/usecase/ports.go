@@ -10,7 +10,16 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/storage"
 )
 
+type TransactionManager interface {
+	WithTx(context.Context, func(context.Context) error) error
+}
+
 type ImageRepository interface {
+	SetReadCommitted(context.Context) error
+	LockImages(context.Context, []uuid.UUID) ([]domain.Image, error)
+	HasReferences(context.Context, uuid.UUID) (bool, error)
+	MarkUnreferencedReadyDeleted(context.Context, uuid.UUID) error
+	ListPublicReady(context.Context, bool, int, int) ([]domain.PublicImageEntry, error)
 	CheckObjectCleanup(context.Context, uuid.UUID) (string, error)
 	ConfirmObjectDeleted(context.Context, uuid.UUID) (bool, error)
 	CreatePending(ctx context.Context, id, uploadedBy uuid.UUID, objectKey string, visibility domain.Visibility) (*domain.Image, error)

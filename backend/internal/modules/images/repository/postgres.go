@@ -23,9 +23,6 @@ var getByIDSQL string
 //go:embed sql/mark_ready.sql
 var markReadySQL string
 
-//go:embed sql/mark_deleted.sql
-var markDeletedSQL string
-
 //go:embed sql/mark_pending_deleted.sql
 var markPendingDeletedSQL string
 
@@ -64,11 +61,6 @@ func (r *Postgres) MarkReady(ctx context.Context, id uuid.UUID, contentType stri
 		return nil, err
 	}
 	return nil, domain.ErrInvalidImageTransition
-}
-
-func (r *Postgres) MarkDeleted(ctx context.Context, id uuid.UUID) (*domain.Image, error) {
-	image, _, err := r.markDeleted(ctx, id, "mark deleted", markDeletedSQL)
-	return image, err
 }
 
 // MarkPendingDeleted only transitions pending rows. A true result reports a

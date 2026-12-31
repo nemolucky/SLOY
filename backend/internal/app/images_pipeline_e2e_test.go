@@ -12,6 +12,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -23,10 +24,14 @@ import (
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 	"github.com/nemolucky/SLOY/backend/internal/config"
+	catalogdomain "github.com/nemolucky/SLOY/backend/internal/modules/catalog/domain"
+	catalogrepo "github.com/nemolucky/SLOY/backend/internal/modules/catalog/repository"
+	catalogusecase "github.com/nemolucky/SLOY/backend/internal/modules/catalog/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/processing"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/storage"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/modules/images/worker"
 	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 )
 
@@ -151,7 +156,7 @@ func testImagesPipeline(t *testing.T, e *e2eAPI, accountID uuid.UUID, uploader *
 			width       int
 		}{{16, 256, 16}, {4096, 5, 16}, {4096, 256, 2}} {
 			p := imageTestProcessor(t, config.ImagesConfig{MaxSizeBytes: 4096, MaxOutputSizeBytes: limit.out, MaxWidth: limit.width, MaxHeight: 16, MaxPixels: limit.pixels, JPEGQuality: 85, MaxConcurrentProcessing: 1})
-			svc := usecase.New(e.imageRepo, objects, p)
+			svc := usecase.New(e.imageRepo, objects, p, nil)
 			if _, err := svc.Upload(e.ctx, accountID, domain.VisibilityPublic, bytes.NewReader(opaqueData)); !errors.Is(err, processing.ErrLimitExceeded) {
 				t.Fatalf("limit: %v", err)
 			}
@@ -193,7 +198,7 @@ func testImagesPipeline(t *testing.T, e *e2eAPI, accountID uuid.UUID, uploader *
 		mustE2E(t, err)
 		// Use the production router with a delayed reader wrapping a real S3 stream.
 		delayed := &cancelableImageObject{ObjectStorage: objects, started: make(chan struct{}), closed: make(chan struct{})}
-		delayedServer := httptest.NewTLSServer(e.imageRouter(usecase.New(e.imageRepo, delayed, nil)))
+		delayedServer := httptest.NewTLSServer(e.imageRouter(usecase.New(e.imageRepo, delayed, nil, nil)))
 		defer delayedServer.Close()
 		requestCtx, cancel := context.WithCancel(e.ctx)
 		defer cancel()
@@ -230,7 +235,7 @@ func testImagesPipeline(t *testing.T, e *e2eAPI, accountID uuid.UUID, uploader *
 		mustE2E(t, err)
 		disconnected, err := storage.NewS3(offline, e.objectBucket, time.Second)
 		mustE2E(t, err)
-		server := httptest.NewTLSServer(e.imageRouter(usecase.New(e.imageRepo, disconnected, nil)))
+		server := httptest.NewTLSServer(e.imageRouter(usecase.New(e.imageRepo, disconnected, nil, nil)))
 		defer server.Close()
 		req, err := http.NewRequestWithContext(e.ctx, http.MethodGet, server.URL+"/api/v1/images/"+ready.ID.String(), nil)
 		mustE2E(t, err)
@@ -245,7 +250,7 @@ func testImagesPipeline(t *testing.T, e *e2eAPI, accountID uuid.UUID, uploader *
 		}
 		if _, err := usecase.New(e.imageRepo, disconnected, imageTestProcessor(t, config.ImagesConfig{
 			MaxSizeBytes: 4096, MaxOutputSizeBytes: 4096, MaxWidth: 16, MaxHeight: 16, MaxPixels: 256, JPEGQuality: 85, MaxConcurrentProcessing: 1,
-		})).Upload(e.ctx, accountID, domain.VisibilityPublic, bytes.NewReader(opaqueData)); !errors.Is(err, storage.ErrStorageUnavailable) {
+		}), nil).Upload(e.ctx, accountID, domain.VisibilityPublic, bytes.NewReader(opaqueData)); !errors.Is(err, storage.ErrStorageUnavailable) {
 			t.Fatalf("upload against offline S3: %v", err)
 		}
 
@@ -289,6 +294,98 @@ func testImagesPipeline(t *testing.T, e *e2eAPI, accountID uuid.UUID, uploader *
 		}
 		_, err = objects.Stat(e.ctx, ready.ObjectKey)
 		mustE2E(t, err)
+	})
+
+	t.Run("Catalog upload publication detach and cleanup", func(t *testing.T) {
+		ctx := e.ctx
+		tx := postgres.NewRootTxManager(e.pool)
+		catalog := catalogusecase.New(catalogrepo.NewPostgres(e.pool), tx, e.images)
+		stored, err := e.images.Upload(ctx, accountID, domain.VisibilityPublic, bytes.NewReader(opaqueData))
+		mustE2E(t, err)
+		input := catalogusecase.CreateProductInput{Title: "S3 lifecycle", Price: 50, Unit: catalogdomain.UnitPiece, ImageIDs: []uuid.UUID{stored.ID, uuid.New()}}
+		if _, err := catalog.CreateProduct(ctx, input); !errors.Is(err, domain.ErrImageNotFound) {
+			t.Fatalf("create with missing attachment: %v", err)
+		}
+		_, err = objects.Stat(ctx, stored.ObjectKey)
+		mustE2E(t, err)
+		category, err := catalog.CreateCategory(ctx, catalogusecase.CreateCategoryInput{Title: "S3 lifecycle"})
+		mustE2E(t, err)
+		input.ImageIDs = input.ImageIDs[:1]
+		input.CategoryIDs = []uuid.UUID{category.ID}
+		product, err := catalog.CreateProduct(ctx, input)
+		mustE2E(t, err)
+		active, empty := true, []uuid.UUID{}
+		_, err = catalog.UpdateProduct(ctx, product.ID, catalogusecase.UpdateProductInput{
+			IsActive: catalogusecase.Field[bool]{Present: true, Value: &active},
+		})
+		mustE2E(t, err)
+		path := "/images/" + stored.ID.String()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.server.URL+"/api/v1"+path, nil)
+		mustE2E(t, err)
+		response, err := public.Do(req)
+		mustE2E(t, err)
+		data, err := io.ReadAll(response.Body)
+		mustE2E(t, err)
+		mustE2E(t, response.Body.Close())
+		if response.StatusCode != http.StatusOK || int64(len(data)) != *stored.SizeBytes {
+			t.Fatalf("ready image GET: status=%d bytes=%d", response.StatusCode, len(data))
+		}
+		if err := catalog.DeleteAdminImage(ctx, stored.ID); !errors.Is(err, domain.ErrImageReferenced) {
+			t.Fatalf("delete linked image: %v", err)
+		}
+		missing := []uuid.UUID{uuid.New()}
+		if _, err := catalog.UpdateProduct(ctx, product.ID, catalogusecase.UpdateProductInput{
+			ImageIDs: catalogusecase.Field[[]uuid.UUID]{Present: true, Value: &missing},
+		}); !errors.Is(err, domain.ErrImageNotFound) {
+			t.Fatalf("replace with missing image: %v", err)
+		}
+		if err := catalog.DeleteAdminImage(ctx, stored.ID); !errors.Is(err, domain.ErrImageReferenced) {
+			t.Fatalf("failed replacement lost original link: %v", err)
+		}
+		active = false
+		_, err = catalog.UpdateProduct(ctx, product.ID, catalogusecase.UpdateProductInput{
+			IsActive:    catalogusecase.Field[bool]{Present: true, Value: &active},
+			CategoryIDs: catalogusecase.Field[[]uuid.UUID]{Present: true, Value: &empty},
+			ImageIDs:    catalogusecase.Field[[]uuid.UUID]{Present: true, Value: &empty},
+		})
+		mustE2E(t, err)
+		mustE2E(t, catalog.DeleteAdminImage(ctx, stored.ID))
+		expectHTTP(t, e.request(t, public, http.MethodGet, path, e2eRequest{}), 404, "not_found")
+
+		failure := errors.New("injected S3 delete failure")
+		storageFailure := &uploadFaultStorage{ObjectStorage: objects, failDelete: true, failure: failure}
+		failing := usecase.New(e.imageRepo, storageFailure, nil, tx)
+		if changed, err := failing.CleanupObject(ctx, stored.ID); changed || !errors.Is(err, failure) {
+			t.Fatalf("failed cleanup: changed=%t err=%v", changed, err)
+		}
+		metadata, err := e.imageRepo.GetByID(ctx, stored.ID)
+		mustE2E(t, err)
+		if metadata.Status != domain.StatusDeleted || metadata.ObjectDeletedAt != nil || !metadata.UploadCompleted {
+			t.Fatal("failed cleanup lost its retryable state")
+		}
+		settings := config.ImagesCleanupConfig{Interval: 10 * time.Millisecond, PendingTTL: time.Hour, DeletedRetention: time.Hour, BatchSize: 20}
+		job := worker.NewCleanup(e.imageRepo, e.images, slog.New(slog.NewTextHandler(io.Discard, nil)), settings, time.Second)
+		workerCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+		done := make(chan struct{})
+		go func() { defer close(done); job.Run(workerCtx) }()
+		defer func() { stop(); <-done }()
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for metadata.ObjectDeletedAt == nil {
+			select {
+			case <-workerCtx.Done():
+				t.Fatal("worker did not confirm object deletion")
+			case <-tick.C:
+			}
+			metadata, err = e.imageRepo.GetByID(ctx, stored.ID)
+			mustE2E(t, err)
+		}
+		if _, err := objects.Stat(ctx, stored.ObjectKey); !errors.Is(err, storage.ErrObjectNotFound) {
+			t.Fatalf("S3 object still accessible: %v", err)
+		}
+		if changed, err := e.images.CleanupObject(ctx, stored.ID); changed || err != nil {
+			t.Fatalf("repeated cleanup: changed=%t err=%v", changed, err)
+		}
 	})
 
 	t.Run("parallel uploads and GET", func(t *testing.T) {
@@ -412,7 +509,7 @@ func testImagesFaults(t *testing.T, e *e2eAPI, owner uuid.UUID, src []byte, obje
 			repo := &uploadFaultRepo{ImageRepository: e.imageRepo, failure: failure}
 			obj := &uploadFaultStorage{ObjectStorage: objects, failure: failure}
 			tc.setup(repo, obj, cancel)
-			_, err := usecase.New(repo, obj, p).Upload(ctx, owner, domain.VisibilityPublic, bytes.NewReader(src))
+			_, err := usecase.New(repo, obj, p, nil).Upload(ctx, owner, domain.VisibilityPublic, bytes.NewReader(src))
 			if !errors.Is(err, failure) && !errors.Is(err, context.Canceled) {
 				t.Fatalf("unexpected fault result: %v", err)
 			}

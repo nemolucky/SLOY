@@ -11,6 +11,7 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/images/worker"
 	"github.com/nemolucky/SLOY/backend/internal/shared"
+	"github.com/nemolucky/SLOY/backend/pkg/postgres"
 )
 
 func newImages(cfg config.Config, deps *shared.Shared) (*usecase.UseCase, *repository.Postgres, error) {
@@ -23,7 +24,7 @@ func newImages(cfg config.Config, deps *shared.Shared) (*usecase.UseCase, *repos
 		return nil, nil, err
 	}
 	repo := repository.NewPostgres(deps.Postgres)
-	return usecase.New(repo, objects, processor), repo, nil
+	return usecase.New(repo, objects, processor, postgres.NewRootTxManager(deps.Postgres)), repo, nil
 }
 
 func startImagesCleanup(ctx context.Context, cfg config.Config, images *usecase.UseCase, repo *repository.Postgres, log *slog.Logger) func() {

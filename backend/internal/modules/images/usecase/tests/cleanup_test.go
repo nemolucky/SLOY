@@ -39,14 +39,14 @@ func TestCleanupRecovery(t *testing.T) {
 	id := uuid.New()
 	t.Run("S3 failure skips confirmation", func(t *testing.T) {
 		f := &cleanupFixture{deleteErr: failure}
-		changed, err := usecase.New(f, f, nil).CleanupObject(t.Context(), id)
+		changed, err := usecase.New(f, f, nil, nil).CleanupObject(t.Context(), id)
 		if changed || !errors.Is(err, failure) || f.deletes != 1 || f.confirmations != 0 {
 			t.Fatalf("unexpected cleanup result: %v %v %+v", changed, err, f)
 		}
 	})
 	t.Run("PostgreSQL response lost", func(t *testing.T) {
 		f := &cleanupFixture{confirmErr: failure}
-		service := usecase.New(f, f, nil)
+		service := usecase.New(f, f, nil, nil)
 		changed, err := service.CleanupObject(t.Context(), id)
 		if changed || !errors.Is(err, failure) || f.deletes != 1 || f.confirmations != 1 {
 			t.Fatalf("unexpected cleanup result: %v %v %+v", changed, err, f)

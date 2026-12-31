@@ -100,7 +100,7 @@ func TestUnavailableImagesLookIdentical(t *testing.T) {
 		{Status: domain.StatusDeleted, Visibility: domain.VisibilityPublic},
 	} {
 		// A nil storage dependency also verifies that access is denied before opening the object.
-		r := router(usecase.New(imagesRepo{image: image}, nil, nil), io.Discard)
+		r := router(usecase.New(imagesRepo{image: image}, nil, nil, nil), io.Discard)
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/images/"+id+"?allowPrivate=true", nil)
 		req.AddCookie(&http.Cookie{Name: "access_token", Value: "irrelevant"})
 		w := httptest.NewRecorder()

@@ -173,7 +173,7 @@ func TestUpload(t *testing.T) {
 			f := &fixture{t: t}
 			tc.configure(f)
 			account := uuid.New()
-			image, err := usecase.New(f, f, f).Upload(t.Context(), account, domain.VisibilityPrivate, strings.NewReader("untrusted"))
+			image, err := usecase.New(f, f, f, nil).Upload(t.Context(), account, domain.VisibilityPrivate, strings.NewReader("untrusted"))
 			if !errors.Is(err, tc.want) || (tc.cleanup != nil && !errors.Is(err, tc.cleanup)) || (image != nil) != (tc.want == nil) {
 				t.Fatalf("upload returned %v, %v", image, err)
 			}
@@ -200,7 +200,7 @@ func TestUploadValidationAndCancellation(t *testing.T) {
 		{account, domain.VisibilityPublic, nil},
 	} {
 		f := &fixture{t: t}
-		_, err := usecase.New(f, f, f).Upload(t.Context(), tc.id, tc.visibility, tc.reader)
+		_, err := usecase.New(f, f, f, nil).Upload(t.Context(), tc.id, tc.visibility, tc.reader)
 		if !errors.Is(err, domain.ErrInvalidImage) {
 			t.Fatal(err)
 		}
@@ -209,13 +209,13 @@ func TestUploadValidationAndCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	f := &fixture{t: t, cancel: cancel, putErr: context.Canceled}
-	_, err := usecase.New(f, f, f).Upload(ctx, account, domain.VisibilityPublic, strings.NewReader("x"))
+	_, err := usecase.New(f, f, f, nil).Upload(ctx, account, domain.VisibilityPublic, strings.NewReader("x"))
 	if !errors.Is(err, context.Canceled) || f.objectExists {
 		t.Fatalf("canceled upload: %v", err)
 	}
 	f.checkCalls([]string{"process", "pending", "put", "delete pending", "remove object"})
 	f.calls = nil
-	_, err = usecase.New(f, f, f).Upload(ctx, account, domain.VisibilityPublic, strings.NewReader("x"))
+	_, err = usecase.New(f, f, f, nil).Upload(ctx, account, domain.VisibilityPublic, strings.NewReader("x"))
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
@@ -242,12 +242,12 @@ func TestPublicRead(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fixture{t: t, metadata: tc.metadata, openErr: tc.openErr, image: domain.Image{
-				ID: uuid.New(), UploadedBy: uuid.New(), ObjectKey: "images/example", Status: tc.status, Visibility: tc.visibility, ContentType: &mime, SizeBytes: &size,
+				ID: uuid.New(), UploadedBy: uuid.New(), ObjectKey: "images/example", Status: tc.status, Visibility: tc.visibility, ContentType: &mime, SizeBytes: &size, UploadCompleted: tc.status == domain.StatusReady,
 			}}
 			if tc.openErr == nil {
 				f.stream = &trackedStream{Reader: strings.NewReader("encoded")}
 			}
-			image, err := usecase.New(f, f, f).OpenPublic(t.Context(), f.image.ID)
+			image, err := usecase.New(f, f, f, nil).OpenPublic(t.Context(), f.image.ID)
 			if !errors.Is(err, tc.want) || (image.Body != nil) != (err == nil) || (err != nil && image != (usecase.PublicImage{})) {
 				t.Fatalf("unexpected read result: %v, %v", image, err)
 			}
@@ -273,7 +273,7 @@ func TestDeleteOnlyPendingOrDeleted(t *testing.T) {
 	for _, status := range []domain.Status{domain.StatusPending, domain.StatusReady, domain.StatusDeleted} {
 		t.Run(string(status), func(t *testing.T) {
 			f := &fixture{t: t, image: domain.Image{ID: uuid.New(), Status: status}, objectExists: true}
-			service := usecase.New(f, f, f)
+			service := usecase.New(f, f, f, nil)
 			result, err := service.Delete(t.Context(), f.image.ID)
 			if status == domain.StatusReady {
 				if !errors.Is(err, domain.ErrInvalidImageTransition) || f.image.Status != status {
