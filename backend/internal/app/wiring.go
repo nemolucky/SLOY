@@ -3,14 +3,18 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/nemolucky/SLOY/backend/internal/config"
 	accountsrepo "github.com/nemolucky/SLOY/backend/internal/modules/accounts/repository"
 	accountshttp "github.com/nemolucky/SLOY/backend/internal/modules/accounts/transport/http"
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
+	basketrepo "github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
+	basket "github.com/nemolucky/SLOY/backend/internal/modules/basket/usecase"
 	catalogrepo "github.com/nemolucky/SLOY/backend/internal/modules/catalog/repository"
 	cataloghttp "github.com/nemolucky/SLOY/backend/internal/modules/catalog/transport/http"
 	catalog "github.com/nemolucky/SLOY/backend/internal/modules/catalog/usecase"
@@ -26,6 +30,7 @@ import (
 )
 
 type application struct {
+	basket     *basket.UseCase
 	images     *images.UseCase
 	imageRepo  *imagesrepo.Postgres
 	profiles   *users.UseCase
@@ -56,9 +61,15 @@ func assembleApplication(cfg config.Config, deps *shared.Shared, provider *mail.
 	accountHandler := accountshttp.NewHandler(accountService, auth.usecase, auth.cookies)
 	profileHandler := usershttp.NewHandler(profiles)
 	catalogService := catalog.New(catalogrepo.NewPostgres(deps.Postgres), postgres.NewRootTxManager(deps.Postgres), images)
+	basketRepo, err := basketrepo.NewRedis(deps.Redis, deps.BasketMutations, 300*time.Millisecond)
+	if err != nil {
+		return nil, fmt.Errorf("wire Basket repository: %w", err)
+	}
+	basketService := basket.New(basketRepo, basketCatalog{lookup: catalogService.GetAvailableProducts})
 	catalogHandler := cataloghttp.NewHandler(catalogService, images, cfg.Images.MaxSizeBytes, cfg.Images.MaxConcurrentProcessing, log)
 	readiness := func(ctx context.Context) error { return deps.Ready(ctx, cfg.S3.Bucket) }
 	return &application{
+		basket:     basketService,
 		images:     images,
 		imageRepo:  imageRepo,
 		profiles:   profiles,

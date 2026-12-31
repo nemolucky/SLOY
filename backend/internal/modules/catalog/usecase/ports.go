@@ -32,6 +32,7 @@ type Repository interface {
 	UpsertNutrition(context.Context, uuid.UUID, domain.Nutrition) error
 	DeleteNutrition(context.Context, uuid.UUID) error
 	ReplaceProductGallery(context.Context, uuid.UUID, []uuid.UUID) error
+	GetAvailableProducts(context.Context, []uuid.UUID) ([]domain.AvailableProduct, error)
 	ListPublicProducts(context.Context, domain.ListFilter) (domain.ProductPage, error)
 	ListAdminProducts(context.Context, domain.ListFilter, *bool) (domain.ProductPage, error)
 	GetPublicProductDetails(context.Context, uuid.UUID) (domain.ProductDetails, error)

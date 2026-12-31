@@ -1,6 +1,12 @@
 package domain
 
-import "github.com/google/uuid"
+import (
+	"errors"
+
+	"github.com/google/uuid"
+)
+
+var ErrInvalidProductBatch = errors.New("invalid catalog product batch")
 
 type CategoryState struct {
 	Category
@@ -54,4 +60,12 @@ type ProductDetails struct {
 	Nutrition  *Nutrition
 	Categories []Membership
 	Images     []ProductImage
+}
+
+type AvailableProduct struct {
+	ID          uuid.UUID
+	Title       string
+	Price       int64
+	Unit        Unit
+	MainImageID uuid.UUID
 }

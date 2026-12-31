@@ -23,7 +23,7 @@ RUB как единая валюта MVP. Вес — общий вес прод�
 
 ## 4. Module Boundaries
 
-Catalog владеет categories, products, nutrition_facts, product_categories, product_images. Он отвечает за дерево, цену, unit, характеристики, публикацию, галерею и admin/public сценарии. Images владеет media.images и S3. Auth/Accounts отвечают за вход, роли и account lifecycle. Количество принадлежит Basket, снимки Orders; оплата, производственный календарь, индивидуальный торт и Chat остаются за границей Catalog. Будущие потребители не добавляют зависимость в production сейчас. [Catalog DDL](../migrations/20261221201317_sloy_catalog.sql#L2) · [Images DDL](../migrations/20261221201316_sloy_images.sql#L2) · [Wiring](../internal/app/wiring.go#L34)
+Catalog владеет categories, products, nutrition_facts, product_categories, product_images. Он отвечает за дерево, цену, unit, характеристики, публикацию, галерею и admin/public сценарии. Images владеет media.images и S3. Auth/Accounts отвечают за вход, роли и account lifecycle. Количество принадлежит Basket, снимки Orders; оплата, производственный календарь, индивидуальный торт и Chat остаются за границей Catalog. С этапа 27.7 Basket потребляет внутреннюю проекцию Catalog через адаптер composition root. [Catalog DDL](../migrations/20261221201317_sloy_catalog.sql#L2) · [Images DDL](../migrations/20261221201316_sloy_images.sql#L2) · [Wiring](../internal/app/wiring.go#L34)
 
 ```mermaid
 flowchart LR
@@ -31,7 +31,7 @@ flowchart LR
   HTTP --> Auth[Auth / Accounts guards]
   Catalog --> Images
   Images --> S3[Private S3 bucket]
-  Basket -. future .-> Catalog
+  Basket --> Catalog
   Orders -. future .-> Catalog
   Chat -. future reference protocol .-> Images
 ```
@@ -274,7 +274,23 @@ Public reads анонимны. Admin reads используют Authenticate →
 
 ## 21. Future Module Contracts
 
-Catalog → Images вызывает Upload, lock/validate и логическое удаление через UseCase contract соответствующей команды. Basket → Catalog получает product ID, effective availability, current title/price/unit, display metadata. Orders → Catalog при checkout заново проверяет доступность и получает согласованный набор текущих позиций; заказ сохраняет существующие snapshot title/unit price/unit и quantity. Правило реакции на смену цены между Basket и Checkout остаётся решением Orders. В текущем этапе зависимости от Basket/Orders отсутствуют. [Order snapshot](../migrations/20261221201318_sloy_orders.sql#L110)
+Catalog → Images вызывает Upload, lock/validate и логическое удаление через UseCase contract соответствующей команды. Basket → Catalog получает product ID, effective availability, current title/price/unit, display metadata. Orders → Catalog при checkout заново проверяет доступность и получает согласованный набор текущих позиций; заказ сохраняет существующие snapshot title/unit price/unit и quantity. Правило реакции на смену цены между Basket и Checkout остаётся решением Orders. Catalog не зависит от Basket и Orders. Basket использует внутренний batch lookup с этапа 27.7. [Order snapshot](../migrations/20261221201318_sloy_orders.sql#L110)
+
+### Batch-проекция для Basket · 27.7
+
+`GetAvailableProducts(ctx, ids)` возвращает `[]domain.AvailableProduct` с ID, title, price, unit и main image ID. Пустой набор не обращается к PostgreSQL. Нулевые UUID, дубли и более 50 ID возвращают `ErrInvalidProductBatch`. Один параметризованный statement проверяет `ANY($1::uuid[])` и применяет общий `visible_products` через ограниченный LATERAL probe для каждого кандидата. Выбор main image использует выражение ProductCard с порядком `sort_order, image_id`.
+
+Локальный `EXPLAIN (ANALYZE, BUFFERS)` на PostgreSQL 18.7 в одноразовом Docker-контейнере. Добавлено 6 000 товаров с одной ссылкой на изображение и 12 000 связей с категориями. Измерения относятся к одному выполнению statement на размер batch и сделаны в рамках интеграционного race-прогона.
+
+| Запрошенные ID | SQL-запросы | Planning | Execution |
+|---:|---:|---:|---:|
+| 1 | 1 | 2,938 мс | 0,555 мс |
+| 10 | 1 | 3,051 мс | 2,639 мс |
+| 50 | 1 | 1,753 мс | 6,672 мс |
+
+План использовал `products_pk`, `product_categories_pk` и `product_images_pk`. Для 50 ID LATERAL убрал наблюдавшийся полный проход с агрегацией `product_images`. Остались рекурсивный CTE категорий, проверки галереи на кандидата и последовательное чтение небольшой тестовой таблицы images. Замер не характеризует production-нагрузку. Новых индексов нет.
+
+Parity-тест сравнивает набор и главные изображения с public list и detail. В покрытие вошли неактивные товары и категории, скрытый предок, несколько memberships, отсутствующее и неподходящее изображение, tie-breaker и чрезмерная галерея. Неизвестный MIME и незавершённый upload допустимы в DDL и проверены. Ready с NULL или неположительным размером запрещён ограничениями и в fixtures не создавался. Интеграция Basket с PostgreSQL и Redis проверила обновление цены при прежних revision/TTL, видимость при деактивации и сохранность подтверждённой мутации при отказе Catalog. [SQL](../internal/modules/catalog/repository/queries.go) · [Планы и parity](../internal/modules/catalog/repository/tests/available_products_test.go) · [Basket integration](../internal/app/basket_test.go)
 
 ## 22. Error Model
 

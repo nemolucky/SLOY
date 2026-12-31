@@ -236,7 +236,7 @@ type AvailableProduct struct {
 
 Ограниченный вход 1–50 уникальных ненулевых UUID. Пустой batch пропускает вызов. Успешный ответ содержит только доступные запрошенные товары, не более одной проекции на ID. Порядок результата несущественен. Пропущенный ID означает unavailable только при nil error. Некорректная проекция или выход за запрошенный набор — внутренняя ошибка, без выдачи hidden metadata.
 
-Composition root связывает потребителя с Catalog application layer. Catalog применяет свой общий eligibility predicate и main image ordering в одном параметризованном statement PostgreSQL и едином SQL snapshot. Без N+1, S3, публичного HTTP endpoint и копирования SQL в Basket. [Catalog API](catalog-api.md) · [Catalog Architecture](catalog-architecture.md) · [Visibility predicate](../internal/modules/catalog/repository/sql/visible_products.sql)
+На 27.7 адаптер в composition root преобразует типы и вызывает `Catalog.GetAvailableProducts`. Пустой набор возвращает пустую коллекцию без SQL. Нулевой UUID, дубли и более 50 ID отклоняются до запроса. Catalog применяет общий visibility predicate и main image ordering в одном параметризованном SQL statement с единым snapshot. Внутренний lookup не вызывает S3. Изменение цены или доступности между чтениями Catalog не меняет ревизию Redis. Если enrichment после подтверждённой мутации завершается ошибкой, Basket сохраняет результат записи и категорию `CommittedError`. [Application adapter](../internal/app/basket.go) · [Catalog queries](../internal/modules/catalog/repository/queries.go) [Catalog API](catalog-api.md) · [Catalog Architecture](catalog-architecture.md) · [Visibility predicate](../internal/modules/catalog/repository/sql/visible_products.sql)
 
 ## 16. Future Orders Contract
 
