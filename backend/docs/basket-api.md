@@ -212,7 +212,7 @@ Blockers в фиксированном порядке `empty_basket`, `unavailab
 
 На текущем общем клиенте обычные `Eval/EvalSha/Script.Run` не дают гарантии «не повторять после возможной отправки». `Conn()` наследует опции и тот же механизм командных retries, `WithTimeout` меняет socket timeouts, а не MaxRetries. `Options()` предназначен для чтения. Простая замена на TxPipeline также недостаточна: закреплённый SDK разрешает повтор после ошибки записи pipeline, а неоднозначная socket write не гарантирует, что сервер не получил EXEC. Deadline сам по себе не различает «не отправили» и «не получили ответ».
 
-**Блокер реализации.** На 27.4 согласован один выделенный mutation client на приложение с `MaxRetries: -1` к тому же Redis server и database. Чтения остаются на `Shared.Redis`. Конфигурация Auth сохраняется. Владелец дополнительного клиента — composition root, с закрытием после остановки вызывающих компонентов и при ошибке сборки. Маршруты мутаций подключаются после fault-injection tests потери ответа и промежуточного Clear. Тесты должны подтвердить отсутствие replay после возможной отправки. Exactly-once не гарантируется. [Go module](../go.mod) · [Инициализация клиента](../pkg/redis/redis.go) · [Архитектура retries](basket-architecture.md#9-retry-and-failure-semantics)
+**Retry safety blocker закрыт на 27.5 для проверенного standalone Redis 7.** Сетевой тест на Go `net.Conn` подтверждает запись через независимый клиент, выполняет конкурентный Clear и скрывает ответ. Для тёплого кэша наблюдается один EVALSHA. После SCRIPT FLUSH — один EVALSHA с NOSCRIPT и один EVAL. В обоих случаях Add возвращает `ErrMutationUnknown` и корзина остаётся пустой без автоматического replay. Сценарии повторены под race detector. Выделенный mutation client использует `MaxRetries: -1` и RESP2, общий клиент сохраняет прежнюю политику. Exactly-once не гарантируется. [Go module](../go.mod) · [Инициализация клиента](../pkg/redis/redis.go) · [Fault-injection tests](../internal/modules/basket/repository/redis_fault_test.go)
 
 ## 15. Catalog Integration Contract
 
@@ -324,7 +324,7 @@ GET и DELETE без requestBody. POST/PATCH required JSON requestBody. Прим
 
 ## 21. Remaining Decisions and Blockers
 
-- **Блокер реализации мутаций** — доказать отсутствие driver replay после потенциальной отправки, включая Add с expected empty, потерю ответа и конкурентный Clear. Выделенный no-retry клиент согласован на 27.4. Глобальный конфиг Auth остаётся прежним.
+- **Retry safety** — закрыто на 27.5 для проверенного Redis 7. Будущий HTTP-клиент должен сохранять правило reload без автоматического Add retry при неизвестном исходе.
 - **HTTP-предложения к согласованию** — `X-Basket-Revision: empty`, строгий canonical UUID, ответ 400 при превышении согласованного локального предела JSON 1 KiB, no-op Remove для отсутствующего товара и три различимых класса mutation failure. Уменьшение unavailable согласовано на 27.4. Nullable subtotal при unavailable/overflow описан в проекте контракта.
 - **Lifecycle** — best-effort anonymization с bounded timeout и TTL fallback согласован для MVP. Строгий срок хранения и durable retry требуют отдельного privacy-контракта.
 - **Этап Orders** — wire-форма подтверждения цены, точка финальной проверки относительно commit и исполнитель reconciliation. Approved compare-and-delete и оформление всей корзины остаются обязательными.

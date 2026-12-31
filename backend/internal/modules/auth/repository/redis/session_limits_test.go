@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -19,7 +20,7 @@ func TestRedisSessionLimitsIntegration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	client := disposableRedis(t, ctx)
+	client := testutil.DisposableRedis(t, ctx)
 	repo := NewRedisSessions(client, 10, 4)
 	clock, err := client.Time(ctx).Result()
 	requireError(t, err, nil)

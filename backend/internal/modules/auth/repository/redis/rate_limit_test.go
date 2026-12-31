@@ -12,6 +12,7 @@ import (
 
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 )
 
 func TestRedisOTPRateLimiterIntegration(t *testing.T) {
@@ -20,7 +21,7 @@ func TestRedisOTPRateLimiterIntegration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	client := disposableRedis(t, ctx)
+	client := testutil.DisposableRedis(t, ctx)
 	t.Run("fixed email window and IP limits", func(t *testing.T) {
 		limiter, err := NewRedisOTPRateLimiter(client, bytes.Repeat([]byte{1}, 32))
 		requireError(t, err, nil)
@@ -89,7 +90,7 @@ func TestOTPIssuanceGlobalBudgetIntegration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	client := disposableRedis(t, ctx)
+	client := testutil.DisposableRedis(t, ctx)
 	limiter, err := NewRedisOTPRateLimiter(client, bytes.Repeat([]byte{9}, 32))
 	requireError(t, err, nil)
 	limits := usecase.OTPRateLimits{Cooldown: time.Second, EmailPerHour: 5, GlobalMax: 2, GlobalWindow: time.Minute}

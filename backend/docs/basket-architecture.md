@@ -4,7 +4,7 @@
 
 Basket хранит количества в одном Redis Hash на аккаунт. Атомарные Lua-операции сравнивают ревизию всей корзины. Catalog предоставляет актуальные данные одним ограниченным запросом. После SQL commit Orders сможет удалить корзину только при совпадении с ревизией заказа.
 
-Этап 27.4 заменил scaffold Basket доменом и чистым Redis-декодером. Orders пока содержит scaffold. Redis, Catalog, Auth middleware, сборка приложения и DDL Orders уже существуют. Этот документ фиксирует проектируемые контракты. Решения владельца из §2 и согласованный протокол очистки имеют приоритет перед вариантами этапа 27.1 и вычитанием количеств в локальном задании к ERD. [Анализ](basket-analysis.md) · [Локальная ERD и требования](../dev-docs/SLOY-Codex-migrations.md#L313) · [Catalog verification](catalog-final-verification.md)
+Этап 27.4 заменил scaffold Basket доменом и Redis-декодером. На 27.5 добавлены Redis-адаптер и отдельный клиент мутаций. Orders пока содержит scaffold. Redis, Catalog, Auth middleware, сборка приложения и DDL Orders уже существуют. Этот документ фиксирует проектируемые контракты. Решения владельца из §2 и согласованный протокол очистки имеют приоритет перед вариантами этапа 27.1 и вычитанием количеств в локальном задании к ERD. [Анализ](basket-analysis.md) · [Локальная ERD и требования](../dev-docs/SLOY-Codex-migrations.md#L313) · [Catalog verification](catalog-final-verification.md)
 
 ## 2. Approved Business Rules
 
@@ -67,7 +67,7 @@ UUID не задаёт порядок, время, цену, версию Catalo
 
 ## 7. Atomic Operations
 
-Один Lua-вызов на Redis-операцию. У всех `KEYS[1]` — один вычисленный ключ, других ключей нет. `Get` имеет пустой `ARGV` и возвращает один согласованный stored snapshot. Проверки типа, TTL, размера и полей выполняются в том же вызове. Для существующего ключа HLEN проверяется перед HGETALL, чтобы не перечислять повреждённый Hash с лишними позициями.
+Один встроенный `scripts/basket.lua` обслуживает Get и CAS-операции. Get выполняется через `RunRO`, мутации через `Run` на клиенте без повторов. Результат включает outcome и значения Hash в пределах того же атомарного вызова. После записи отдельный Get не нужен. Внутренний `Delete` для анонимизации выполняет идемпотентный DEL, включая повреждённый ключ. У всех Lua-операций `KEYS[1]` — один вычисленный ключ, других ключей нет. `Get` имеет пустой `ARGV` и возвращает один согласованный stored snapshot. Проверки типа, TTL, размера и полей выполняются в том же вызове. Для существующего ключа HLEN проверяется перед HGETALL, чтобы не перечислять повреждённый Hash с лишними позициями.
 
 Условное обозначение аргументов. `expected` — UUID или пустая строка как внутреннее представление null, `next` — candidate UUID, `ttl` — проверенное число `2592000000` миллисекунд. Порядок на Redis-границе одинаковый.
 
@@ -107,7 +107,7 @@ Lua сериализует команды на Redis, но runtime error не о
 | Успешный Clear или последний Remove, ответ пропал | Повтор с прежним UUID конфликтует даже на пустом ключе. Пустота не подтверждает исполнителя и порядок прежних действий. |
 | Add с expected=null, ответ потерян, корзина снова отсутствует | Повтор может заново создать корзину. Candidate UUID исчез вместе с ключом. Это ABA, в том числе для скрытого SDK replay. |
 
-Согласовано на 27.4. Чтения используют общий `Shared.Redis`. Мутации получат отдельный клиент с `MaxRetries: -1` к тому же серверу и Redis database. Конфигурация Auth не меняется. Клиент создаётся приложением один раз и закрывается после остановки вызывающих компонентов. Настройка клиента запланирована на этап Redis repository. Retry safety остаётся блокером до fault-injection tests с неопределённой доставкой, потерей ответа и промежуточным Clear. Безопасный NOSCRIPT fallback разрешён при подтверждённом отсутствии исполнения в попытке. [Redis Retry Safety](basket-api.md#14-redis-retry-safety)
+На 27.5 чтения используют общий `Shared.Redis`, мутации — `Shared.BasketMutations` к тому же серверу и базе. Выделенный клиент использует RESP2, `MaxRetries: -1`, одну попытку dial и пул до четырёх соединений. `Shared` создаёт его один раз, закрывает после shutdown и при ошибке инициализации S3. Конфигурация Auth прежняя. Repository ограничивает вызов переданным operation timeout. UseCase и HTTP ещё не подключены. EVALSHA → EVAL допускается только после NOSCRIPT. Fault injection на Redis 7 подтвердил отсутствие повторной отправки после потери ответа EVALSHA и EVAL, включая конкурентный Clear после Add с expected null. [Redis Retry Safety](basket-api.md#14-redis-retry-safety)
 
 После неоднозначного результата вернуть категорию uncertain outcome, сохранить исходную причину для диагностики и предложить UI перечитать корзину. Следующее явно подтверждённое действие использует свежую ревизию и новый candidate. Автоматический повтор Add пользователем или HTTP-клиентом с новой expected запрещён. Exactly-once не гарантируется.
 
@@ -243,7 +243,15 @@ Account ID исключительно из Principal. Роли текущей с
 | HTTP | При title до 200 Unicode-рун оценка JSON около 60–80 KiB на 50 строк с экранированием и служебными полями. Это ориентир для типового компактного DTO. SQL видимость проверяет длину после trim, legacy title с внешними пробелами и окончательная JSON-схема требуют отдельной проверки границы ответа. Запросы мутации малы, согласованный локальный предел JSON body 1 KiB. |
 | Time budget | Предложение для нагрузочных проверок — общий deadline Basket 2 s, Redis-операция до 300 ms на весь вызов с общим deadline и Catalog batch до 1 s. Учитывать Auth, пулы и отмену родительского запроса. Текущий readiness budget не определяет бизнес-timeout. |
 
-Фактическая память зависит от Hash encoding, аллокатора, ключа и TTL overhead. Измерить Redis MEMORY USAGE и latency для 1 и 50 позиций, параллельную нагрузку с Auth, max JSON payload и эффект eviction policy. Production требует бюджет памяти на число активных аккаунтов и Auth, проверенную eviction policy с явным режимом отказа при исчерпании, persistence policy, сетевую изоляцию, ACL по namespace/командам и ingress rate limits. Эти требования не меняют текущий Compose или CI. [Развёртывание](../README.md) · [Auth infrastructure audit](auth-accounts-security-audit.md)
+Локальный замер на Redis 7.4.12 в одноразовом Docker-контейнере. Quantity=99 для замера payload. На каждой корзине по 100 последовательных Get и эффективных Set. Время — среднее серверное из Redis SLOWLOG, без сети и Go-декодирования.
+
+| Позиций | MEMORY USAGE | Hash payload | Lua Get | Lua Set |
+|---:|---:|---:|---:|---:|
+| 1 | 184 B | 83 B | 94 µs | 148 µs |
+| 10 | 600 B | 425 B | 155 µs | 212 µs |
+| 50 | 2648 B | 1945 B | 354 µs | 470 µs |
+
+Фактическая память зависит от Hash encoding, аллокатора, ключа и TTL overhead. Это не production load test. Параллельная нагрузка с Auth, eviction policy и HTTP payload остаются отдельными проверками. Production требует бюджет памяти на число активных аккаунтов и Auth, проверенную eviction policy с явным режимом отказа при исчерпании, persistence policy, сетевую изоляцию, ACL по namespace/командам и ingress rate limits. Эти требования не меняют текущий Compose или CI. [Развёртывание](../README.md) · [Auth infrastructure audit](auth-accounts-security-audit.md)
 
 ## 23. Security
 
@@ -268,13 +276,13 @@ Account ID исключительно из Principal. Роли текущей с
 - Одна ревизия вызывает конфликты даже для разных товаров. Пустое состояние подвержено ABA.
 - Redis и PostgreSQL согласованы только в рамках собственных снимков. Catalog prices и availability могут измениться без новой basket revision.
 - После RevisionMismatch в корзине могут остаться заказанные позиции. Гарантия сохранения новых изменений важнее автоматического удаления.
-- Неопределённая запись требует перечитывания. Для выделенного mutation client ещё не подтверждено отсутствие replay при неопределённой доставке.
+- Неопределённая запись требует перечитывания. Сетевые тесты подтвердили отсутствие replay при потерянном ответе. При неопределённом результате всё равно требуется перечитать Basket. Exactly-once не гарантируется.
 - Best-effort anonymization cleanup допускает остаток до TTL и late write. Redis durability и memory capacity зависят от production политики.
 
 ## 26. Implementation Plan
 
 1. На 27.3 зафиксировать API, представление precondition, ошибки и UI recovery.
-2. Реализовать домен, замену scaffold, Redis adapter и Lua, затем проверить CAS/TTL и подтвердить fault injection отсутствие replay у выделенного mutation client до подключения HTTP.
+2. Реализовать домен, замену scaffold, Redis adapter и Lua, затем проверить CAS/TTL и проверить fault injection отсутствие replay у выделенного mutation client до подключения HTTP. Выполнено на 27.5.
 3. Подключить batch projection Catalog, enrichment и денежные проверки. Покрыть bounded SQL, недоступность и ошибки PostgreSQL.
 4. Подключить Auth middleware и HTTP через composition root. Добавить OpenAPI и E2E, проверить эксплуатационные бюджеты и account lifecycle cleanup.
 5. На этапе Orders добавить повторную проверку условий, SQL snapshots, after-commit cleanup и reconciliation.
@@ -282,6 +290,6 @@ Account ID исключительно из Principal. Роли текущей с
 ## 27. Remaining Decisions
 
 - Проверить предложения HTTP-контракта 27.3 по expected revision, error codes и nullable subtotal. [Basket API](basket-api.md)
-- До включения мутаций подтвердить fault injection, что выделенный mutation client не пересылает команду при неопределённой доставке с expected=null. Подтвердить итоговые таймауты и ресурсные бюджеты на реальном Redis/PostgreSQL.
+- При подключении UseCase выбрать итоговый request budget и timeout репозитория. Локальные замеры Redis не заменяют проверку production topology и нагрузки.
 - Строгий срок очистки аккаунта сверх согласованного best-effort с TTL fallback потребует отдельного privacy-контракта.
 - На этапе Orders согласовать форму подтверждения цены и единицы, точку повторной проверки, исполнителя reconciliation и устойчивость уведомления при RevisionMismatch.

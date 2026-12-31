@@ -6,46 +6,14 @@ import (
 	"errors"
 	"net/netip"
 	"os"
-	"os/exec"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
-	"github.com/redis/go-redis/v9"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 )
-
-func disposableRedis(t *testing.T, ctx context.Context) *redis.Client {
-	t.Helper()
-	docker := func(args ...string) string {
-		t.Helper()
-		out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("docker %v: %v: %s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	id := docker("run", "--detach", "--rm", "--publish", "127.0.0.1::6379", "redis:7-alpine")
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if out, err := exec.CommandContext(cleanup, "docker", "rm", "-f", id).CombinedOutput(); err != nil {
-			t.Errorf("remove Redis container: %v: %s", err, out)
-		}
-	})
-	client := redis.NewClient(&redis.Options{Addr: docker("port", id, "6379/tcp"), ContextTimeoutEnabled: true})
-	t.Cleanup(func() { _ = client.Close() })
-	for client.Ping(ctx).Err() != nil {
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	return client
-}
 
 func requireError(t *testing.T, got, want error) {
 	t.Helper()
@@ -60,7 +28,7 @@ func TestRedisOTPIntegration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	client := disposableRedis(t, ctx)
+	client := testutil.DisposableRedis(t, ctx)
 	ip := netip.MustParseAddr("192.0.2.1")
 	repo, err := NewRedisOTP(client, bytes.Repeat([]byte{4}, 32), usecase.VerificationRateLimits{
 		GlobalMax: 3000, GlobalWindow: time.Minute, IPMax: 3000, IPWindow: time.Minute, EmailMax: 3000, EmailWindow: time.Minute,
