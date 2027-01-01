@@ -90,3 +90,7 @@ Go statement coverage does not instrument Lua branches. Redis integration outcom
 Repeated `make docs` produced the same SHA-256, `7b4b8c92ebc1017b29df2e6d3ff1b6f4cd5b144e898e71e2d80ea2459018c585`, matching HEAD. Operations and shared components, migrations, dependencies, frontend and CI were preserved. No production defect was reproduced in the covered scenarios. Test-fixture compilation issues during development were corrected before verification.
 
 Orders and Accounts remain future consumers of the internal Basket contracts. Anonymization leaves the old key until internal deletion or TTL expiration, and re-registration does not see it. Strict cleanup durability and the entry-time authorization race remain outside this stage. Production topology, resource limits and security review are separate tasks. [API semantics](basket-api.md) · [Basket architecture](basket-architecture.md)
+
+## Remediation regression · 27.10.1
+
+The 27.9 baseline above is preserved. Added small corrupted Hash cases, a Catalog legacy-title/visibility test, safe logging coverage and operation-specific OpenAPI assertions. Guard fixtures restore state through scoped, timed cleanup. The full opt-in race suite passed with 217 tests and 1290 subtests, 0 failed and 0 skipped. The repeated Redis and HTTP fault suites passed five runs each. [Remediation verification](basket-audit-remediation.md#verification)

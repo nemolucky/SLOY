@@ -3447,27 +3447,6 @@
             "content": {
               "application/json": {
                 "examples": {
-                  "available": {
-                    "value": {
-                      "can_checkout": true,
-                      "checkout_blockers": [],
-                      "items": [
-                        {
-                          "image_id": "22222222-2222-4222-8222-222222222222",
-                          "is_available": true,
-                          "product_id": "11111111-1111-4111-8111-111111111111",
-                          "quantity": 2,
-                          "title": "Медовик",
-                          "total_price": 300000,
-                          "unit": "piece",
-                          "unit_price": 150000
-                        }
-                      ],
-                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-                      "subtotal_price": 300000,
-                      "total_quantity": 2
-                    }
-                  },
                   "empty": {
                     "value": {
                       "can_checkout": false,
@@ -3478,52 +3457,6 @@
                       "revision": null,
                       "subtotal_price": 0,
                       "total_quantity": 0
-                    }
-                  },
-                  "overflow": {
-                    "value": {
-                      "can_checkout": false,
-                      "checkout_blockers": [
-                        "amount_overflow"
-                      ],
-                      "items": [
-                        {
-                          "image_id": "22222222-2222-4222-8222-222222222222",
-                          "is_available": true,
-                          "product_id": "11111111-1111-4111-8111-111111111111",
-                          "quantity": 2,
-                          "title": "Медовик",
-                          "total_price": null,
-                          "unit": "piece",
-                          "unit_price": 9007199254740991
-                        }
-                      ],
-                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-                      "subtotal_price": null,
-                      "total_quantity": 2
-                    }
-                  },
-                  "unavailable": {
-                    "value": {
-                      "can_checkout": false,
-                      "checkout_blockers": [
-                        "unavailable_items"
-                      ],
-                      "items": [
-                        {
-                          "image_id": null,
-                          "is_available": false,
-                          "product_id": "11111111-1111-4111-8111-111111111111",
-                          "quantity": 2,
-                          "title": null,
-                          "total_price": null,
-                          "unit": null,
-                          "unit_price": null
-                        }
-                      ],
-                      "revision": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-                      "subtotal_price": null,
-                      "total_quantity": 2
                     }
                   }
                 },
@@ -3624,12 +3557,6 @@
             "content": {
               "application/json": {
                 "examples": {
-                  "basket_mutation_committed_view_unavailable": {
-                    "value": {
-                      "code": "basket_mutation_committed_view_unavailable",
-                      "message": "The basket changed, but its updated view is temporarily unavailable."
-                    }
-                  },
                   "basket_mutation_outcome_unknown": {
                     "value": {
                       "code": "basket_mutation_outcome_unknown",
@@ -3801,7 +3728,27 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "content": {
+              "application/json": {
+                "examples": {
+                  "account_forbidden": {
+                    "value": {
+                      "code": "account_forbidden",
+                      "message": "Access forbidden"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/BasketErrorResponse"
+                }
+              }
+            },
+            "description": "Ошибка Basket. Клиент определяет исход по code.",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            }
           },
           "500": {
             "content": {

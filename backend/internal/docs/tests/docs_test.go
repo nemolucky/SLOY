@@ -579,8 +579,27 @@ func TestBasketOpenAPIContract(t *testing.T) {
 			}
 			content := response["content"].(object)["application/json"].(object)
 			_ = resolve(t, spec, content["schema"].(object))
+			if tc.id == "basketGet" && status == "403" {
+				examples := content["examples"].(object)
+				if len(examples) != 1 || examples["account_forbidden"] == nil {
+					t.Fatalf("GET unreachable forbidden examples: %v", examples)
+				}
+			}
+			if tc.id == "basketClear" && status == "503" {
+				examples := content["examples"].(object)
+				if examples["basket_mutation_committed_view_unavailable"] != nil || examples["basket_catalog_unavailable"] != nil {
+					t.Fatalf("Clear unreachable examples: %v", examples)
+				}
+			}
 			if status == "200" {
-				for _, name := range []string{"empty", "available", "unavailable", "overflow"} {
+				names := []string{"empty", "available", "unavailable", "overflow"}
+				if tc.id == "basketClear" {
+					names = names[:1]
+				}
+				if len(content["examples"].(object)) != len(names) {
+					t.Fatalf("%s unexpected success examples", tc.id)
+				}
+				for _, name := range names {
 					if content["examples"].(object)[name] == nil {
 						t.Fatalf("%s missing success example %s", tc.id, name)
 					}

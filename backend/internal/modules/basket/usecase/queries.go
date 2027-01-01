@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/basket/domain"
@@ -140,6 +141,12 @@ func (u *UseCase) lookup(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]Av
 		}
 		if product.Unit != "piece" && product.Unit != "set" {
 			return nil, fmt.Errorf("%w: invalid unit", ErrInvalidProjection)
+		}
+		// The CatalogReader contract caps normalized titles at 200 UTF-8 runes.
+		const maxTitleRunes = 200
+		if len(product.Title) > maxTitleRunes*utf8.UTFMax || !utf8.ValidString(product.Title) ||
+			utf8.RuneCountInString(product.Title) > maxTitleRunes {
+			return nil, fmt.Errorf("%w: invalid title size or encoding", ErrInvalidProjection)
 		}
 		if strings.TrimSpace(product.Title) == "" || product.MainImageID == uuid.Nil {
 			return nil, fmt.Errorf("%w: missing title or main image", ErrInvalidProjection)

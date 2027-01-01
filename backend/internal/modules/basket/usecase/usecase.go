@@ -7,11 +7,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/basket/domain"
-	"github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
 )
 
 var (
-	ErrInvalidArguments   = errors.New("invalid basket arguments")
 	ErrProductUnavailable = errors.New("basket product unavailable")
 	ErrCatalogUnavailable = errors.New("basket Catalog unavailable")
 	ErrInvalidProjection  = errors.New("invalid basket Catalog projection")
@@ -39,12 +37,12 @@ func (u *UseCase) GetSnapshot(ctx context.Context, accountID, expected uuid.UUID
 		return domain.Snapshot{}, ErrEmptyBasket
 	}
 	if !matchesRevision(basket.Revision, &expected) {
-		return domain.Snapshot{}, repository.ErrRevisionConflict
+		return domain.Snapshot{}, domain.ErrRevisionConflict
 	}
 	return basket.Snapshot(accountID)
 }
 
-func (u *UseCase) ClearIfRevision(ctx context.Context, accountID, revision uuid.UUID) (repository.CleanupResult, error) {
+func (u *UseCase) ClearIfRevision(ctx context.Context, accountID, revision uuid.UUID) (domain.CleanupResult, error) {
 	if err := validateInput(accountID, &revision); err != nil {
 		return 0, err
 	}
@@ -61,10 +59,10 @@ func (u *UseCase) DeleteAnonymizedAccountBasket(ctx context.Context, accountID u
 
 func validateInput(accountID uuid.UUID, expected *uuid.UUID) error {
 	if accountID == uuid.Nil {
-		return fmt.Errorf("%w: account ID is required", ErrInvalidArguments)
+		return fmt.Errorf("%w: account ID is required", domain.ErrInvalidArguments)
 	}
 	if expected != nil && *expected == uuid.Nil {
-		return fmt.Errorf("%w: invalid expected revision", ErrInvalidArguments)
+		return fmt.Errorf("%w: invalid expected revision", domain.ErrInvalidArguments)
 	}
 	return nil
 }

@@ -22,13 +22,20 @@ func basketPaths() object {
 		{"delete", "/basket", "basketClear", "Очистить корзину", "", "409"},
 	} {
 		success := jsonResponse("Актуальные данные Catalog для снимка корзины.", "Basket", "")
-		success["content"].(object)["application/json"].(object)["examples"] = basketExamples()
+		examples := basketExamples()
+		if route.id == "basketClear" {
+			examples = object{"empty": examples["empty"]}
+		}
+		success["content"].(object)["application/json"].(object)["examples"] = examples
 		res := responses("200", success, "400", "401", "403", "500", "503")
 		for _, status := range strings.Fields(route.errors) {
 			res[status] = basketErrorResponse(status, route.id)
 		}
 		for _, status := range []string{"400", "500", "503"} {
 			res[status] = basketErrorResponse(status, route.id)
+		}
+		if route.id == "basketGet" {
+			res["403"] = basketErrorResponse("403", route.id)
 		}
 		security := object{"accessCookie": []string{}}
 		params := []object{}
@@ -88,6 +95,8 @@ func basketErrorResponse(status, id string) object {
 		if id != "basketGet" && id != "basketClear" {
 			add("invalid_product_id", "Invalid product ID")
 		}
+	case "403":
+		add("account_forbidden", "Access forbidden")
 	case "404":
 		add("basket_item_not_found", "Basket item not found")
 	case "409":
@@ -112,6 +121,8 @@ func basketErrorResponse(status, id string) object {
 		}
 		if id != "basketGet" {
 			add("basket_mutation_outcome_unknown", "The basket may have changed. Reload it before making another change.")
+		}
+		if id != "basketGet" && id != "basketClear" {
 			add("basket_mutation_committed_view_unavailable", "The basket changed, but its updated view is temporarily unavailable.")
 		}
 	}

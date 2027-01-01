@@ -50,3 +50,7 @@ Guard tests rename a session key and change account status, then restore state a
 ## Priority and next work
 
 P0 0 · P1 0 · P2 3 · P3 0. Align operation examples and isolate temporary fixture state first. Move neutral results with the next real consumer. Resource budgets and operational diagnostics are tracked separately in the security audit. No implementation changes were made.
+
+## Remediation · 27.10.1
+
+BSK-CR-01, BSK-CR-02 and BSK-CR-03 are Fixed. Operation-specific examples, domain-owned results and scoped fixture cleanup are recorded in the remediation report. The original review above is preserved. [Remediation evidence](basket-audit-remediation.md)

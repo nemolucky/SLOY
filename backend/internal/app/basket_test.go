@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	basketrepo "github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
 	"log/slog"
 	"os"
 	"reflect"
@@ -14,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/minio/minio-go/v7"
 	"github.com/nemolucky/SLOY/backend/internal/config"
-	basketrepo "github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
 	basket "github.com/nemolucky/SLOY/backend/internal/modules/basket/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/modules/catalog/domain"
 	"github.com/nemolucky/SLOY/backend/internal/shared"

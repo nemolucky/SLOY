@@ -13,16 +13,6 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-var (
-	ErrInvalidArguments = errors.New("invalid basket repository arguments")
-	ErrRevisionConflict = errors.New("basket revision conflict")
-	ErrProductLimit     = errors.New("basket product limit exceeded")
-	ErrQuantityLimit    = errors.New("basket quantity limit exceeded")
-	ErrItemNotFound     = errors.New("basket item not found")
-	ErrRedisUnavailable = errors.New("basket Redis unavailable")
-	ErrMutationUnknown  = errors.New("basket mutation outcome unknown")
-)
-
 //go:embed scripts/basket.lua
 var basketLua string
 
@@ -39,56 +29,43 @@ func NewRedis(read, write *redis.Client, timeout time.Duration) (*Redis, error) 
 	if read == nil || write == nil || read == write || timeout <= 0 ||
 		write.Options().MaxRetries != 0 || !write.Options().ContextTimeoutEnabled ||
 		!read.Options().ContextTimeoutEnabled {
-		return nil, ErrInvalidArguments
+		return nil, domain.ErrInvalidArguments
 	}
 	return &Redis{read: read, write: write, timeout: timeout}, nil
 }
-
-type Mutation struct {
-	Basket  domain.Basket
-	Changed bool
-}
-
-type CleanupResult uint8
-
-const (
-	Cleared CleanupResult = iota + 1
-	AlreadyEmpty
-	RevisionMismatch
-)
 
 func (r *Redis) Get(ctx context.Context, accountID uuid.UUID) (domain.Basket, error) {
 	result, err := r.run(ctx, "get", accountID, nil, uuid.Nil, uuid.Nil, 0)
 	return result.Basket, err
 }
 
-func (r *Redis) Add(ctx context.Context, accountID uuid.UUID, expected *uuid.UUID, candidate, productID uuid.UUID, quantity int) (Mutation, error) {
+func (r *Redis) Add(ctx context.Context, accountID uuid.UUID, expected *uuid.UUID, candidate, productID uuid.UUID, quantity int) (domain.Mutation, error) {
 	return r.run(ctx, "add", accountID, expected, candidate, productID, quantity)
 }
 
-func (r *Redis) SetQuantity(ctx context.Context, accountID uuid.UUID, expected *uuid.UUID, candidate, productID uuid.UUID, quantity int) (Mutation, error) {
+func (r *Redis) SetQuantity(ctx context.Context, accountID uuid.UUID, expected *uuid.UUID, candidate, productID uuid.UUID, quantity int) (domain.Mutation, error) {
 	return r.run(ctx, "set", accountID, expected, candidate, productID, quantity)
 }
 
-func (r *Redis) Remove(ctx context.Context, accountID uuid.UUID, expected *uuid.UUID, candidate, productID uuid.UUID) (Mutation, error) {
+func (r *Redis) Remove(ctx context.Context, accountID uuid.UUID, expected *uuid.UUID, candidate, productID uuid.UUID) (domain.Mutation, error) {
 	return r.run(ctx, "remove", accountID, expected, candidate, productID, 0)
 }
 
-func (r *Redis) Clear(ctx context.Context, accountID uuid.UUID, expected *uuid.UUID) (Mutation, error) {
+func (r *Redis) Clear(ctx context.Context, accountID uuid.UUID, expected *uuid.UUID) (domain.Mutation, error) {
 	return r.run(ctx, "clear", accountID, expected, uuid.Nil, uuid.Nil, 0)
 }
 
-func (r *Redis) ClearIfRevision(ctx context.Context, accountID, revision uuid.UUID) (CleanupResult, error) {
+func (r *Redis) ClearIfRevision(ctx context.Context, accountID, revision uuid.UUID) (domain.CleanupResult, error) {
 	result, err := r.run(ctx, "cleanup", accountID, &revision, uuid.Nil, uuid.Nil, 0)
 	switch {
-	case errors.Is(err, ErrRevisionConflict):
-		return RevisionMismatch, nil
+	case errors.Is(err, domain.ErrRevisionConflict):
+		return domain.RevisionMismatch, nil
 	case err != nil:
 		return 0, err
 	case result.Changed:
-		return Cleared, nil
+		return domain.Cleared, nil
 	default:
-		return AlreadyEmpty, nil
+		return domain.AlreadyEmpty, nil
 	}
 }
 
@@ -96,7 +73,7 @@ func (r *Redis) ClearIfRevision(ctx context.Context, accountID, revision uuid.UU
 func (r *Redis) Delete(ctx context.Context, accountID uuid.UUID) error {
 	key, err := BasketKey(accountID)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidArguments, err)
+		return fmt.Errorf("%w: %w", domain.ErrInvalidArguments, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
@@ -109,35 +86,35 @@ func (r *Redis) Delete(ctx context.Context, accountID uuid.UUID) error {
 	return nil
 }
 
-func (r *Redis) run(ctx context.Context, op string, accountID uuid.UUID, expected *uuid.UUID, candidate, productID uuid.UUID, quantity int) (Mutation, error) {
+func (r *Redis) run(ctx context.Context, op string, accountID uuid.UUID, expected *uuid.UUID, candidate, productID uuid.UUID, quantity int) (domain.Mutation, error) {
 	key, err := BasketKey(accountID)
 	if err != nil {
-		return Mutation{}, fmt.Errorf("%w: %w", ErrInvalidArguments, err)
+		return domain.Mutation{}, fmt.Errorf("%w: %w", domain.ErrInvalidArguments, err)
 	}
 
 	var expectedValue string
 	if expected != nil {
 		if *expected == uuid.Nil || *expected == candidate {
-			return Mutation{}, fmt.Errorf("%w: invalid expected or candidate revision", ErrInvalidArguments)
+			return domain.Mutation{}, fmt.Errorf("%w: invalid expected or candidate revision", domain.ErrInvalidArguments)
 		}
 		expectedValue = expected.String()
 	}
 	if op == "add" || op == "set" || op == "remove" {
 		if candidate == uuid.Nil {
-			return Mutation{}, fmt.Errorf("%w: candidate revision required", ErrInvalidArguments)
+			return domain.Mutation{}, fmt.Errorf("%w: candidate revision required", domain.ErrInvalidArguments)
 		}
 		if productID == uuid.Nil {
-			return Mutation{}, fmt.Errorf("%w: %w", ErrInvalidArguments, domain.ErrInvalidProductID)
+			return domain.Mutation{}, fmt.Errorf("%w: %w", domain.ErrInvalidArguments, domain.ErrInvalidProductID)
 		}
 	}
 	if (op == "add" || op == "set") && (quantity < domain.MinQuantity || quantity > domain.MaxQuantity) {
-		return Mutation{}, fmt.Errorf("%w: %w", ErrInvalidArguments, domain.ErrInvalidQuantity)
+		return domain.Mutation{}, fmt.Errorf("%w: %w", domain.ErrInvalidArguments, domain.ErrInvalidQuantity)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return Mutation{}, err
+		return domain.Mutation{}, err
 	}
 	keys := []string{key}
 	args := []any{op, revisionField, maxHashFields, domain.MinQuantity, domain.MaxQuantity, BasketTTL.Milliseconds(),
@@ -150,53 +127,53 @@ func (r *Redis) run(ctx context.Context, op string, accountID uuid.UUID, expecte
 	}
 	value, err := cmd.Result()
 	if err != nil {
-		return Mutation{}, executionError(op, err, op != "get")
+		return domain.Mutation{}, executionError(op, err, op != "get")
 	}
 	return decodeResult(op, value)
 }
 
 func executionError(op string, err error, mutation bool) error {
-	category := ErrRedisUnavailable
+	category := domain.ErrRedisUnavailable
 	var network *net.OpError
 	failedToDial := errors.As(err, &network) && network.Op == "dial"
 	if mutation && !failedToDial {
-		category = ErrMutationUnknown
+		category = domain.ErrMutationUnknown
 	}
 	return fmt.Errorf("basket %s: %w: %w", op, category, err)
 }
 
-func decodeResult(op string, value any) (Mutation, error) {
+func decodeResult(op string, value any) (domain.Mutation, error) {
 	result, ok := value.([]any)
 	if !ok || len(result) == 0 {
-		return Mutation{}, executionError(op, errors.New("invalid Lua result"), op != "get")
+		return domain.Mutation{}, executionError(op, errors.New("invalid Lua result"), op != "get")
 	}
 	switch result[0] {
 	case "empty":
-		return Mutation{}, nil
+		return domain.Mutation{}, nil
 	case "invalid":
-		return Mutation{}, ErrInvalidArguments
+		return domain.Mutation{}, domain.ErrInvalidArguments
 	case "corrupt":
-		return Mutation{}, ErrCorruptedBasket
+		return domain.Mutation{}, domain.ErrCorruptedBasket
 	case "conflict":
-		return Mutation{}, ErrRevisionConflict
+		return domain.Mutation{}, domain.ErrRevisionConflict
 	case "quantity_limit":
-		return Mutation{}, ErrQuantityLimit
+		return domain.Mutation{}, domain.ErrQuantityLimit
 	case "product_limit":
-		return Mutation{}, ErrProductLimit
+		return domain.Mutation{}, domain.ErrProductLimit
 	case "missing":
-		return Mutation{}, ErrItemNotFound
+		return domain.Mutation{}, domain.ErrItemNotFound
 	case "denied":
-		return Mutation{}, ErrRedisUnavailable
+		return domain.Mutation{}, domain.ErrRedisUnavailable
 	case "ok", "changed":
 		if len(result) == 2 {
 			if basket, err := decodeSnapshot(result[1]); err == nil {
-				return Mutation{Basket: basket, Changed: result[0] == "changed"}, nil
+				return domain.Mutation{Basket: basket, Changed: result[0] == "changed"}, nil
 			} else {
-				return Mutation{}, executionError(op, err, op != "get")
+				return domain.Mutation{}, executionError(op, err, op != "get")
 			}
 		}
 	}
-	return Mutation{}, executionError(op, errors.New("invalid Lua result"), op != "get")
+	return domain.Mutation{}, executionError(op, errors.New("invalid Lua result"), op != "get")
 }
 
 func decodeSnapshot(value any) (domain.Basket, error) {

@@ -6,7 +6,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/basket/domain"
-	"github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
 )
 
 // CommittedError reports that the repository confirmed a mutation before
@@ -42,7 +41,7 @@ func (u *UseCase) SetQuantity(ctx context.Context, accountID uuid.UUID, expected
 		return View{}, fmt.Errorf("read basket before set quantity: %w", err)
 	}
 	if !matchesRevision(current.Revision, expected) {
-		return View{}, repository.ErrRevisionConflict
+		return View{}, domain.ErrRevisionConflict
 	}
 	for _, item := range current.Items {
 		if item.ProductID != productID {
@@ -58,7 +57,7 @@ func (u *UseCase) SetQuantity(ctx context.Context, accountID uuid.UUID, expected
 		result, err := u.repo.SetQuantity(ctx, accountID, expected, uuid.New(), productID, quantity)
 		return u.mutationView(ctx, result, err)
 	}
-	return View{}, repository.ErrItemNotFound
+	return View{}, domain.ErrItemNotFound
 }
 
 func (u *UseCase) Remove(ctx context.Context, accountID uuid.UUID, expected *uuid.UUID, productID uuid.UUID) (View, error) {
@@ -91,7 +90,7 @@ func (u *UseCase) requireAvailable(ctx context.Context, productID uuid.UUID) err
 	return nil
 }
 
-func (u *UseCase) mutationView(ctx context.Context, result repository.Mutation, err error) (View, error) {
+func (u *UseCase) mutationView(ctx context.Context, result domain.Mutation, err error) (View, error) {
 	if err != nil {
 		return View{}, err
 	}

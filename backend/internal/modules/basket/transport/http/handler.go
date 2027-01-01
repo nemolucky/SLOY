@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
+	"sync/atomic"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -22,9 +24,13 @@ type UseCase interface {
 
 type Handler struct {
 	service UseCase
+	log     *slog.Logger
+	nextLog atomic.Int64
 }
 
-func NewHandler(service UseCase) *Handler { return &Handler{service: service} }
+func NewHandler(service UseCase, log *slog.Logger) *Handler {
+	return &Handler{service: service, log: log}
+}
 
 func (h *Handler) RegisterReadRoutes(r chi.Router) {
 	r.Get("/basket", h.get)
@@ -47,7 +53,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.service.Get(r.Context(), accountID)
-	writeView(w, view, err)
+	h.writeView(w, r, "get", view, err)
 }
 
 func (h *Handler) add(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +72,7 @@ func (h *Handler) add(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.service.Add(r.Context(), accountID, revision, input.productID, input.quantity)
-	writeView(w, view, err)
+	h.writeView(w, r, "add", view, err)
 }
 
 func (h *Handler) setQuantity(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +96,7 @@ func (h *Handler) setQuantity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.service.SetQuantity(r.Context(), accountID, revision, id, input.quantity)
-	writeView(w, view, err)
+	h.writeView(w, r, "set_quantity", view, err)
 }
 
 func (h *Handler) remove(w http.ResponseWriter, r *http.Request) {
@@ -113,7 +119,7 @@ func (h *Handler) remove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.service.Remove(r.Context(), accountID, revision, id)
-	writeView(w, view, err)
+	h.writeView(w, r, "remove", view, err)
 }
 
 func (h *Handler) clear(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +137,7 @@ func (h *Handler) clear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.service.Clear(r.Context(), accountID, revision)
-	writeView(w, view, err)
+	h.writeView(w, r, "clear", view, err)
 }
 
 func requestAccount(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {

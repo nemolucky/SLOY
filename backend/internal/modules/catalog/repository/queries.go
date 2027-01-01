@@ -60,7 +60,7 @@ func (r *Postgres) GetAvailableProducts(ctx context.Context, ids []uuid.UUID) ([
 	// Keep the visibility probe scoped to each requested product so the batch
 	// does not need to aggregate image links across the whole catalog.
 	rows, err := db.Query(ctx, visibleProducts+`
-		SELECT p.id,p.title,p.price,p.unit,`+mainImage+`
+		SELECT p.id,btrim(p.title),p.price,p.unit,`+mainImage+`
 		FROM catalog.products p JOIN LATERAL (
 			SELECT 1 FROM visible_products v WHERE v.id=p.id LIMIT 1
 		) eligible ON true
@@ -71,7 +71,11 @@ func (r *Postgres) GetAvailableProducts(ctx context.Context, ids []uuid.UUID) ([
 	}
 	products, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.AvailableProduct, error) {
 		var p domain.AvailableProduct
-		err := row.Scan(&p.ID, &p.Title, &p.Price, &p.Unit, &p.MainImageID)
+		if err := row.Scan(&p.ID, &p.Title, &p.Price, &p.Unit, &p.MainImageID); err != nil {
+			return p, err
+		}
+		title, err := domain.NormalizeProductTitle(p.Title)
+		p.Title = title
 		return p, err
 	})
 	if err != nil {

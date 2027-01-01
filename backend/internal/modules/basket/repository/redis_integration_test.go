@@ -4,16 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
 	"maps"
 	"os"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/basket/domain"
-	"github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
 	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	client "github.com/nemolucky/SLOY/backend/pkg/redis"
 	"github.com/redis/go-redis/v9"
@@ -57,7 +58,7 @@ func expectError(t *testing.T, got, want error) {
 	}
 }
 
-func expectMutation(t *testing.T, result repository.Mutation, err error, changed bool, revision *uuid.UUID, total int) {
+func expectMutation(t *testing.T, result domain.Mutation, err error, changed bool, revision *uuid.UUID, total int) {
 	t.Helper()
 	if err != nil || result.Changed != changed || !reflect.DeepEqual(result.Basket.Revision, revision) || result.Basket.TotalQuantity() != total {
 		t.Fatalf("mutation = %+v, %v, want changed=%v revision=%v total=%d", result, err, changed, revision, total)
@@ -105,7 +106,7 @@ func TestRedisLifecycle(t *testing.T) {
 	result, err = repo.SetQuantity(ctx, account, &d, e, x, 3)
 	expectMutation(t, result, err, false, &d, 4)
 	_, err = repo.SetQuantity(ctx, account, &d, e, uuid.New(), 1)
-	expectError(t, err, repository.ErrItemNotFound)
+	expectError(t, err, domain.ErrItemNotFound)
 	result, err = repo.Remove(ctx, account, &d, e, uuid.New())
 	expectMutation(t, result, err, false, &d, 4)
 	result, err = repo.Remove(ctx, account, &d, e, x)
@@ -122,18 +123,18 @@ func TestRedisLifecycle(t *testing.T) {
 	expectError(t, err, nil)
 	cleanup, err := repo.ClearIfRevision(ctx, account, uuid.New())
 	expectError(t, err, nil)
-	if cleanup != repository.RevisionMismatch {
+	if cleanup != domain.RevisionMismatch {
 		t.Fatal(cleanup)
 	}
 	expectStored(t, read, key, &a, map[uuid.UUID]int{x: 1})
 	cleanup, err = repo.ClearIfRevision(ctx, account, a)
 	expectError(t, err, nil)
-	if cleanup != repository.Cleared {
+	if cleanup != domain.Cleared {
 		t.Fatal(cleanup)
 	}
 	cleanup, err = repo.ClearIfRevision(ctx, account, a)
 	expectError(t, err, nil)
-	if cleanup != repository.AlreadyEmpty {
+	if cleanup != domain.AlreadyEmpty {
 		t.Fatal(cleanup)
 	}
 	expectStored(t, read, key, nil, nil)
@@ -177,15 +178,15 @@ func TestRedisBoundariesAndTTL(t *testing.T) {
 	}{
 		{"get", func() error { _, err := repo.Get(ctx, account); return err }, nil},
 		{"no-op", func() error { _, err := repo.SetQuantity(ctx, account, &a, b, x, 1); return err }, nil},
-		{"conflict before no-op", func() error { _, err := repo.SetQuantity(ctx, account, nil, b, x, 1); return err }, repository.ErrRevisionConflict},
+		{"conflict before no-op", func() error { _, err := repo.SetQuantity(ctx, account, nil, b, x, 1); return err }, domain.ErrRevisionConflict},
 		{"zero", func() error { _, err := repo.Add(ctx, account, &a, b, x, 0); return err }, domain.ErrInvalidQuantity},
 		{"100", func() error { _, err := repo.Add(ctx, account, &a, b, x, 100); return err }, domain.ErrInvalidQuantity},
-		{"overflow", func() error { _, err := repo.Add(ctx, account, &a, b, x, 99); return err }, repository.ErrQuantityLimit},
-		{"nil account", func() error { _, err := repo.Add(ctx, uuid.Nil, &a, b, x, 1); return err }, repository.ErrInvalidArguments},
+		{"overflow", func() error { _, err := repo.Add(ctx, account, &a, b, x, 99); return err }, domain.ErrQuantityLimit},
+		{"nil account", func() error { _, err := repo.Add(ctx, uuid.Nil, &a, b, x, 1); return err }, domain.ErrInvalidArguments},
 		{"nil product", func() error { _, err := repo.Add(ctx, account, &a, b, uuid.Nil, 1); return err }, domain.ErrInvalidProductID},
-		{"nil expected", func() error { nilID := uuid.Nil; _, err := repo.Add(ctx, account, &nilID, b, x, 1); return err }, repository.ErrInvalidArguments},
-		{"nil candidate", func() error { _, err := repo.Add(ctx, account, &a, uuid.Nil, x, 1); return err }, repository.ErrInvalidArguments},
-		{"same candidate", func() error { _, err := repo.Add(ctx, account, &a, a, x, 1); return err }, repository.ErrInvalidArguments},
+		{"nil expected", func() error { nilID := uuid.Nil; _, err := repo.Add(ctx, account, &nilID, b, x, 1); return err }, domain.ErrInvalidArguments},
+		{"nil candidate", func() error { _, err := repo.Add(ctx, account, &a, uuid.Nil, x, 1); return err }, domain.ErrInvalidArguments},
+		{"same candidate", func() error { _, err := repo.Add(ctx, account, &a, a, x, 1); return err }, domain.ErrInvalidArguments},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			expectError(t, tt.call(), tt.want)
@@ -228,7 +229,7 @@ func TestRedisBoundariesAndTTL(t *testing.T) {
 	expectError(t, err, nil)
 	shorten()
 	_, err = repo.Add(ctx, account, &c, uuid.New(), y, 1)
-	expectError(t, err, repository.ErrProductLimit)
+	expectError(t, err, domain.ErrProductLimit)
 	after, err := read.HGetAll(ctx, key).Result()
 	expectError(t, err, nil)
 	ttl, err := read.PTTL(ctx, key).Result()
@@ -257,6 +258,9 @@ func TestRedisCorruption(t *testing.T) {
 		"100":                   {"_revision": revision.String(), product.String(): "100"},
 		"noncanonical quantity": {"_revision": revision.String(), product.String(): "01"},
 		"revision only":         {"_revision": revision.String()}, "oversized": over,
+		"oversized revision": {"_revision": strings.Repeat("a", 256), product.String(): "1"},
+		"oversized field":    {"_revision": revision.String(), strings.Repeat("a", 256): "1"},
+		"oversized quantity": {"_revision": revision.String(), product.String(): strings.Repeat("9", 256)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			account := uuid.New()
@@ -272,17 +276,17 @@ func TestRedisCorruption(t *testing.T) {
 			before, err := read.Dump(ctx, key).Result()
 			expectError(t, err, nil)
 			_, err = repo.Get(ctx, account)
-			expectError(t, err, repository.ErrCorruptedBasket)
+			expectError(t, err, domain.ErrCorruptedBasket)
 			_, err = repo.Add(ctx, account, &revision, uuid.New(), product, 1)
-			expectError(t, err, repository.ErrCorruptedBasket)
+			expectError(t, err, domain.ErrCorruptedBasket)
 			_, err = repo.SetQuantity(ctx, account, &revision, uuid.New(), product, 2)
-			expectError(t, err, repository.ErrCorruptedBasket)
+			expectError(t, err, domain.ErrCorruptedBasket)
 			_, err = repo.Remove(ctx, account, &revision, uuid.New(), product)
-			expectError(t, err, repository.ErrCorruptedBasket)
+			expectError(t, err, domain.ErrCorruptedBasket)
 			_, err = repo.Clear(ctx, account, &revision)
-			expectError(t, err, repository.ErrCorruptedBasket)
+			expectError(t, err, domain.ErrCorruptedBasket)
 			_, err = repo.ClearIfRevision(ctx, account, revision)
-			expectError(t, err, repository.ErrCorruptedBasket)
+			expectError(t, err, domain.ErrCorruptedBasket)
 			after, err := read.Dump(ctx, key).Result()
 			expectError(t, err, nil)
 			ttl, err := read.PTTL(ctx, key).Result()
@@ -333,10 +337,10 @@ func TestRedisConcurrency(t *testing.T) {
 				case "clear":
 					_, err = repo.Clear(ctx, account, &revision)
 				case "cleanup":
-					var outcome repository.CleanupResult
+					var outcome domain.CleanupResult
 					outcome, err = repo.ClearIfRevision(ctx, account, revision)
-					if err == nil && outcome == repository.RevisionMismatch {
-						err = repository.ErrRevisionConflict
+					if err == nil && outcome == domain.RevisionMismatch {
+						err = domain.ErrRevisionConflict
 					}
 				}
 				results <- err
@@ -345,8 +349,8 @@ func TestRedisConcurrency(t *testing.T) {
 			go run(pair[1])
 			close(start)
 			first, second := <-results, <-results
-			firstWon := first == nil && errors.Is(second, repository.ErrRevisionConflict)
-			secondWon := second == nil && errors.Is(first, repository.ErrRevisionConflict)
+			firstWon := first == nil && errors.Is(second, domain.ErrRevisionConflict)
+			secondWon := second == nil && errors.Is(first, domain.ErrRevisionConflict)
 			if !firstWon && !secondWon {
 				t.Fatalf("race outcomes = %v, %v", first, second)
 			}
@@ -361,7 +365,7 @@ func TestRedisConcurrency(t *testing.T) {
 				_, err := repo.Add(ctx, account, nil, next, y, 1)
 				expectError(t, err, nil)
 				outcome, err := repo.ClearIfRevision(ctx, account, revision)
-				if err != nil || outcome != repository.RevisionMismatch {
+				if err != nil || outcome != domain.RevisionMismatch {
 					t.Fatalf("cleanup of replaced revision: %v %v", outcome, err)
 				}
 			}

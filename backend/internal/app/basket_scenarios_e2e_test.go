@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	basketrepo "github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
 	"net/http"
 	"reflect"
 	"strings"
@@ -11,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/usecase"
 	basketdomain "github.com/nemolucky/SLOY/backend/internal/modules/basket/domain"
-	basketrepo "github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
 	basket "github.com/nemolucky/SLOY/backend/internal/modules/basket/usecase"
 	cookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
 	"github.com/nemolucky/SLOY/backend/internal/transport/httpdto"
@@ -171,22 +172,22 @@ func testBasketAccounts(t *testing.T, e *e2eAPI, d basketCatalogData, anonymizer
 		t.Fatal("snapshot modified stored quantities")
 	}
 	_, err = e.basket.GetSnapshot(e.ctx, restored.account.ID, snap.Revision)
-	assertBasketError(t, err, basketrepo.ErrRevisionConflict)
+	assertBasketError(t, err, basketdomain.ErrRevisionConflict)
 	after := readBasketRedis(t, e, restored.account.ID)
 	outcome, err := e.basket.ClearIfRevision(e.ctx, restored.account.ID, snap.Revision)
 	mustE2E(t, err)
-	if outcome != basketrepo.RevisionMismatch {
+	if outcome != basketdomain.RevisionMismatch {
 		t.Fatal(outcome)
 	}
 	assertBasketUnchanged(t, after, readBasketRedis(t, e, restored.account.ID))
 	outcome, err = e.basket.ClearIfRevision(e.ctx, restored.account.ID, *newView.Revision)
 	mustE2E(t, err)
-	if outcome != basketrepo.Cleared {
+	if outcome != basketdomain.Cleared {
 		t.Fatal(outcome)
 	}
 	outcome, err = e.basket.ClearIfRevision(e.ctx, restored.account.ID, *newView.Revision)
 	mustE2E(t, err)
-	if outcome != basketrepo.AlreadyEmpty {
+	if outcome != basketdomain.AlreadyEmpty {
 		t.Fatal(outcome)
 	}
 	_, err = e.basket.GetSnapshot(e.ctx, restored.account.ID, *newView.Revision)
@@ -232,21 +233,29 @@ func testBasketGuards(t *testing.T, e *e2eAPI, d basketCatalogData) {
 	// Preserve the real session while exercising a revoked-session schedule.
 	revokedKey := sessionKey + ":basket-fixture"
 	for _, req := range []basketRequest{getBasket(), addBasketItem(d.x, 1), setBasketItem(d.x, 2), removeBasketItem(d.x), clearBasket()} {
-		check := func(client *http.Client, in e2eRequest, status int, code string) {
+		check := func(t *testing.T, client *http.Client, in e2eRequest, status int, code string) {
 			t.Helper()
 			expectHTTP(t, e.request(t, client, req.method, req.path, in), status, code)
 			assertBasketUnchanged(t, before, readBasketRedis(t, e, a.account.ID))
 		}
 		in := basketInput(req, a, current.expected())
-		check(raw, in, 401, "unauthorized")
+		check(t, raw, in, 401, "unauthorized")
 		for _, token := range []string{"bad-token", string(pair.AccessToken)} {
 			in.cookies = []*http.Cookie{{Name: cookies.AccessCookieName, Value: token}}
-			check(raw, in, 401, "unauthorized")
+			check(t, raw, in, 401, "unauthorized")
 		}
 		in.cookies = nil
-		mustE2E(t, e.redis.Rename(e.ctx, sessionKey, revokedKey).Err())
-		check(a.client, in, 401, "unauthorized")
-		mustE2E(t, e.redis.Rename(e.ctx, revokedKey, sessionKey).Err())
+		t.Run(req.method+"/"+req.path+"/revoked", func(t *testing.T) {
+			mustE2E(t, e.redis.Rename(e.ctx, sessionKey, revokedKey).Err())
+			t.Cleanup(func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if err := e.redis.Rename(ctx, revokedKey, sessionKey).Err(); err != nil {
+					t.Errorf("restore session fixture: %v", err)
+				}
+			})
+			check(t, a.client, in, 401, "unauthorized")
+		})
 		for _, change := range []struct {
 			set, reset, code string
 			status           int
@@ -254,24 +263,31 @@ func testBasketGuards(t *testing.T, e *e2eAPI, d basketCatalogData) {
 			{"status='blocked'", "status='active'", "account_forbidden", 403},
 			{"deleted_at=now()", "deleted_at=NULL", "unauthorized", 401},
 		} {
-			_, err := e.pool.Exec(e.ctx, "UPDATE auth.accounts SET "+change.set+" WHERE id=$1", a.account.ID)
-			mustE2E(t, err)
-			check(a.client, in, change.status, change.code)
-			_, err = e.pool.Exec(e.ctx, "UPDATE auth.accounts SET "+change.reset+" WHERE id=$1", a.account.ID)
-			mustE2E(t, err)
+			t.Run(req.method+"/"+req.path+"/"+change.set, func(t *testing.T) {
+				_, err := e.pool.Exec(e.ctx, "UPDATE auth.accounts SET "+change.set+" WHERE id=$1", a.account.ID)
+				mustE2E(t, err)
+				t.Cleanup(func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					if _, err := e.pool.Exec(ctx, "UPDATE auth.accounts SET "+change.reset+" WHERE id=$1", a.account.ID); err != nil {
+						t.Errorf("restore account fixture: %v", err)
+					}
+				})
+				check(t, a.client, in, change.status, change.code)
+			})
 		}
 		if req.method == "GET" {
-			check(a.client, in, 200, "")
+			check(t, a.client, in, 200, "")
 			continue
 		}
 		for _, csrf := range []string{"", "bad", b.csrf} {
 			in.csrf = csrf
-			check(a.client, in, 403, "csrf_invalid")
+			check(t, a.client, in, 403, "csrf_invalid")
 		}
 		in.csrf = a.csrf
 		for _, origin := range []string{"", "null", "https://untrusted.example"} {
 			in.origin = origin
-			check(a.client, in, 403, "origin_not_allowed")
+			check(t, a.client, in, 403, "origin_not_allowed")
 		}
 		in.origin = ""
 		in.headers.Set("Referer", allowedOrigin+"/cart")
@@ -340,6 +356,8 @@ func testBasketLimits(t *testing.T, e *e2eAPI, d basketCatalogData) {
 
 func testBasketCatalogHTTP(t *testing.T, e *e2eAPI, d basketCatalogData) {
 	a := basketRegister(t, e)
+	d.root = d.admin.newCategory(t, "Basket parity root", nil).ID
+	d.leaf = d.admin.newCategory(t, "Basket parity leaf", &d.root).ID
 	hiddenRoot := d.admin.newCategory(t, "Basket hidden root", nil).ID
 	hiddenLeaf := d.admin.newCategory(t, "Basket hidden leaf", &hiddenRoot).ID
 	inactive := d.admin.newCategory(t, "Basket inactive", nil).ID
@@ -372,6 +390,22 @@ func testBasketCatalogHTTP(t *testing.T, e *e2eAPI, d basketCatalogData) {
 		item.UnitPrice == nil || *item.UnitPrice != 71 || item.TotalPrice == nil || *item.TotalPrice != 142 ||
 		item.ImageID == nil || *item.ImageID != newImage || changed.expected() != view.expected() {
 		t.Fatalf("stale projection: %+v", item)
+	}
+	assertBasketUnchanged(t, before, readBasketRedis(t, e, a.account.ID))
+	// A historical padded title still satisfies the shared public predicate.
+	title := strings.Repeat("🎂", 200)
+	rawTitle := strings.Repeat(" ", 100) + title + strings.Repeat(" ", 100)
+	_, err = e.pool.Exec(e.ctx, "UPDATE catalog.products SET title=$1 WHERE id=$2", rawTitle, mixed)
+	mustE2E(t, err)
+	public := catalogDecode[catalogProduct](t, d.admin.readPublic(t, "/products/"+mixed.String()), 200)
+	if public.Title != rawTitle {
+		t.Fatal("public projection no longer returns the stored title")
+	}
+	reply := basketCall(t, e, a, getBasket(), "")
+	normalized := basketOK(t, reply)
+	assertBasketView(t, e, a, normalized, kopecks(142), nil, map[uuid.UUID]int{mixed: 2})
+	if len(title) != 800 || len(reply.body) >= 2048 || normalized.Items[0].Title == nil || *normalized.Items[0].Title != title {
+		t.Fatal("Basket did not return the normalized 200-rune title within the byte budget")
 	}
 	assertBasketUnchanged(t, before, readBasketRedis(t, e, a.account.ID))
 	hide := func() basketHTTPView {
@@ -455,6 +489,9 @@ func testBasketCorruption(t *testing.T, e *e2eAPI, d basketCatalogData) {
 		{"bad product", map[string]string{"_revision": rev, "bad": "1"}},
 		{"bad quantity", map[string]string{"_revision": rev, d.x.String(): "bad"}},
 		{"above limit", map[string]string{"_revision": rev, d.x.String(): "100"}},
+		{"oversized revision", map[string]string{"_revision": strings.Repeat("a", 256), d.x.String(): "1"}},
+		{"oversized product field", map[string]string{"_revision": rev, strings.Repeat("a", 256): "1"}},
+		{"oversized quantity", map[string]string{"_revision": rev, d.x.String(): strings.Repeat("9", 256)}},
 		{"too many", many}, {"missing TTL", valid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -474,7 +511,7 @@ func testBasketCorruption(t *testing.T, e *e2eAPI, d basketCatalogData) {
 			for _, req := range []basketRequest{getBasket(), addBasketItem(d.x, 1), clearBasket()} {
 				res := basketCall(t, e, b, req, rev)
 				expectHTTP(t, res, 500, "basket_corrupted")
-				if strings.Contains(string(res.body), key) || strings.Contains(string(res.body), "sensitive-fixture") {
+				if strings.Contains(string(res.body), key) || strings.Contains(string(res.body), "sensitive-fixture") || strings.Contains(string(res.body), strings.Repeat("a", 256)) || strings.Contains(string(res.body), strings.Repeat("9", 256)) {
 					t.Fatal("internal Redis state leaked")
 				}
 			}

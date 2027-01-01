@@ -56,7 +56,7 @@ func testRouterWithBasket(t *testing.T, auth routeAuth, accounts accountshttp.Us
 	return newRouter(readiness, &authHTTP{
 		handler: authhttp.NewHandler(auth, cookies), requireOrigin: middleware.RequireOrigin([]string{allowedOrigin}),
 		authenticate: middleware.Authenticate(auth, cookies), requireCSRF: middleware.RequireCSRF(auth),
-	}, accountshttp.NewHandler(accounts, auth, cookies), usershttp.NewHandler(&routeFixture{}), imageshttp.NewHandler(nil, slog.Default()), cataloghttp.NewHandler(nil, nil, 1024, 1, slog.Default()), baskethttp.NewHandler(basket), nil)
+	}, accountshttp.NewHandler(accounts, auth, cookies), usershttp.NewHandler(&routeFixture{}), imageshttp.NewHandler(nil, slog.Default()), cataloghttp.NewHandler(nil, nil, 1024, 1, slog.Default()), baskethttp.NewHandler(basket, slog.Default()), nil)
 }
 
 type routeFixture struct {

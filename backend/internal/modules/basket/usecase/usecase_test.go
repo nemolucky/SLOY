@@ -5,11 +5,11 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/basket/domain"
-	"github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
 	"github.com/nemolucky/SLOY/backend/internal/modules/basket/usecase"
 )
 
@@ -27,9 +27,9 @@ type repoStub struct {
 	getErr      error
 	gets        int
 	writes      []write
-	result      repository.Mutation
+	result      domain.Mutation
 	writeErr    error
-	cleanup     repository.CleanupResult
+	cleanup     domain.CleanupResult
 	cleanupErr  error
 	deletionErr error
 	deleted     []uuid.UUID
@@ -53,28 +53,28 @@ func (r *repoStub) Get(_ context.Context, id uuid.UUID) (domain.Basket, error) {
 	return r.basket, r.getErr
 }
 
-func (r *repoStub) record(w write) (repository.Mutation, error) {
+func (r *repoStub) record(w write) (domain.Mutation, error) {
 	r.writes = append(r.writes, w)
 	return r.result, r.writeErr
 }
 
-func (r *repoStub) Add(_ context.Context, id uuid.UUID, expected *uuid.UUID, candidate, product uuid.UUID, qty int) (repository.Mutation, error) {
+func (r *repoStub) Add(_ context.Context, id uuid.UUID, expected *uuid.UUID, candidate, product uuid.UUID, qty int) (domain.Mutation, error) {
 	return r.record(write{"add", id, expected, candidate, product, qty})
 }
 
-func (r *repoStub) SetQuantity(_ context.Context, id uuid.UUID, expected *uuid.UUID, candidate, product uuid.UUID, qty int) (repository.Mutation, error) {
+func (r *repoStub) SetQuantity(_ context.Context, id uuid.UUID, expected *uuid.UUID, candidate, product uuid.UUID, qty int) (domain.Mutation, error) {
 	return r.record(write{"set", id, expected, candidate, product, qty})
 }
 
-func (r *repoStub) Remove(_ context.Context, id uuid.UUID, expected *uuid.UUID, candidate, product uuid.UUID) (repository.Mutation, error) {
+func (r *repoStub) Remove(_ context.Context, id uuid.UUID, expected *uuid.UUID, candidate, product uuid.UUID) (domain.Mutation, error) {
 	return r.record(write{"remove", id, expected, candidate, product, 0})
 }
 
-func (r *repoStub) Clear(_ context.Context, id uuid.UUID, expected *uuid.UUID) (repository.Mutation, error) {
+func (r *repoStub) Clear(_ context.Context, id uuid.UUID, expected *uuid.UUID) (domain.Mutation, error) {
 	return r.record(write{op: "clear", account: id, expected: expected})
 }
 
-func (r *repoStub) ClearIfRevision(_ context.Context, id, revision uuid.UUID) (repository.CleanupResult, error) {
+func (r *repoStub) ClearIfRevision(_ context.Context, id, revision uuid.UUID) (domain.CleanupResult, error) {
 	if id != account {
 		panic("unexpected account ID")
 	}
@@ -163,7 +163,7 @@ func TestGet(t *testing.T) {
 		{name: "all unavailable", basket: one(&rev, 2), reply: []catalogReply{products()},
 			quantity: 2, blockers: []usecase.Blocker{usecase.UnavailableItems}},
 		{name: "Catalog failure", basket: one(&rev, 2), reply: []catalogReply{{err: errOutage}}, wantErr: usecase.ErrCatalogUnavailable},
-		{name: "Redis failure", getErr: repository.ErrRedisUnavailable, wantErr: repository.ErrRedisUnavailable},
+		{name: "Redis failure", getErr: domain.ErrRedisUnavailable, wantErr: domain.ErrRedisUnavailable},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := &repoStub{basket: tt.basket, getErr: tt.getErr}
@@ -220,6 +220,7 @@ func TestInvalidCatalogProjection(t *testing.T) {
 		{name: "zero price", product: available(x, 0)},
 		{name: "too large price", product: available(x, 1<<53)},
 		{name: "bad unit", product: usecase.AvailableProduct{ID: x, Title: "Cake", UnitPrice: 1, Unit: "kg", MainImageID: good.MainImageID}},
+		{name: "oversized projection", product: usecase.AvailableProduct{ID: x, Title: strings.Repeat("a", 201), UnitPrice: 1, Unit: "piece", MainImageID: good.MainImageID}},
 		{name: "missing title", product: usecase.AvailableProduct{ID: x, UnitPrice: 1, Unit: "set", MainImageID: good.MainImageID}},
 		{name: "missing image", product: usecase.AvailableProduct{ID: x, Title: "Cake", UnitPrice: 1, Unit: "set"}},
 	} {
@@ -247,14 +248,14 @@ func TestAdd(t *testing.T) {
 		{name: "unavailable", qty: 2, replies: []catalogReply{products()}, wantErr: usecase.ErrProductUnavailable},
 		{name: "invalid quantity", qty: 0, wantErr: domain.ErrInvalidQuantity},
 		{name: "preflight outage", qty: 2, replies: []catalogReply{{err: errOutage}}, wantErr: usecase.ErrCatalogUnavailable},
-		{name: "conflict", qty: 2, replies: []catalogReply{good}, write: true, writeErr: repository.ErrRevisionConflict, wantErr: repository.ErrRevisionConflict},
-		{name: "distinct limit", qty: 2, replies: []catalogReply{good}, write: true, writeErr: repository.ErrProductLimit, wantErr: repository.ErrProductLimit},
-		{name: "quantity limit", qty: 2, replies: []catalogReply{good}, write: true, writeErr: repository.ErrQuantityLimit, wantErr: repository.ErrQuantityLimit},
-		{name: "unknown", qty: 2, replies: []catalogReply{good}, write: true, writeErr: repository.ErrMutationUnknown, wantErr: repository.ErrMutationUnknown},
+		{name: "conflict", qty: 2, replies: []catalogReply{good}, write: true, writeErr: domain.ErrRevisionConflict, wantErr: domain.ErrRevisionConflict},
+		{name: "distinct limit", qty: 2, replies: []catalogReply{good}, write: true, writeErr: domain.ErrProductLimit, wantErr: domain.ErrProductLimit},
+		{name: "quantity limit", qty: 2, replies: []catalogReply{good}, write: true, writeErr: domain.ErrQuantityLimit, wantErr: domain.ErrQuantityLimit},
+		{name: "unknown", qty: 2, replies: []catalogReply{good}, write: true, writeErr: domain.ErrMutationUnknown, wantErr: domain.ErrMutationUnknown},
 		{name: "committed with enrichment failure", qty: 2, replies: []catalogReply{good, {err: errOutage}}, write: true, wantErr: usecase.ErrCatalogUnavailable, committed: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			repo := &repoStub{writeErr: tt.writeErr, result: repository.Mutation{Basket: one(&nextRev, 2), Changed: true}}
+			repo := &repoStub{writeErr: tt.writeErr, result: domain.Mutation{Basket: one(&nextRev, 2), Changed: true}}
 			catalog := &catalogStub{replies: tt.replies}
 			view, err := usecase.New(repo, catalog).Add(t.Context(), account, &rev, x, tt.qty)
 			assertError(t, err, tt.wantErr)
@@ -298,11 +299,11 @@ func TestSetQuantity(t *testing.T) {
 		{name: "increase unavailable", qty: 3, current: one(&rev, 2), replies: []catalogReply{products()}, wantErr: usecase.ErrProductUnavailable},
 		{name: "decrease unavailable", qty: 1, current: one(&rev, 2), replies: []catalogReply{products()}, write: true},
 		{name: "same quantity", qty: 2, current: one(&rev, 2), replies: []catalogReply{good}, write: true},
-		{name: "missing item", qty: 2, current: stored(&rev, domain.Item{ProductID: y, Quantity: 1}), wantErr: repository.ErrItemNotFound},
+		{name: "missing item", qty: 2, current: stored(&rev, domain.Item{ProductID: y, Quantity: 1}), wantErr: domain.ErrItemNotFound},
 		{name: "invalid quantity", qty: 0, wantErr: domain.ErrInvalidQuantity},
-		{name: "stale revision", qty: 2, current: one(&nextRev, 2), wantErr: repository.ErrRevisionConflict},
-		{name: "mutation between Get and Set", qty: 3, current: one(&rev, 2), replies: []catalogReply{good}, write: true, writeErr: repository.ErrRevisionConflict, wantErr: repository.ErrRevisionConflict},
-		{name: "atomic CAS also on no-op", qty: 2, current: one(&rev, 2), write: true, writeErr: repository.ErrRevisionConflict, wantErr: repository.ErrRevisionConflict},
+		{name: "stale revision", qty: 2, current: one(&nextRev, 2), wantErr: domain.ErrRevisionConflict},
+		{name: "mutation between Get and Set", qty: 3, current: one(&rev, 2), replies: []catalogReply{good}, write: true, writeErr: domain.ErrRevisionConflict, wantErr: domain.ErrRevisionConflict},
+		{name: "atomic CAS also on no-op", qty: 2, current: one(&rev, 2), write: true, writeErr: domain.ErrRevisionConflict, wantErr: domain.ErrRevisionConflict},
 		{name: "confirmed no-op with unavailable view", qty: 2, current: one(&rev, 2), replies: []catalogReply{{err: errOutage}}, write: true, wantErr: usecase.ErrCatalogUnavailable},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -311,7 +312,7 @@ func TestSetQuantity(t *testing.T) {
 			if changed {
 				snapshot.Revision = &nextRev
 			}
-			repo := &repoStub{basket: tt.current, writeErr: tt.writeErr, result: repository.Mutation{Basket: snapshot, Changed: changed}}
+			repo := &repoStub{basket: tt.current, writeErr: tt.writeErr, result: domain.Mutation{Basket: snapshot, Changed: changed}}
 			catalog := &catalogStub{replies: tt.replies}
 			view, err := usecase.New(repo, catalog).SetQuantity(t.Context(), account, &rev, x, tt.qty)
 			assertError(t, err, tt.wantErr)
@@ -343,18 +344,18 @@ func TestRemoveAndClear(t *testing.T) {
 		name     string
 		op       string
 		expected *uuid.UUID
-		result   repository.Mutation
+		result   domain.Mutation
 		replies  []catalogReply
 		writeErr error
 	}{
-		{name: "remove available", op: "remove", expected: &rev, result: repository.Mutation{Changed: true, Basket: stored(&nextRev, domain.Item{ProductID: y, Quantity: 1})}, replies: []catalogReply{products(available(y, 20))}},
-		{name: "remove with unavailable remaining", op: "remove", expected: &rev, result: repository.Mutation{Changed: true, Basket: stored(&nextRev, domain.Item{ProductID: y, Quantity: 1})}, replies: []catalogReply{products()}},
-		{name: "remove missing", op: "remove", expected: &rev, result: repository.Mutation{Basket: stored(&rev, domain.Item{ProductID: y, Quantity: 1})}, replies: []catalogReply{products()}},
-		{name: "remove last", op: "remove", expected: &rev, result: repository.Mutation{Changed: true}},
-		{name: "remove conflict", op: "remove", expected: &rev, writeErr: repository.ErrRevisionConflict},
-		{name: "clear nonempty", op: "clear", expected: &rev, result: repository.Mutation{Changed: true}},
+		{name: "remove available", op: "remove", expected: &rev, result: domain.Mutation{Changed: true, Basket: stored(&nextRev, domain.Item{ProductID: y, Quantity: 1})}, replies: []catalogReply{products(available(y, 20))}},
+		{name: "remove with unavailable remaining", op: "remove", expected: &rev, result: domain.Mutation{Changed: true, Basket: stored(&nextRev, domain.Item{ProductID: y, Quantity: 1})}, replies: []catalogReply{products()}},
+		{name: "remove missing", op: "remove", expected: &rev, result: domain.Mutation{Basket: stored(&rev, domain.Item{ProductID: y, Quantity: 1})}, replies: []catalogReply{products()}},
+		{name: "remove last", op: "remove", expected: &rev, result: domain.Mutation{Changed: true}},
+		{name: "remove conflict", op: "remove", expected: &rev, writeErr: domain.ErrRevisionConflict},
+		{name: "clear nonempty", op: "clear", expected: &rev, result: domain.Mutation{Changed: true}},
 		{name: "clear empty", op: "clear"},
-		{name: "clear conflict", op: "clear", expected: &rev, writeErr: repository.ErrRevisionConflict},
+		{name: "clear conflict", op: "clear", expected: &rev, writeErr: domain.ErrRevisionConflict},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := &repoStub{result: tt.result, writeErr: tt.writeErr}
@@ -393,11 +394,11 @@ func TestCheckoutSnapshotAndCleanup(t *testing.T) {
 		t.Fatalf("snapshot not independent: %+v", snapshot)
 	}
 	_, err = u.GetSnapshot(t.Context(), account, nextRev)
-	assertError(t, err, repository.ErrRevisionConflict)
+	assertError(t, err, domain.ErrRevisionConflict)
 	repo.basket = domain.Basket{}
 	_, err = u.GetSnapshot(t.Context(), account, rev)
 	assertError(t, err, usecase.ErrEmptyBasket)
-	for _, want := range []repository.CleanupResult{repository.Cleared, repository.AlreadyEmpty, repository.RevisionMismatch} {
+	for _, want := range []domain.CleanupResult{domain.Cleared, domain.AlreadyEmpty, domain.RevisionMismatch} {
 		repo.cleanup = want
 		got, err := u.ClearIfRevision(t.Context(), account, rev)
 		assertError(t, err, nil)
@@ -406,9 +407,9 @@ func TestCheckoutSnapshotAndCleanup(t *testing.T) {
 		}
 	}
 	repo.cleanup = 0
-	repo.cleanupErr = repository.ErrRedisUnavailable
+	repo.cleanupErr = domain.ErrRedisUnavailable
 	_, err = u.ClearIfRevision(t.Context(), account, rev)
-	assertError(t, err, repository.ErrRedisUnavailable)
+	assertError(t, err, domain.ErrRedisUnavailable)
 	if !slices.Equal(repo.ordered, []uuid.UUID{rev, rev, rev, rev}) || len(repo.deleted) != 0 {
 		t.Fatalf("unexpected cleanup arguments: %v, %v", repo.ordered, repo.deleted)
 	}
@@ -456,9 +457,9 @@ func TestRejectInvalidArgumentsBeforeIO(t *testing.T) {
 	ctx := t.Context()
 	nilRevision := uuid.Nil
 	_, err := u.Get(ctx, uuid.Nil)
-	assertError(t, err, usecase.ErrInvalidArguments)
+	assertError(t, err, domain.ErrInvalidArguments)
 	_, err = u.Add(ctx, account, &nilRevision, x, 1)
-	assertError(t, err, usecase.ErrInvalidArguments)
+	assertError(t, err, domain.ErrInvalidArguments)
 	_, err = u.Add(ctx, account, nil, uuid.Nil, 1)
 	assertError(t, err, domain.ErrInvalidProductID)
 	_, err = u.SetQuantity(ctx, account, &rev, x, 100)
@@ -466,12 +467,12 @@ func TestRejectInvalidArgumentsBeforeIO(t *testing.T) {
 	_, err = u.Remove(ctx, account, &rev, uuid.Nil)
 	assertError(t, err, domain.ErrInvalidProductID)
 	_, err = u.Clear(ctx, account, &nilRevision)
-	assertError(t, err, usecase.ErrInvalidArguments)
+	assertError(t, err, domain.ErrInvalidArguments)
 	_, err = u.GetSnapshot(ctx, account, uuid.Nil)
-	assertError(t, err, usecase.ErrInvalidArguments)
+	assertError(t, err, domain.ErrInvalidArguments)
 	_, err = u.ClearIfRevision(ctx, account, uuid.Nil)
-	assertError(t, err, usecase.ErrInvalidArguments)
-	assertError(t, u.DeleteAnonymizedAccountBasket(ctx, uuid.Nil), usecase.ErrInvalidArguments)
+	assertError(t, err, domain.ErrInvalidArguments)
+	assertError(t, u.DeleteAnonymizedAccountBasket(ctx, uuid.Nil), domain.ErrInvalidArguments)
 	if repo.gets != 0 || len(repo.writes) != 0 || len(repo.deleted) != 0 || len(repo.ordered) != 0 || len(catalog.calls) != 0 {
 		t.Fatal("invalid input reached a dependency")
 	}

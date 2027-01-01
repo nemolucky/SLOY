@@ -67,7 +67,7 @@ func assembleApplication(cfg config.Config, deps *shared.Shared, provider *mail.
 		return nil, fmt.Errorf("wire Basket repository: %w", err)
 	}
 	basketService := basket.New(basketRepo, basketCatalog{lookup: catalogService.GetAvailableProducts})
-	basketHandler := baskethttp.NewHandler(basketService)
+	basketHandler := baskethttp.NewHandler(basketService, log)
 	catalogHandler := cataloghttp.NewHandler(catalogService, images, cfg.Images.MaxSizeBytes, cfg.Images.MaxConcurrentProcessing, log)
 	readiness := func(ctx context.Context) error { return deps.Ready(ctx, cfg.S3.Bucket) }
 	return &application{

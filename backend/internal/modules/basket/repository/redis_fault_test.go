@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	domain "github.com/nemolucky/SLOY/backend/internal/modules/basket/domain"
 	"io"
 	"net"
 	"os"
@@ -12,7 +13,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
 	"github.com/nemolucky/SLOY/backend/internal/testutil"
 	client "github.com/nemolucky/SLOY/backend/pkg/redis"
 )
@@ -41,7 +41,7 @@ func TestRedisLostReplyEmptyABA(t *testing.T) {
 			write.AddHook(hook)
 			repo := newRepository(t, read, write, 3*time.Second)
 			_, err := repo.Add(ctx, account, nil, candidate, product, 1)
-			expectError(t, err, repository.ErrMutationUnknown)
+			expectError(t, err, domain.ErrMutationUnknown)
 			expectError(t, err, io.EOF)
 			select {
 			case err := <-hook.Observed():
@@ -88,7 +88,7 @@ func TestRedisColdCacheAndNetwork(t *testing.T) {
 	t.Cleanup(func() { _ = unavailable.Close() })
 	outage := newRepository(t, read, unavailable, time.Second)
 	_, err = outage.Add(ctx, account, nil, uuid.New(), product, 1)
-	expectError(t, err, repository.ErrRedisUnavailable)
+	expectError(t, err, domain.ErrRedisUnavailable)
 
 	write := client.NewMutationClient(client.Config{Addr: read.Options().Addr})
 	t.Cleanup(func() { _ = write.Close() })
@@ -96,7 +96,7 @@ func TestRedisColdCacheAndNetwork(t *testing.T) {
 	bounded := newRepository(t, read, write, 30*time.Millisecond)
 	expectError(t, read.Do(ctx, "CLIENT", "PAUSE", 150, "ALL").Err(), nil)
 	_, err = bounded.Add(ctx, uuid.New(), nil, uuid.New(), product, 1)
-	expectError(t, err, repository.ErrMutationUnknown)
+	expectError(t, err, domain.ErrMutationUnknown)
 	var timeout net.Error
 	isTimeout := errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout())
 	if !isTimeout {
@@ -197,7 +197,7 @@ func TestRedisRecoveryAfterRestart(t *testing.T) {
 	basket := empty
 	next := uuid.New()
 	result, err := repo.Add(ctx, account, basket.Revision, next, product, 1)
-	if errors.Is(err, repository.ErrMutationUnknown) {
+	if errors.Is(err, domain.ErrMutationUnknown) {
 		basket, err = repo.Get(ctx, account)
 		expectError(t, err, nil)
 		if basket.Revision != nil && *basket.Revision == next {

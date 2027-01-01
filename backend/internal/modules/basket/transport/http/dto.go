@@ -138,9 +138,13 @@ type itemResponse struct {
 	IsAvailable bool       `json:"is_available"`
 }
 
-func writeView(w http.ResponseWriter, view usecase.View, err error) {
+func (h *Handler) writeView(w http.ResponseWriter, r *http.Request, operation string, view usecase.View, err error) {
 	if err != nil {
-		writeError(w, err)
+		status, code, message := errorResponse(err)
+		if status >= 500 {
+			h.logFailure(r, operation, code)
+		}
+		httpresponse.Error(w, status, code, message)
 		return
 	}
 	items := make([]itemResponse, 0, len(view.Items))

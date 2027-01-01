@@ -2,13 +2,13 @@ package repository_test
 
 import (
 	"errors"
+	"github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/basket/domain"
-	"github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
 )
 
 const (
@@ -84,7 +84,7 @@ func TestDecodeCorruptedHash(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := repository.DecodeHash(tt.fields); !errors.Is(err, repository.ErrCorruptedBasket) {
+			if _, err := repository.DecodeHash(tt.fields); !errors.Is(err, domain.ErrCorruptedBasket) {
 				t.Fatalf("DecodeHash() error = %v, want ErrCorruptedBasket", err)
 			}
 		})

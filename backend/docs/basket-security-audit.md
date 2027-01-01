@@ -130,3 +130,7 @@ Module versions include pgx v5.9.2, go-redis v9.17.2, google/uuid v1.6.0 and chi
 1. Before public production rollout, establish and test capacity/admission, deadline and failure policies for the shared services.
 2. In the next remediation stage, address stored byte limits and validation, then improve safe operational diagnostics and run targeted regressions.
 3. Before Orders or strict privacy integrations, specify durable reconciliation and after-commit cleanup ownership. Preserve the existing CAS and no-replay behavior.
+
+## 9. Remediation · 27.10.1
+
+The initial findings and evidence above are retained. BSK-SA-01 is Deferred and remains a production blocker. BSK-SA-02 is Partially Fixed because HGETALL still materializes stored bytes. BSK-SA-03 is Fixed for Basket output. BSK-SA-04 is Fixed for bounded server diagnostics, with deployment monitoring still pending. [Remediation evidence](basket-audit-remediation.md)

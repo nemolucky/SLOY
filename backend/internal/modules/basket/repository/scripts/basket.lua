@@ -11,7 +11,7 @@ local function valid_uuid(value)
 end
 
 local function valid_quantity(value)
-    if not value:match('^[1-9][0-9]*$') or #value > #ARGV[5] then return false end
+    if #value > #ARGV[5] or not value:match('^[1-9][0-9]*$') then return false end
     local number = tonumber(value)
     return number >= min_quantity and number <= max_quantity
 end

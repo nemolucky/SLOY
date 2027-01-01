@@ -1,20 +1,22 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	chimiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/basket/domain"
-	"github.com/nemolucky/SLOY/backend/internal/modules/basket/repository"
 	"github.com/nemolucky/SLOY/backend/internal/modules/basket/usecase"
 	"github.com/nemolucky/SLOY/backend/internal/transport/http/middleware"
 )
@@ -79,7 +81,7 @@ func fixtureRequest(method, path, body string, revisions ...string) *http.Reques
 
 func serve(s *basketStub, req *http.Request) *httptest.ResponseRecorder {
 	router := chi.NewRouter()
-	h := NewHandler(s)
+	h := NewHandler(s, slog.Default())
 	h.RegisterReadRoutes(router)
 	h.RegisterMutationRoutes(router)
 	w := httptest.NewRecorder()
@@ -261,21 +263,21 @@ func TestBasketErrorMapping(t *testing.T) {
 		status int
 		code   string
 	}{
-		{usecase.ErrInvalidArguments, 400, "invalid_request"},
+		{domain.ErrInvalidArguments, 400, "invalid_request"},
 		{domain.ErrInvalidProductID, 400, "invalid_product_id"},
 		{domain.ErrInvalidQuantity, 400, "invalid_quantity"},
-		{repository.ErrItemNotFound, 404, "basket_item_not_found"},
-		{repository.ErrRevisionConflict, 409, "basket_revision_conflict"},
-		{repository.ErrQuantityLimit, 409, "basket_quantity_limit_exceeded"},
-		{repository.ErrProductLimit, 409, "basket_product_limit_exceeded"},
+		{domain.ErrItemNotFound, 404, "basket_item_not_found"},
+		{domain.ErrRevisionConflict, 409, "basket_revision_conflict"},
+		{domain.ErrQuantityLimit, 409, "basket_quantity_limit_exceeded"},
+		{domain.ErrProductLimit, 409, "basket_product_limit_exceeded"},
 		{usecase.ErrProductUnavailable, 409, "product_unavailable"},
-		{repository.ErrCorruptedBasket, 500, "basket_corrupted"},
+		{domain.ErrCorruptedBasket, 500, "basket_corrupted"},
 		{usecase.ErrInvalidProjection, 500, "internal_error"},
 		{errors.New("unexpected failure"), 500, "internal_error"},
-		{repository.ErrRedisUnavailable, 503, "basket_redis_unavailable"},
+		{domain.ErrRedisUnavailable, 503, "basket_redis_unavailable"},
 		{usecase.ErrCatalogUnavailable, 503, "basket_catalog_unavailable"},
 		{context.DeadlineExceeded, 503, "service_unavailable"},
-		{errors.Join(repository.ErrMutationUnknown, repository.ErrRedisUnavailable, context.DeadlineExceeded), 503, "basket_mutation_outcome_unknown"},
+		{errors.Join(domain.ErrMutationUnknown, domain.ErrRedisUnavailable, context.DeadlineExceeded), 503, "basket_mutation_outcome_unknown"},
 		{&usecase.CommittedError{Err: errors.Join(usecase.ErrCatalogUnavailable, context.DeadlineExceeded)}, 503, "basket_mutation_committed_view_unavailable"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
@@ -284,6 +286,65 @@ func TestBasketErrorMapping(t *testing.T) {
 			assertReply(t, w, tc.status, tc.code)
 			if len(s.calls) != 1 || strings.Contains(w.Body.String(), secret) {
 				t.Fatalf("request retried or details leaked: calls=%v response=%s", s.calls, w.Body)
+			}
+		})
+	}
+}
+
+func TestBasketFailureDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		err              error
+		status           int
+		code, dependency string
+	}{
+		{domain.ErrCorruptedBasket, 500, "basket_corrupted", "redis"},
+		{domain.ErrMutationUnknown, 503, "basket_mutation_outcome_unknown", "redis"},
+		{&usecase.CommittedError{Err: usecase.ErrCatalogUnavailable}, 503, "basket_mutation_committed_view_unavailable", "catalog"},
+		{domain.ErrRedisUnavailable, 503, "basket_redis_unavailable", "redis"},
+		{usecase.ErrCatalogUnavailable, 503, "basket_catalog_unavailable", "catalog"},
+		{errors.New("internal"), 500, "internal_error", "application"},
+		{domain.ErrRevisionConflict, 409, "basket_revision_conflict", ""},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			var logs bytes.Buffer
+			stub := &basketStub{err: fmt.Errorf("secret-redis-key: %w", tc.err)}
+			h := NewHandler(stub, slog.New(slog.NewJSONHandler(&logs, nil)))
+			var requestID string
+			router := chi.NewRouter()
+			router.Use(chimiddleware.RequestID)
+			router.Use(func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					requestID = chimiddleware.GetReqID(r.Context())
+					next.ServeHTTP(w, r)
+				})
+			})
+			h.RegisterMutationRoutes(router)
+			for _, id := range []string{"", "do-not-log-this-token"} {
+				r := fixtureRequest("POST", itemsPath, addJSON, "empty")
+				r.Header.Set(chimiddleware.RequestIDHeader, id)
+				r.Header.Set("Cookie", "token=private")
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, r)
+				assertReply(t, w, tc.status, tc.code)
+				if id == "" && tc.dependency != "" {
+					var event map[string]any
+					if err := json.Unmarshal(logs.Bytes(), &event); err != nil {
+						t.Fatal(err)
+					}
+					if requestID == "" || event["request_id"] != requestID || event["outcome"] != tc.code ||
+						event["dependency"] != tc.dependency || event["module"] != "basket" || event["operation"] != "add" {
+						t.Fatalf("unexpected log event: %v", event)
+					}
+				}
+			}
+			want := 1
+			if tc.dependency == "" {
+				want = 0
+			}
+			if strings.Count(logs.String(), "\n") != want || strings.Contains(logs.String(), "secret-redis-key") ||
+				strings.Contains(logs.String(), "do-not-log-this-token") || strings.Contains(logs.String(), "private") ||
+				strings.Contains(logs.String(), productText) {
+				t.Fatalf("unexpected diagnostics: %s", logs.String())
 			}
 		})
 	}

@@ -303,3 +303,7 @@ Account ID исключительно из Principal. Роли текущей с
 - При подключении UseCase выбрать итоговый request budget и timeout репозитория. Локальные замеры Redis не заменяют проверку production topology и нагрузки.
 - Строгий срок очистки аккаунта сверх согласованного best-effort с TTL fallback потребует отдельного privacy-контракта.
 - На этапе Orders согласовать форму подтверждения цены и единицы, точку повторной проверки, исполнителя reconciliation и устойчивость уведомления при RevisionMismatch.
+
+### Result ownership · 27.10.1
+
+Basket domain owns mutation snapshots, cleanup outcomes and storage outcome sentinels. The UseCase port no longer names the concrete Redis adapter. The adapter remains responsible for Lua serialization and mapping protocol errors while preserving the original cause. Catalog owns normalized product titles. Basket validates the agreed 200-rune and 800-byte projection limit. [Remediation](basket-audit-remediation.md)
