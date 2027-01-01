@@ -26,6 +26,7 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/token"
 	authhttp "github.com/nemolucky/SLOY/backend/internal/modules/auth/transport/http"
 	auth "github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
+	baskethttp "github.com/nemolucky/SLOY/backend/internal/modules/basket/transport/http"
 	cataloghttp "github.com/nemolucky/SLOY/backend/internal/modules/catalog/transport/http"
 	imageshttp "github.com/nemolucky/SLOY/backend/internal/modules/images/transport/http"
 	httpcookies "github.com/nemolucky/SLOY/backend/internal/transport/http/cookies"
@@ -43,6 +44,11 @@ type routeAuth interface {
 
 func testRouter(t *testing.T, auth routeAuth, accounts accountshttp.UseCase, readiness func(context.Context) error) *chi.Mux {
 	t.Helper()
+	return testRouterWithBasket(t, auth, accounts, readiness, nil)
+}
+
+func testRouterWithBasket(t *testing.T, auth routeAuth, accounts accountshttp.UseCase, readiness func(context.Context) error, basket baskethttp.UseCase) *chi.Mux {
+	t.Helper()
 	cookies, err := httpcookies.New(false, "lax")
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +56,7 @@ func testRouter(t *testing.T, auth routeAuth, accounts accountshttp.UseCase, rea
 	return newRouter(readiness, &authHTTP{
 		handler: authhttp.NewHandler(auth, cookies), requireOrigin: middleware.RequireOrigin([]string{allowedOrigin}),
 		authenticate: middleware.Authenticate(auth, cookies), requireCSRF: middleware.RequireCSRF(auth),
-	}, accountshttp.NewHandler(accounts, auth, cookies), usershttp.NewHandler(&routeFixture{}), imageshttp.NewHandler(nil, slog.Default()), cataloghttp.NewHandler(nil, nil, 1024, 1, slog.Default()), nil)
+	}, accountshttp.NewHandler(accounts, auth, cookies), usershttp.NewHandler(&routeFixture{}), imageshttp.NewHandler(nil, slog.Default()), cataloghttp.NewHandler(nil, nil, 1024, 1, slog.Default()), baskethttp.NewHandler(basket, slog.Default()), nil)
 }
 
 type routeFixture struct {
@@ -260,7 +266,7 @@ func TestOpenAPIRoutesMatchApplication(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 0 || count != 26 {
+	if len(seen) != 0 || count != 31 {
 		t.Fatalf("unmatched routes: %v, business operations: %d", seen, count)
 	}
 }

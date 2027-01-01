@@ -11,6 +11,7 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/config"
 	accounts "github.com/nemolucky/SLOY/backend/internal/modules/accounts/domain"
 	accountshttp "github.com/nemolucky/SLOY/backend/internal/modules/accounts/transport/http"
+	baskethttp "github.com/nemolucky/SLOY/backend/internal/modules/basket/transport/http"
 	cataloghttp "github.com/nemolucky/SLOY/backend/internal/modules/catalog/transport/http"
 	imageshttp "github.com/nemolucky/SLOY/backend/internal/modules/images/transport/http"
 	usershttp "github.com/nemolucky/SLOY/backend/internal/modules/users/transport/http"
@@ -18,7 +19,7 @@ import (
 	"github.com/nemolucky/SLOY/backend/internal/transport/httprequest"
 )
 
-func newRouter(readiness func(context.Context) error, auth *authHTTP, accountHandler *accountshttp.Handler, usersHandler *usershttp.Handler, imagesHandler *imageshttp.Handler, catalogHandler *cataloghttp.Handler, trusted []netip.Prefix) *chi.Mux {
+func newRouter(readiness func(context.Context) error, auth *authHTTP, accountHandler *accountshttp.Handler, usersHandler *usershttp.Handler, imagesHandler *imageshttp.Handler, catalogHandler *cataloghttp.Handler, basketHandler *baskethttp.Handler, trusted []netip.Prefix) *chi.Mux {
 	router := chi.NewRouter()
 	router.Use(chimiddleware.RequestID, chimiddleware.Recoverer)
 	router.Get("/health/live", func(w http.ResponseWriter, _ *http.Request) {
@@ -37,6 +38,8 @@ func newRouter(readiness func(context.Context) error, auth *authHTTP, accountHan
 		api.Use(httprequest.TrustedClientIP(trusted))
 		api.Route("/images", imagesHandler.RegisterRoutes)
 		api.Route("/catalog", catalogHandler.RegisterPublicRoutes)
+		basketHandler.RegisterReadRoutes(api.With(auth.authenticate))
+		basketHandler.RegisterMutationRoutes(api.With(auth.requireOrigin, auth.authenticate, auth.requireCSRF))
 		api.Route("/admin/catalog", func(r chi.Router) {
 			r.Group(func(read chi.Router) {
 				read.Use(auth.authenticate, middleware.RequireRole(accounts.RoleAdmin))

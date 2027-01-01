@@ -36,6 +36,54 @@ const mainImage = `(
 
 var searchEscape = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
 
+func (r *Postgres) GetAvailableProducts(ctx context.Context, ids []uuid.UUID) ([]domain.AvailableProduct, error) {
+	const maxProductIDs = 50
+	if len(ids) == 0 {
+		return []domain.AvailableProduct{}, nil
+	}
+	if len(ids) > maxProductIDs {
+		return nil, domain.ErrInvalidProductBatch
+	}
+	seen := make(map[uuid.UUID]struct{}, len(ids))
+	for _, id := range ids {
+		if _, duplicate := seen[id]; id == uuid.Nil || duplicate {
+			return nil, domain.ErrInvalidProductBatch
+		}
+		seen[id] = struct{}{}
+	}
+
+	db, release, err := postgres.AcquireExecutor(ctx, r.pool)
+	if err != nil {
+		return nil, queryError("get available products", err)
+	}
+	defer release()
+	// Keep the visibility probe scoped to each requested product so the batch
+	// does not need to aggregate image links across the whole catalog.
+	rows, err := db.Query(ctx, visibleProducts+`
+		SELECT p.id,btrim(p.title),p.price,p.unit,`+mainImage+`
+		FROM catalog.products p JOIN LATERAL (
+			SELECT 1 FROM visible_products v WHERE v.id=p.id LIMIT 1
+		) eligible ON true
+		WHERE p.id=ANY($1::uuid[])
+		ORDER BY p.id`, ids)
+	if err != nil {
+		return nil, queryError("get available products", err)
+	}
+	products, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.AvailableProduct, error) {
+		var p domain.AvailableProduct
+		if err := row.Scan(&p.ID, &p.Title, &p.Price, &p.Unit, &p.MainImageID); err != nil {
+			return p, err
+		}
+		title, err := domain.NormalizeProductTitle(p.Title)
+		p.Title = title
+		return p, err
+	})
+	if err != nil {
+		return nil, queryError("get available products", err)
+	}
+	return products, nil
+}
+
 func (r *Postgres) ListPublicProducts(ctx context.Context, f domain.ListFilter) (domain.ProductPage, error) {
 	return r.listProducts(ctx, f, true, nil)
 }

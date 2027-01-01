@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/domain"
 	"github.com/nemolucky/SLOY/backend/internal/modules/auth/usecase"
+	"github.com/nemolucky/SLOY/backend/internal/testutil"
 )
 
 func TestOTPVerificationBudgetsIntegration(t *testing.T) {
@@ -20,7 +21,7 @@ func TestOTPVerificationBudgetsIntegration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	client := disposableRedis(t, ctx)
+	client := testutil.DisposableRedis(t, ctx)
 	key := bytes.Repeat([]byte{7}, 32)
 	ip := netip.MustParseAddr("192.0.2.70")
 	otherIP := netip.MustParseAddr("2001:db8::1")

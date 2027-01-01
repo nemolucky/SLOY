@@ -31,6 +31,8 @@ func TestCatalogPostgres(t *testing.T) {
 	t.Run("products and relationships", func(t *testing.T) { testProducts(t, ctx, pool) })
 	t.Run("read projections and plans", func(t *testing.T) { testQueries(t, ctx, pool) })
 	t.Run("listing query budget", func(t *testing.T) { testListingBudget(t, ctx, pool) })
+	t.Run("available product parity", func(t *testing.T) { testAvailableProducts(t, ctx, pool) })
+	t.Run("available product query plan", func(t *testing.T) { testAvailableProductsPlan(t, ctx, pool) })
 }
 
 func must(t *testing.T, err error) {

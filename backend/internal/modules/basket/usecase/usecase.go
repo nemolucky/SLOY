@@ -2,22 +2,74 @@ package usecase
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/nemolucky/SLOY/backend/internal/modules/basket/domain"
 )
 
-var ErrName = domain.ErrName
+var (
+	ErrProductUnavailable = errors.New("basket product unavailable")
+	ErrCatalogUnavailable = errors.New("basket Catalog unavailable")
+	ErrInvalidProjection  = errors.New("invalid basket Catalog projection")
+	ErrEmptyBasket        = errors.New("basket is empty")
+)
 
-type UseCase struct{ repo Repository }
-
-func New(repo Repository) UseCase { return UseCase{repo: repo} }
-
-func (u UseCase) Create(ctx context.Context, raw string) (domain.Item, error) {
-	item, err := domain.NewItem(raw)
-	if err != nil {
-		return domain.Item{}, err
-	}
-	return u.repo.Create(ctx, item)
+type UseCase struct {
+	repo    Repository
+	catalog CatalogReader
 }
 
-func (u UseCase) List(ctx context.Context) ([]domain.Item, error) { return u.repo.List(ctx) }
+func New(repo Repository, catalog CatalogReader) *UseCase {
+	return &UseCase{repo: repo, catalog: catalog}
+}
+
+func (u *UseCase) GetSnapshot(ctx context.Context, accountID, expected uuid.UUID) (domain.Snapshot, error) {
+	if err := validateInput(accountID, &expected); err != nil {
+		return domain.Snapshot{}, err
+	}
+	basket, err := u.repo.Get(ctx, accountID)
+	if err != nil {
+		return domain.Snapshot{}, fmt.Errorf("capture basket snapshot: %w", err)
+	}
+	if len(basket.Items) == 0 && basket.Revision == nil {
+		return domain.Snapshot{}, ErrEmptyBasket
+	}
+	if !matchesRevision(basket.Revision, &expected) {
+		return domain.Snapshot{}, domain.ErrRevisionConflict
+	}
+	return basket.Snapshot(accountID)
+}
+
+func (u *UseCase) ClearIfRevision(ctx context.Context, accountID, revision uuid.UUID) (domain.CleanupResult, error) {
+	if err := validateInput(accountID, &revision); err != nil {
+		return 0, err
+	}
+	return u.repo.ClearIfRevision(ctx, accountID, revision)
+}
+
+// DeleteAnonymizedAccountBasket relies on the repository operation timeout.
+func (u *UseCase) DeleteAnonymizedAccountBasket(ctx context.Context, accountID uuid.UUID) error {
+	if err := validateInput(accountID, nil); err != nil {
+		return err
+	}
+	return u.repo.Delete(ctx, accountID)
+}
+
+func validateInput(accountID uuid.UUID, expected *uuid.UUID) error {
+	if accountID == uuid.Nil {
+		return fmt.Errorf("%w: account ID is required", domain.ErrInvalidArguments)
+	}
+	if expected != nil && *expected == uuid.Nil {
+		return fmt.Errorf("%w: invalid expected revision", domain.ErrInvalidArguments)
+	}
+	return nil
+}
+
+func matchesRevision(current, expected *uuid.UUID) bool {
+	if current == nil || expected == nil {
+		return current == expected
+	}
+	return *current == *expected
+}

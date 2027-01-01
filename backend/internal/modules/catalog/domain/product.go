@@ -16,7 +16,8 @@ const (
 	UnitPiece Unit = "piece"
 	UnitSet   Unit = "set"
 
-	MaxPrice = 1<<53 - 1
+	MaxProductTitleRunes = 200
+	MaxPrice             = 1<<53 - 1
 )
 
 func (u Unit) IsValid() bool {
@@ -45,7 +46,7 @@ type Product struct {
 // Normalized checks local fields and returns a trimmed copy. Publication
 // requirements depend on category and image state and are checked separately.
 func (p Product) Normalized() (Product, error) {
-	title, err := normalizeTitle(p.Title, 200)
+	title, err := NormalizeProductTitle(p.Title)
 	if err != nil {
 		return Product{}, err
 	}
@@ -113,4 +114,8 @@ func uniqueNonzeroIDs(ids []uuid.UUID) bool {
 		seen[id] = struct{}{}
 	}
 	return true
+}
+
+func NormalizeProductTitle(title string) (string, error) {
+	return normalizeTitle(title, MaxProductTitleRunes)
 }

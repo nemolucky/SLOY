@@ -29,7 +29,9 @@ curl -i http://127.0.0.1:8080/health/ready
 `/health/live` возвращает 200, пока HTTP-сервер обрабатывает запросы.
 `/health/ready` проверяет PostgreSQL, Redis и настроенный S3 bucket с общим таймаутом 2 секунды.
 Ответ `503` сообщает о недоступности обязательной зависимости без внутренних деталей. Bucket также проверяется при запуске API.
-Маршруты Auth, Accounts, Users, Images и Catalog доступны под `/api/v1`. Catalog разделён на публичную группу `/catalog` и административную `/admin/catalog`. [Контракт Catalog](docs/catalog-api.md) · [Финальная проверка Catalog](docs/catalog-final-verification.md)
+Маршруты Auth, Accounts, Users, Images, Catalog и Basket доступны под `/api/v1`. Catalog разделён на публичную группу `/catalog` и административную `/admin/catalog`. [Контракт Catalog](docs/catalog-api.md) · [Финальная проверка Catalog](docs/catalog-final-verification.md)
+
+Basket доступен аутентифицированным пользователям под `/api/v1/basket`. [Контракт Basket](docs/basket-api.md) · [Финальная проверка Basket](docs/basket-final-verification.md)
 
 ## Структура и зависимости
 
@@ -215,7 +217,7 @@ make docs
 ```
 
 Экспорт сохраняет `docs/openapi.json` без подключения к сервисам.
-Генератор находится в `internal/docs/docs.go`; спецификация описывает два health-маршрута и 13 операций Auth, Accounts, Users и Images. Тесты сверяют пути и HTTP-методы с роутером.
+Генератор находится в `internal/docs/docs.go`; спецификация описывает два health-маршрута и 31 операцию Auth, Accounts, Users, Images, Catalog и Basket. Тесты сверяют пути и HTTP-методы с роутером.
 HTML-шаблон сохранён в `internal/docs/docs.html`. HTTP-маршруты `/docs` и `/openapi.json` пока не подключены.
 
 ## Проверки

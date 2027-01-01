@@ -67,3 +67,8 @@ func (u *UseCase) GetAdminProduct(ctx context.Context, id uuid.UUID) (domain.Pro
 	}
 	return u.repo.GetAdminProductDetails(ctx, id)
 }
+
+// GetAvailableProducts returns public projections for up to 50 distinct IDs.
+func (u *UseCase) GetAvailableProducts(ctx context.Context, ids []uuid.UUID) ([]domain.AvailableProduct, error) {
+	return u.repo.GetAvailableProducts(ctx, ids)
+}

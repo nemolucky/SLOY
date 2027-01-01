@@ -2,18 +2,21 @@ package shared
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/minio/minio-go/v7"
 	"github.com/nemolucky/SLOY/backend/internal/config"
+	redisclient "github.com/nemolucky/SLOY/backend/pkg/redis"
 	"github.com/redis/go-redis/v9"
 )
 
 type Shared struct {
-	Postgres *pgxpool.Pool
-	Redis    *redis.Client
-	Minio    *minio.Client
+	Postgres        *pgxpool.Pool
+	Redis           *redis.Client
+	BasketMutations *redis.Client
+	Minio           *minio.Client
 }
 
 func New(ctx context.Context, cfg config.Config) (*Shared, error) {
@@ -27,7 +30,10 @@ func New(ctx context.Context, cfg config.Config) (*Shared, error) {
 	if err != nil {
 		return nil, err
 	}
-	shared := &Shared{Postgres: pool, Redis: newRedis(cfg.Redis)}
+	shared := &Shared{
+		Postgres: pool, Redis: newRedis(cfg.Redis),
+		BasketMutations: redisclient.NewMutationClient(redisclient.Config{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password}),
+	}
 	shared.Minio, err = newMinio(ctx, cfg.S3)
 	if err != nil {
 		_ = shared.Close()
@@ -40,6 +46,9 @@ func (s *Shared) Close() error {
 	var err error
 	if s.Redis != nil {
 		err = s.Redis.Close()
+	}
+	if s.BasketMutations != nil {
+		err = errors.Join(err, s.BasketMutations.Close())
 	}
 	if s.Postgres != nil {
 		s.Postgres.Close()

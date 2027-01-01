@@ -502,3 +502,139 @@ func TestCatalogSchemaLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestBasketOpenAPIContract(t *testing.T) {
+	spec, _ := generatedSpec(t)
+	paths := spec["paths"].(object)
+	operations := 0
+	basketOperations := 0
+	for path, methods := range paths {
+		if strings.HasPrefix(path, "/api/v1/") {
+			operations += len(methods.(object))
+		}
+		if strings.HasPrefix(path, "/api/v1/basket") {
+			basketOperations += len(methods.(object))
+		}
+	}
+	if operations != 31 || basketOperations != 5 {
+		t.Fatalf("API operations=%d Basket operations=%d", operations, basketOperations)
+	}
+	for _, tc := range []struct {
+		method, path, id, request, statuses string
+	}{
+		{"get", "/basket", "basketGet", "", "200 400 401 403 500 503"},
+		{"post", "/basket/items", "basketAddItem", "AddBasketItemRequest", "200 400 401 403 409 415 500 503"},
+		{"patch", "/basket/items/{product_id}", "basketSetQuantity", "SetBasketQuantityRequest", "200 400 401 403 404 409 415 500 503"},
+		{"delete", "/basket/items/{product_id}", "basketRemoveItem", "", "200 400 401 403 409 500 503"},
+		{"delete", "/basket", "basketClear", "", "200 400 401 403 409 500 503"},
+	} {
+		op := paths["/api/v1"+tc.path].(object)[tc.method].(object)
+		if op["operationId"] != tc.id || !reflect.DeepEqual(op["tags"], []any{"Basket"}) {
+			t.Fatalf("unexpected operation identity: %v", op)
+		}
+		security := []any{object{"accessCookie": []any{}}}
+		if tc.method != "get" {
+			security[0].(object)["csrfToken"] = []any{}
+		}
+		if !reflect.DeepEqual(op["security"], security) {
+			t.Fatalf("%s security = %v", tc.id, op["security"])
+		}
+
+		var revision, product bool
+		params, _ := op["parameters"].([]any)
+		for _, raw := range params {
+			p := resolve(t, spec, raw.(object))
+			switch p["name"] {
+			case "X-Basket-Revision":
+				schema := p["schema"].(object)
+				pattern := regexp.MustCompile(schema["pattern"].(string))
+				revision = p["required"] == true && p["in"] == "header" &&
+					pattern.MatchString("empty") && pattern.MatchString("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa") &&
+					!pattern.MatchString("null") && !pattern.MatchString("empty,empty")
+			case "product_id":
+				product = p["required"] == true && p["in"] == "path" && p["schema"].(object)["format"] == "uuid"
+			}
+		}
+		if revision != (tc.method != "get") || product != strings.Contains(tc.path, "{product_id}") {
+			t.Fatalf("%s unexpected parameters: %v", tc.id, params)
+		}
+		if tc.request != "" {
+			req := op["requestBody"].(object)
+			content := req["content"].(object)["application/json"].(object)
+			if req["required"] != true || content["schema"].(object)["$ref"] != "#/components/schemas/"+tc.request {
+				t.Fatalf("%s request body: %v", tc.id, req)
+			}
+		} else if op["requestBody"] != nil {
+			t.Fatalf("%s unexpectedly documents request body", tc.id)
+		}
+		responses := op["responses"].(object)
+		statuses := strings.Fields(tc.statuses)
+		if len(responses) != len(statuses) {
+			t.Fatalf("%s invalid responses: %v", tc.id, responses)
+		}
+		for _, status := range statuses {
+			response := resolve(t, spec, responses[status].(object))
+			if response["headers"].(object)["Cache-Control"] == nil {
+				t.Fatalf("%s status %s missing no-store", tc.id, status)
+			}
+			content := response["content"].(object)["application/json"].(object)
+			_ = resolve(t, spec, content["schema"].(object))
+			if tc.id == "basketGet" && status == "403" {
+				examples := content["examples"].(object)
+				if len(examples) != 1 || examples["account_forbidden"] == nil {
+					t.Fatalf("GET unreachable forbidden examples: %v", examples)
+				}
+			}
+			if tc.id == "basketClear" && status == "503" {
+				examples := content["examples"].(object)
+				if examples["basket_mutation_committed_view_unavailable"] != nil || examples["basket_catalog_unavailable"] != nil {
+					t.Fatalf("Clear unreachable examples: %v", examples)
+				}
+			}
+			if status == "200" {
+				names := []string{"empty", "available", "unavailable", "overflow"}
+				if tc.id == "basketClear" {
+					names = names[:1]
+				}
+				if len(content["examples"].(object)) != len(names) {
+					t.Fatalf("%s unexpected success examples", tc.id)
+				}
+				for _, name := range names {
+					if content["examples"].(object)[name] == nil {
+						t.Fatalf("%s missing success example %s", tc.id, name)
+					}
+				}
+			}
+			if tc.id == "basketAddItem" && status == "503" {
+				for _, code := range []string{"basket_mutation_outcome_unknown", "basket_mutation_committed_view_unavailable"} {
+					if content["examples"].(object)[code] == nil {
+						t.Fatalf("missing failure example %s", code)
+					}
+				}
+			}
+		}
+	}
+	schemas := spec["components"].(object)["schemas"].(object)
+	item := schemas["BasketItem"].(object)["properties"].(object)
+	view := schemas["Basket"].(object)["properties"].(object)
+	for _, field := range []string{"title", "unit", "unit_price", "total_price", "image_id"} {
+		if item[field].(object)["nullable"] != true {
+			t.Fatalf("BasketItem %s must be nullable", field)
+		}
+	}
+	for _, schema := range []object{item["unit_price"].(object), item["total_price"].(object), view["subtotal_price"].(object)} {
+		if schema["type"] != "integer" || schema["format"] != "int64" || schema["nullable"] != true ||
+			schema["maximum"] != float64(9007199254740991) {
+			t.Fatalf("invalid monetary schema: %v", schema)
+		}
+	}
+	if view["revision"].(object)["nullable"] != true {
+		t.Fatal("revision must be nullable")
+	}
+	for _, schema := range []object{item, schemas["AddBasketItemRequest"].(object)["properties"].(object), schemas["SetBasketQuantityRequest"].(object)["properties"].(object)} {
+		quantity := schema["quantity"].(object)
+		if quantity["type"] != "integer" || quantity["minimum"] != float64(1) || quantity["maximum"] != float64(99) {
+			t.Fatalf("invalid quantity schema: %v", quantity)
+		}
+	}
+}
